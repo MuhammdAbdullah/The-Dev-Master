@@ -58,7 +58,7 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - Part builder: datasheet reading works on PDFs with a text layer only (no OCR); pin tables are found only when printed as "number name description" rows; generated footprints are simplified, so KiCad's reviewed library footprint is used whenever the part's table names one. SPICE output is a behaviour stub, not a real model. Not yet reachable from the assistant or Ctrl K.
 
 ## Other workspaces
-Being built in parallel on their own branches (analysis and SI/EMC). They show an honest "not built yet" page until merged.
+All workspace threads are now merged into this branch (see the sections below for what each one really does).
 
 ## Electrical drawing and panel (tested headless)
 
@@ -83,3 +83,26 @@ Not yet: drawing real IEC symbols (devices are boxes with terminals), dragging d
 - Workspace: Brief and sizing, Circuit, Simulate (plot), Pneumatics tabs; every run is kept with engine, fidelity and limits.
 
 Not yet: ISO 1219 symbols and editing the circuit by drawing, OpenModelica, a real Hopsan run, PLC co-simulation (waits for the PLC workspace).
+
+## Analysis: structural FEM, thermal and CFD (tested headless)
+
+- Study-tree layout: studies with Part, Material, Fixtures, External loads (or Thermal loads), Mesh and Results; ribbon with New study, Add, Run (Ctrl R), Check mesh convergence, Stop. Colour result map with legend, view picker and click probe; residual/curve plot; results table with a hand-check column; solver log. Every edit is one undo step; studies are saved in `analysis/studies.json`, every run in `runs/analysis/` and in the model's run list with engine, fidelity and limits. The fixed "engineering estimate only, not a certification" line is always on screen.
+- Meshing: Gmsh (box or STEP part, quadratic tets, Delaunay or Netgen algorithm; falls back to Delaunay when Gmsh has no Netgen) and a built-in structured hex mesher that needs no external program. Tested with Gmsh 4.12.
+- Structural (CalculiX 2.21, tested for real): linear static with fixed and roller supports, force, pressure and gravity; displacement, von Mises, 99th-percentile stress, factor of safety on yield, mass. Cantilever check: deflection within 0.3 % and root stress within 1 % of beam theory. Warns when peak stress is an isolated spike (singularity or bad element).
+- Thermal: steady conduction with heat power, convection and fixed temperature through CalculiX (tested for real; matches the series-resistance hand calculation within 0.1 %). Steady and transient heat through Elmer: mesh and case files are written and checked, but **ElmerSolver is not installed in the cloud, so a real Elmer run is untested**.
+- CFD (OpenFOAM v1912 simpleFoam, tested for real): box domain (cabinet or duct) with inlet and outlet vents anywhere on its faces, laminar or k-omega SST picked from the Reynolds number, pressure drop, flow rate, peak speed, residuals and a mid-plane speed map. Mass balance checked in tests. Results are read from the written fields (OpenFOAM's function objects crash in the Ubuntu v1912 build).
+- Limits enforced before a run: about 1.5 M FEM unknowns, 2 M thermal unknowns, 3 M CFD cells (memory estimates are rules of thumb, not measured). Solvers run in a child process with a memory cap (Linux: address-space limit, tested; Windows: Job Object, **untested on Windows**).
+- Mesh convergence: three mesh levels, verdict in plain words, stored on the study. Studies on a STEP file turn "out of date" when the file changes.
+- SU2 (second CFD engine for ducts): config and Gmsh mesh writer done; **SU2 itself not installed here, so untested**.
+
+Not yet (Analysis): picking faces by clicking a 3D view (faces are chosen by name; STEP faces are named face_<n> by Gmsh), assemblies and contact, modal/buckling/fatigue, CFD with parts inside the cabinet (snappyHexMesh) and buoyancy/heat in CFD, live link to the CAD workspace's own model (it uses STEP files from `cad/`). CalculiX runs single-threaded on purpose: multi-threaded ccx 2.21 gave random wrong stresses in about 1 run in 10 during testing.
+
+## Signal integrity and EMC (tested headless)
+
+- Stack-up row (microstrip or stripline, height, Dk, copper, Df) and a net table filled from the project's signals (USB pairs at 90 Ω, CAN/RS-485 at 120 Ω, encoder/SPI/PWM at 50 Ω). Edits are undoable and saved in `si/checks.json`.
+- Quick checks (closed-form, fidelity Low): impedance by Hammerstad-Jensen (microstrip) and Wheeler (stripline) with thickness correction, IPC-2141 differential, width needed for the target, delay, near-end crosstalk against a neighbour, and an eye diagram from a reflection (lattice) model with simplified masks for USB FS/HS, CAN, RS-485 and SPI. Masks are labelled as simplified, not the official compliance masks. Problems dock lists nets outside their band.
+- Trace inductance: FastHenry2 input/output (files tested, **FastHenry2 not installed here, so a real run is untested**) with a closed-form fallback that is used when it is missing.
+- Field solver: openEMS Python script for a microstrip line plus a victim trace (impedance over frequency, S11, S21, near- and far-end crosstalk), run in the background. **openEMS is not installed in the cloud, so the script has never been run**; it follows openEMS's MSL examples but may need fixes on first real use.
+- S-parameters: Touchstone .sNp reader/writer (RI, MA, dB; uses scikit-rf when installed) and a plot of S11/S21.
+
+Not yet (SI/EMC): board-level runs from the real PCB (gerber2ems), near-field emission maps, stripline in the field solver, FasterCap capacitance, eye diagrams with channel loss from S-parameters.
