@@ -19,7 +19,7 @@ Axiom Studio is an **early build**. Every workspace opens and its tests pass hea
 | Arm GNU Toolchain (GCC and GDB) | Firmware build and debugger |
 | OpenOCD (xPack build) | Flashing and debugging real STM32 boards over USB |
 | QEMU | Virtual STM32 board for debugging without hardware |
-| sigrok-cli 0.7.2 (if the download worked at build time) | Logic analyser protocol decoders |
+| sigrok-cli 0.7.2 | Logic analyser protocol decoders (on the Windows test machine it fails to start with a missing DLL; the built-in UART, I2C and SPI decoders work without it) |
 | OpenCASCADE (OCP), Gmsh, python-snap7, asyncua | CAD kernel, meshing, Siemens S7 and OPC UA links |
 
 The exact list for your build is in `C:\Program Files\Axiom Studio\engines\BUNDLED.txt`.
@@ -68,7 +68,7 @@ Tested on a real Windows machine (GitHub's Windows runner, no screen, so the win
 Not yet tried on Windows:
 
 - Using the app on a real screen with mouse and keyboard (layout, fonts, high-DPI scaling).
-- The virtual STM32 board (QEMU) debug session: it works on Linux, but on the Windows runner QEMU's debug port has not opened in time so far. A fix is in progress.
+- The virtual STM32 board (QEMU) debug session: it works on Linux, but on the Windows test machine QEMU's debug port has not opened so far. Still being fixed.
 - Flashing and debugging a real board over USB (OpenOCD with an ST-Link), the serial monitor on a real COM port, and driving real motors.
 - FreeCAD, ROS 2, Gazebo, CalculiX, Elmer, OpenFOAM, openEMS, Hopsan and Renode runs (not installed on the test machine).
 - The AI assistant with a real API key.
