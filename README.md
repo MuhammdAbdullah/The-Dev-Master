@@ -81,6 +81,28 @@ TouchGFX Designer is free but closed source from ST, so it is not included. Thes
 | [Buildings-BIM/IfcOpenShell-Bonsai](Buildings-BIM/IfcOpenShell-Bonsai) | IfcOpenShell and Bonsai | IFC/BIM toolkit; Bonsai (in `src/bonsai`) is the full BIM authoring add-on for Blender | https://github.com/IfcOpenShell/IfcOpenShell | `31241cbc` | IfcOpenShell: LGPL-3.0-or-later; Bonsai: GPL-3.0-or-later |
 | [Buildings-BIM/OpenStudio](Buildings-BIM/OpenStudio) | OpenStudio | Building energy modelling SDK built on EnergyPlus | https://github.com/NREL/OpenStudio | `0b4649a9` | BSD-3-Clause style (see LICENSE.md) |
 
+## Virtual instruments (logic analyzer, oscilloscope)
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Virtual-Instruments/libsigrok](Virtual-Instruments/libsigrok) | libsigrok | Hardware drivers for logic analyzers, oscilloscopes, multimeters | https://sigrok.org (mirror: https://github.com/sigrokproject/libsigrok) | `0bc24877` | GPL-3.0-or-later |
+| [Virtual-Instruments/libsigrokdecode](Virtual-Instruments/libsigrokdecode) | libsigrokdecode | Protocol decoders (I2C, SPI, UART, CAN and 100+ more) | https://github.com/sigrokproject/libsigrokdecode | `71f45144` | GPL-3.0-or-later |
+| [Virtual-Instruments/sigrok-cli](Virtual-Instruments/sigrok-cli) | sigrok-cli | Command-line front end for sigrok | https://github.com/sigrokproject/sigrok-cli | `f44dd913` | GPL-3.0-or-later |
+| [Virtual-Instruments/PulseView](Virtual-Instruments/PulseView) | PulseView | Logic analyzer and oscilloscope GUI | https://github.com/sigrokproject/pulseview | `af021987` | GPL-3.0-or-later |
+| [Virtual-Instruments/Scopy](Virtual-Instruments/Scopy) | Scopy | Multi-instrument app (scope, signal generator, logic analyzer, network analyzer) | https://github.com/analogdevicesinc/scopy | `0727ff34` | GPL-3.0 |
+| [Virtual-Instruments/OpenHantek6022](Virtual-Instruments/OpenHantek6022) | OpenHantek6022 | Oscilloscope software for Hantek 6022 USB scopes | https://github.com/OpenHantek/OpenHantek6022 | `00a622ab` | GPL-3.0 |
+
+## Signal integrity and EMC
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Signal-Integrity-EMC/openEMS](Signal-Integrity-EMC/openEMS) | openEMS | FDTD electromagnetic field solver for antennas, PCB traces and EMC | https://github.com/thliebig/openEMS | `0344f56a` | GPL-3.0 |
+| [Signal-Integrity-EMC/CSXCAD](Signal-Integrity-EMC/CSXCAD) | CSXCAD | Geometry library that openEMS needs | https://github.com/thliebig/CSXCAD | `62da7361` | LGPL-3.0 |
+| [Signal-Integrity-EMC/Palace](Signal-Integrity-EMC/Palace) | Palace | Finite element electromagnetics solver (S-parameters, eigenmodes) | https://github.com/awslabs/palace | `c9f2dfec` | Apache-2.0 |
+| [Signal-Integrity-EMC/scikit-rf](Signal-Integrity-EMC/scikit-rf) | scikit-rf | RF and transmission-line analysis, Touchstone/S-parameter files | https://github.com/scikit-rf/scikit-rf | `6905f719` | BSD-3-Clause |
+| [Signal-Integrity-EMC/FastHenry2](Signal-Integrity-EMC/FastHenry2) | FastHenry2 | Inductance and resistance extraction of conductors and traces | https://github.com/ediloren/FastHenry2 | `363e43ed` | MIT-style (see README.mit) |
+| [Signal-Integrity-EMC/FasterCap](Signal-Integrity-EMC/FasterCap) | FasterCap | Capacitance extraction of conductors and traces | https://github.com/ediloren/FasterCap | `b42179a8` | LGPL-2.1 |
+
 ## Notes
 
 - CalculiX (FEM) is not included: its official site (http://www.dhondt.de) could not be reached when this snapshot was made, and it has no official git repository. Download it from http://www.calculix.de.
