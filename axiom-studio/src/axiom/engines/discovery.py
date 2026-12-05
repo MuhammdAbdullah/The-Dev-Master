@@ -36,6 +36,9 @@ ENGINES = {  # engine id -> (title, executable names, Windows install globs)
 }  # end engine table
 
 
+PROGRAM_EXTS = ("", ".exe", ".cmd", ".bat")  # bundled program file names: bare (Linux), .exe, and .cmd/.bat wrappers (engines\wsl\bin runs ROS 2 and OpenFOAM in WSL 2)
+
+
 @dataclass  # plain record
 class EngineInfo:  # what we know about one engine
     id: str  # engine id
@@ -56,7 +59,7 @@ def find_engine(engine_id: str, overrides: dict[str, str] | None = None) -> str 
         return overrides[engine_id]  # use it
     for name in names:  # bundled copy first
         for candidate in sorted(bundled_root().glob(f"*/bin/{name}*")):  # engines/<engine>/bin/<name>[.exe]
-            if candidate.is_file() and candidate.name.lower() in (name.lower(), name.lower() + ".exe"):  # exact program (not arm-none-eabi-gcc-ar and the like)
+            if candidate.is_file() and candidate.name.lower() in {name.lower() + ext for ext in PROGRAM_EXTS}:  # exact program (not arm-none-eabi-gcc-ar and the like); .cmd wrappers run WSL tools
                 return str(candidate)  # use it
     for name in names:  # then PATH
         found = shutil.which(name)  # search PATH
