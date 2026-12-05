@@ -25,6 +25,8 @@ dependencies = [
   "keyring>=24",
   # Official Anthropic SDK for the Claude assistant (user brings their own key)
   "anthropic>=2.17",
+  # Serial and USB CDC monitor for real boards
+  "pyserial>=3.5",
 ]
 
 # Optional extras

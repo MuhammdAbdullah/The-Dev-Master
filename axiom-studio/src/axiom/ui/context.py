@@ -19,6 +19,7 @@ class AppContext:  # one per main window
         self.log_line = Event()  # emitted with (text) for the Console dock
         self.problem = Event()  # emitted with (severity, text, workspace) for the Problems dock
         self.open_in = Event()  # emitted with (workspace_id) to ask the shell to switch workspace
+        self.live_pins = Event()  # emitted with ({signal: (level, output)}) while debugging; schematic views show them
 
     def log(self, text: str) -> None:  # write one line to the Console
         stamp = datetime.datetime.now().strftime("%H:%M:%S")  # local time

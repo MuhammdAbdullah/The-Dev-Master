@@ -14,6 +14,9 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMessageBox,  # w
 
 from ..engines import firmware as fw  # build and project files
 from ..engines.gdb import GdbSession  # debugger
+from ..engines.live_pins import gdb_word_reader, read_pin_states  # live pins
+from ..engines.microros import write_microros_template  # micro-ROS node
+from ..engines.serial_monitor import SerialMonitor, list_ports  # serial monitor
 from ..engines.openocd import PROBES, OpenOcd, OpenOcdConfig  # real board
 from ..engines.virtual_board import FIDELITY_NOTE, QemuBoard  # virtual board
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -32,7 +35,7 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         self.target.addItems(["Virtual board", "Real board (USB)"])  # choices
         self.probe = QComboBox()  # probe type for the real board
         self.probe.addItems(list(PROBES))  # ST-LINK, CMSIS-DAP, J-Link
-        for text, slot in (("New project", self.new_project), ("Update pins.h", self.update_pins), ("Build", self.build_fw), ("Debug", self.start_debug), ("Resume", self.resume), ("Step into", self.step_into), ("Step over", self.step_over), ("Step return", self.step_return), ("Stop", self.stop_debug), ("Flash real board", self.flash)):  # actions
+        for text, slot in (("New project", self.new_project), ("Update pins.h", self.update_pins), ("Build", self.build_fw), ("Debug", self.start_debug), ("Resume", self.resume), ("Step into", self.step_into), ("Step over", self.step_over), ("Step return", self.step_return), ("Stop", self.stop_debug), ("Add micro-ROS node", self.add_microros), ("Flash real board", self.flash)):  # actions
             btn = QPushButton(text)  # button
             btn.clicked.connect(slot)  # wire
             if text == "Flash real board":  # hardware action
@@ -57,6 +60,7 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         for widget, name in ((self.vars_table, "Variables"), (self.watch_table, "Live expressions"), (self.regs_table, "Registers"), (self.bp_table, "Breakpoints"), (self.stack_table, "Call stack")):  # each view
             self.debug_tabs.addTab(widget, name)  # add tab
         self.inspector_layout.addWidget(self.debug_tabs, 1)  # right side
+        self._build_serial_tab()  # Serial monitor tab
         self.watch_input = QComboBox()  # expression entry
         self.watch_input.setEditable(True)  # type expressions
         self.watch_input.addItems(["loop_count", "speed_left"])  # starter expressions
@@ -190,6 +194,74 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
             cursor.setPosition(block.position())  # move to the line
             self.editor.setTextCursor(cursor)  # show it
         self.refresh_views()  # update debug views
+        self.publish_live_pins()  # pin levels to the schematic views
+
+    def publish_live_pins(self) -> None:  # read GPIO registers and share them
+        try:  # unsupported MCU or unreadable memory
+            states = read_pin_states(self.ctx.project.model, self.mcu(), gdb_word_reader(self.gdb))  # levels
+        except Exception as exc:  # any failure
+            self.ctx.log(f"Live pins unavailable: {exc}")  # say so once per stop
+            return  # nothing to show
+        self.ctx.live_pins.emit({s.signal: (s.level, s.output) for s in states})  # share
+        self.ctx.log("Live pins read from GPIO registers (virtual board: QEMU does not model STM32 GPIO, values may read 0)" if self.board else "Live pins read from GPIO registers")  # honest note
+
+    def _build_serial_tab(self) -> None:  # Serial / USB CDC monitor
+        from PySide6.QtWidgets import QVBoxLayout, QWidget  # local widgets
+        tab = QWidget()  # tab page
+        lay = QVBoxLayout(tab)  # layout
+        row = QHBoxLayout()  # port row
+        self.serial_port = QComboBox()  # port picker
+        self.serial_port.setEditable(True)  # allow typing (e.g. COM7 or loop://)
+        self.serial_port.addItems(list_ports())  # detected ports
+        self.serial_baud = QComboBox()  # baud picker
+        self.serial_baud.addItems(["115200", "9600", "57600", "230400", "921600"])  # common rates
+        self.serial_btn = QPushButton("Connect")  # open/close
+        self.serial_btn.clicked.connect(self.toggle_serial)  # wire
+        for w in (self.serial_port, self.serial_baud, self.serial_btn):  # each control
+            row.addWidget(w)  # add
+        lay.addLayout(row)  # add row
+        self.serial_text = QPlainTextEdit()  # incoming lines
+        self.serial_text.setReadOnly(True)  # read only
+        self.serial_text.setMaximumBlockCount(5000)  # keep memory bounded
+        lay.addWidget(self.serial_text, 1)  # add
+        self.serial_values = QLabel("Values: -")  # latest numbers (plot comes with the instruments workspace)
+        self.serial_values.setObjectName("Mono")  # mono
+        lay.addWidget(self.serial_values)  # add
+        self.debug_tabs.addTab(tab, "Serial")  # add tab
+        self.serial: SerialMonitor | None = None  # open monitor
+        self.serial_timer = QTimer(self)  # moves lines to the UI
+        self.serial_timer.setInterval(50)  # every 50 ms
+        self.serial_timer.timeout.connect(self._drain_serial)  # handler
+
+    def toggle_serial(self) -> None:  # open or close the port
+        if self.serial:  # open
+            self.serial_timer.stop()  # stop draining
+            self.serial.close()  # close
+            self.serial = None  # forget
+            self.serial_btn.setText("Connect")  # label
+            return  # done
+        try:  # port may not exist
+            self.serial = SerialMonitor(self.serial_port.currentText(), int(self.serial_baud.currentText()), self.ctx.project.path("runs/serial.log"))  # open with logging
+        except Exception as exc:  # failure
+            self.ctx.report("Error", f"Serial: {exc}", "firmware")  # Problems
+            return  # stop
+        self.serial_btn.setText("Disconnect")  # label
+        self.serial_timer.start()  # start draining
+
+    def _drain_serial(self) -> None:  # move received lines into the view
+        if not self.serial:  # closed
+            return  # nothing
+        while not self.serial.lines.empty():  # every waiting line
+            _t, line = self.serial.lines.get_nowait()  # next line
+            self.serial_text.appendPlainText(line)  # show it
+        latest = {k: v[-1][1] for k, v in self.serial.series.items()}  # newest numbers
+        if latest:  # any numbers
+            self.serial_values.setText("Values: " + "  ".join(f"{k}={v:g}" for k, v in latest.items()))  # show them
+
+    def add_microros(self) -> None:  # add the micro-ROS node template
+        path = write_microros_template(self.folder)  # write it
+        self.refresh_tree()  # show it
+        self.ctx.log(f"Added {path.name}. It builds once the micro-ROS static library is in firmware/microros/ (bundled with the full installer).")  # honest note
 
     def refresh_views(self) -> None:  # fill Variables, Registers, Breakpoints, Call stack, Live expressions
         g = self.gdb  # short name

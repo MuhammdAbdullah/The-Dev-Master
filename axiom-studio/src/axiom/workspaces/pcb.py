@@ -72,8 +72,10 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
         self.sch_table = QTableWidget(0, 4)  # schematic symbols
         self.sch_table.setHorizontalHeaderLabels(["Reference", "Value", "Footprint", "Library"])  # columns
         self.board = BoardView()  # board drawing
-        self.pin_table = QTableWidget(0, 4)  # MCU pin map from the System Model
-        self.pin_table.setHorizontalHeaderLabels(["MCU", "Pin", "Signal", "Function"])  # columns
+        self.pin_table = QTableWidget(0, 5)  # MCU pin map from the System Model
+        self.pin_table.setHorizontalHeaderLabels(["MCU", "Pin", "Signal", "Function", "Live"])  # columns
+        self.live: dict[str, tuple[int, int]] = {}  # latest pin levels while debugging
+        self.ctx.live_pins.connect(self._live_pins)  # listen to the debugger
         self.tabs.addTab(self.sch_table, "Schematic")  # tab
         self.tabs.addTab(self.board, "PCB")  # tab
         self.tabs.addTab(self.pin_table, "Pin map")  # tab
@@ -118,8 +120,14 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
             sig = m.signals.get(pin.signal_id)  # its signal
             row = self.pin_table.rowCount()  # next row
             self.pin_table.insertRow(row)  # add row
-            for col, text in enumerate((part.designator if part else "?", pin.pin, sig.name if sig else "?", pin.function)):  # columns
+            live = self.live.get(sig.name) if sig else None  # live level, if debugging
+            live_text = f"{'● HIGH' if live[0] else '○ low'}" if live else ""  # shape plus word
+            for col, text in enumerate((part.designator if part else "?", pin.pin, sig.name if sig else "?", pin.function, live_text)):  # columns
                 self.pin_table.setItem(row, col, QTableWidgetItem(text))  # cell
+
+    def _live_pins(self, states: dict[str, tuple[int, int]]) -> None:  # debugger read new pin levels
+        self.live = dict(states)  # keep them
+        self.refresh()  # redraw the pin map
 
     def _load_saved_files(self) -> None:  # draw the board the project already points to
         rel = self.ctx.project.model.files.get("kicad_pcb")  # saved board path

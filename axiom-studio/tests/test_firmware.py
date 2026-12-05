@@ -123,3 +123,29 @@ def test_real_debug_session_on_virtual_board(tmp_path):  # breakpoints, stepping
     finally:  # clean up
         gdb.close()  # end GDB
         board.stop()  # stop QEMU
+
+
+def test_live_pins_from_registers(tmp_path):  # GPIO register bits become signal levels
+    from axiom.engines.live_pins import read_pin_states  # module under test
+    p = Project.create(tmp_path / "rb1", "RB-1")  # project
+    load_robot_buggy(p)  # pin map (MOTOR_L_IN1 on PA6)
+    regs = {0x40020010: 1 << 6, 0x40020014: 1 << 7}  # GPIOA IDR bit 6 high, ODR bit 7 high
+    states = {s.signal: s for s in read_pin_states(p.model, "STM32F411CEU6", lambda a: regs.get(a, 0))}  # read
+    assert states["MOTOR_L_IN1"].level == 1 and states["MOTOR_L_IN2"].output == 1  # PA6 in, PA7 out
+    assert states["ENC_R_A"].level == 0  # PB6 low
+
+
+def test_serial_monitor_loopback(tmp_path):  # lines, numbers and log file through pyserial's loop://
+    import time  # waiting
+    from axiom.engines.serial_monitor import SerialMonitor  # module under test
+    mon = SerialMonitor("loop://", 115200, tmp_path / "serial.log")  # loopback port
+    try:  # always close
+        mon.write("speed=12.5 rpm: 300\r\n")  # board output
+        deadline = time.time() + 3  # wait up to 3 s
+        while mon.lines.empty() and time.time() < deadline:  # until the line arrives
+            time.sleep(0.02)  # wait
+        assert mon.lines.get_nowait()[1] == "speed=12.5 rpm: 300"  # line received
+        assert mon.series["speed"][-1][1] == 12.5 and mon.series["rpm"][-1][1] == 300  # numbers found
+    finally:  # clean up
+        mon.close()  # close
+    assert "speed=12.5" in (tmp_path / "serial.log").read_text()  # logged

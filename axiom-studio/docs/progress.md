@@ -2,7 +2,7 @@
 
 Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests on Linux without a screen. Nothing has been run on Windows with a real display yet.
 
-## Works (tested headless, 37 tests pass)
+## Works (tested headless, 39 tests pass)
 
 ### Shell and shared model
 - Project folder with `project.axiom.json`: parts, signals (rename once, every view updates), MCU pin map, links, robot links/joints, runs.
@@ -22,7 +22,10 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - KiCad's own editor is not yet hosted inside the window (phase 2); schematic/PCB editing is done in KiCad files, viewing and syncing in Axiom.
 - FreeCAD's own 3D view and full feature set are not hosted yet; the CAD screen covers the parametric RB-1 chassis only. SolidWorks-class sketching, assemblies and drawings are not built.
 - Virtual board uses QEMU: CPU and memory are faithful, motors, PWM timers, ADC and I2C sensors are not modelled yet (Renode board description planned).
-- Live pin states on the schematic while debugging, serial/USB monitor, micro-ROS firmware, Device Bridge switch: not built.
+- Live pin states: read from the STM32 GPIO registers whenever the debugger stops and shown in the Circuit and PCB pin map (register maths tested; QEMU does not model STM32 GPIO, so on the virtual board they read 0; on a real board they should work but are untested). Not yet drawn on the schematic picture or the 3D board.
+- Serial / USB CDC monitor with logging and number extraction works (tested through a loopback port); plotting comes with the Virtual instruments workspace.
+- micro-ROS node template (cmd_vel in, wheel ticks out) is written; it builds only once the micro-ROS static library is added, which is not done yet.
+- Device Bridge switch: not built.
 - Co-simulation Run button: not built.
 - No Windows installer yet; run from source.
 

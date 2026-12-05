@@ -167,7 +167,10 @@ class FirmwareBuilder:  # compiles and links with arm-none-eabi-gcc
     def command(self) -> list[str]:  # full compile-and-link command
         flags, _flash, _ram = mcu_info(self.mcu)  # core flags
         sources = sorted(str(p.name) for p in self.folder.glob("*.c"))  # every C file
-        return [self.gcc or "arm-none-eabi-gcc", *flags.split(), "-g3", "-O0", "-Wall", "-ffunction-sections", "-fdata-sections", "-nostartfiles", "--specs=nano.specs", "--specs=nosys.specs", "-T", "linker.ld", "-Wl,--gc-sections", "-Wl,-Map=build/firmware.map", "-o", "build/firmware.elf", *sources]  # gcc command
+        extra: list[str] = []  # micro-ROS flags when its library is present
+        if (self.folder / "microros" / "libmicroros.a").exists():  # library added by the user or installer
+            extra = ["-DAXIOM_WITH_MICROROS", "-Imicroros/include", "-Lmicroros", "-lmicroros"]  # compile the node
+        return [self.gcc or "arm-none-eabi-gcc", *flags.split(), "-g3", "-O0", "-Wall", "-ffunction-sections", "-fdata-sections", "-nostartfiles", "--specs=nano.specs", "--specs=nosys.specs", "-T", "linker.ld", "-Wl,--gc-sections", "-Wl,-Map=build/firmware.map", "-o", "build/firmware.elf", *sources, *extra]  # gcc command
 
     def build(self, timeout: int = 300) -> tuple[bool, str, list[Diagnostic]]:  # run the build
         if not self.gcc:  # compiler missing
