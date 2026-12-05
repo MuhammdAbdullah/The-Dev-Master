@@ -151,6 +151,8 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.assistant = AssistantPanel(ctx, self.assistant_context)  # assistant panel
         self.assistant.setParent(central)  # float over the body
         self.assistant.hide()  # closed until asked
+        self.assistant.pages = lambda: dict(self.pages)  # open pages, so unsaved editors are saved before the assistant reads files
+        self.assistant.reload_pages = self.reload_workspaces  # redraw pages whose files the assistant changed (Apply and Ctrl Z)
         self.assistant_btn = QToolButton(central)  # round button bottom right
         self.assistant_btn.setObjectName("AssistantButton")  # round style
         self.assistant_btn.setText("AI")  # label
@@ -378,14 +380,19 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         wid = self.current_workspace_id() if hasattr(self, "nav") else "hub"  # active workspace
         title = "Settings" if wid == SETTINGS_ID else by_id(wid).title  # its title
         summary = {"name": m.name, "parts": [f"{p.designator} {p.value}" for p in m.parts.values()][:200], "signals": [s.name for s in m.signals.values()][:200]}  # small summary
-        return AssistantContext(title, [i.label for i in self.ctx.project.selection.items], summary)  # context
+        return AssistantContext(title, [i.label for i in self.ctx.project.selection.items], summary, wid)  # context, with the id that picks the tools
+
+    def reload_workspaces(self, ids) -> None:  # open pages re-read files the assistant changed (Apply and Ctrl Z)
+        from ..assistant.refresh import refresh_page  # per-workspace refresh through each page's own methods
+        for wid in ids:  # each page to redraw
+            refresh_page(wid, self.pages.get(wid), self.ctx.log)  # pages not opened yet read the files when first shown
 
     def _place_assistant(self) -> None:  # keep the button and panel in the bottom-right corner
         body = self.centralWidget()  # window body
         w, h = body.width(), body.height()  # its size
         self.assistant_btn.move(w - 68, h - 68)  # button 20 px from the corner
         self.assistant_btn.raise_()  # keep it on top
-        self.assistant.setFixedHeight(min(560, h - 100))  # panel height
+        self.assistant.setFixedHeight(max(360, min(780, h - 100)))  # panel height (room for chat, preview and code)
         self.assistant.move(w - self.assistant.width() - 20, h - self.assistant.height() - 76)  # above the button
         self.assistant.raise_()  # keep it on top
 
