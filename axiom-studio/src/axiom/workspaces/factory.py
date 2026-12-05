@@ -242,6 +242,15 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         self.palette.itemDoubleClicked.connect(lambda it: self.add_part(it.data(Qt.UserRole)))  # add on double-click
         self.splitter.insertWidget(0, self.palette)  # left side
         bar = QHBoxLayout()  # top bar
+        self.paused = False  # Pause holds the scene and the PLC where they are
+        for attr, text, tip, slot in (("play_btn", "Play", "Play (run the scene)", self.play), ("pause_btn", "Pause", "Pause (hold everything where it is)", self.pause),  # transport buttons
+                                      ("stop_btn", "Stop", "Stop (back to Edit, scene and PLC stop)", self.stop)):  # stop
+            b = QPushButton(text)  # Factory I/O-style transport button
+            b.setToolTip(tip)  # words for the symbol
+            b.setAccessibleName(tip.split(" (")[0])  # screen readers
+            b.clicked.connect(slot)  # action
+            setattr(self, attr, b)  # keep
+            bar.addWidget(b)  # add
         self.mode = QButtonGroup(self)  # Edit / Run toggle
         self.edit_btn = QRadioButton("Edit")  # edit mode
         self.run_btn = QRadioButton("Run")  # run mode
@@ -261,13 +270,19 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
             self.speed.addItem(text, val)  # entry
         self.speed.currentIndexChanged.connect(lambda _i: self.session.set_speed(self.speed.currentData()))  # change pacing
         bar.addWidget(self.speed)  # add
+        bar.addStretch(1)  # gap
+        from .hardware_link import LinkBadge  # hardware link status (late import: same session module)
+        self.link_badge = LinkBadge(self.session)  # hardware status + always-visible Disconnect
+        bar.addWidget(self.link_badge)  # right end of the first row
+        self.canvas_layout.addLayout(bar)  # first row: run controls
+        bar = QHBoxLayout()  # second row: scene and file actions
         for text, slot in (("Reset", self.reset), ("FC-1 template", self.load_fc1), ("Iso", lambda: self.view3d.set_view("Isometric", -35.0, 25.0)),  # actions
                            ("Top", lambda: self.view3d.set_view("Top", 0.0, 89.0)), ("Export STEP", self.export_step), ("FreeCAD macro", self.send_to_freecad), ("Save", self.save)):  # more
             b = QPushButton(text)  # button
             b.clicked.connect(slot)  # action
             bar.addWidget(b)  # add
         bar.addStretch(1)  # push left
-        self.canvas_layout.addLayout(bar)  # top of the canvas
+        self.canvas_layout.addLayout(bar)  # second row
         self.views = QSplitter(Qt.Horizontal)  # 2D and 3D side by side
         self.view = SceneView(self)  # 2D scene drawing
         self.view3d = FactoryView3D()  # 3D view of the same scene
@@ -354,12 +369,14 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
                 self.edit_btn.setChecked(True)  # back to Edit
                 return  # stay in Edit
             un = self.session.cosim.unmapped  # tags without a PLC tag
-            self.note.setText(f"Running on the PLC simulator. Tags with no PLC tag of the same name: {', '.join(un) if un else 'none'}.")  # status
+            who = "real hardware (" + self.session.link.mode.upper() + ")" if self.session.link.active else "the PLC simulator"  # who drives the scene
+            self.note.setText(f"Running on {who}. Tags not linked: {', '.join(un) if un else 'none'}.")  # status
             self.running = True  # Run mode
             self.session.animating = True  # this view drives the clock
             self.timer.start()  # animate
             self.pace_timer.start()  # real-time scans
         elif not on and self.running:  # stop
+            self.paused = False  # clear Pause
             self.timer.stop()  # stop animation
             self.pace_timer.stop()  # no more scans
             self.session.animating = False  # clock released
@@ -367,6 +384,28 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
             self.running = False  # Edit mode
             self.note.setText("Edit mode.")  # status
         self.refresh()  # redraw
+
+    def play(self) -> None:  # ▶: start, or carry on after Pause
+        if self.running and self.paused:  # paused
+            self.paused = False  # carry on
+            self.session.set_speed(self.session.speed)  # fresh pacer from now (no catch-up burst)
+            self.timer.start()  # animate
+            self.pace_timer.start()  # scans
+            self.note.setText("Running again after Pause.")  # status
+        elif not self.running:  # in Edit
+            self.run_btn.setChecked(True)  # same as Run
+
+    def pause(self) -> None:  # ⏸: hold scene and PLC (HIL: the real PLC keeps scanning but gets no new sensor values)
+        if self.running and not self.paused:  # running
+            self.paused = True  # hold
+            self.timer.stop()  # no frames
+            self.pace_timer.stop()  # no scans
+            held = " The real PLC keeps running but sees frozen sensor values." if self.session.link.active and self.session.link.mode == "hil" else ""  # HIL note
+            self.note.setText("Paused." + held)  # status
+
+    def stop(self) -> None:  # ■: back to Edit
+        self.paused = False  # clear
+        self.edit_btn.setChecked(True)  # same as Edit
 
     def set_view_mode(self, mode: str) -> None:  # 2D, 3D or both
         self.view.setVisible(mode in ("2D", "2D + 3D"))  # 2D
@@ -382,7 +421,8 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
             return  # nothing
         self.session.advance(self.timer.interval() / 1000.0)  # due ticks (fast mode: half a second of simulated time)
         pace = self.session.pacer.stats.summary() if self.session.pacer is not None else "Fast mode: not paced to the wall clock."  # timing line
-        self.note.setText(f"Running on the PLC simulator. {pace} 3D: {f3.LIMITS_3D}")  # status with the stated limits
+        who = "real hardware (" + self.session.link.mode.upper() + ")" if self.session.link.active else "the PLC simulator"  # who drives the scene
+        self.note.setText(f"Running on {who}. {pace} 3D: {f3.LIMITS_3D}")  # status with the stated limits
         self._after_step()  # faults and redraw
 
     def advance(self, seconds: float = 0.05) -> None:  # run a fixed amount of simulated time (tests, single-step)
