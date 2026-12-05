@@ -1,8 +1,14 @@
 # Progress
 
-Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests on Linux without a screen. Nothing has been run on Windows with a real display yet.
+Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests without a screen. Nothing has been run on Windows with a real display yet. All five workspace branches are merged; 153 tests pass on Linux (8 skipped for engines not installed there).
 
-## Works (tested headless, 40 tests pass)
+## On real Windows (GitHub Windows runner, no screen)
+
+- Passed there: project model, undo, navigation, assistant previews, KiCad import/export with real `kicad-cli` ERC, Arm GCC firmware builds, the electrical, fluid, PLC, factory, comms, touchscreen, documents and analysis tests, and the headless UI test of every workspace.
+- Failed there and being fixed: the QEMU virtual-board debug tests (QEMU starts but its debug port does not open in time); ngspice simulation and instrument tests (ngspice.dll could not find its own libomp DLL, fix pushed); sigrok-cli decoding (exits with no message, more detail added); the datasheet PDF test (test font missing on Windows, fix pushed).
+- Installer: built in CI with ngspice, Arm GCC/GDB, OpenOCD, QEMU and sigrok-cli bundled, and the packaged app is started headless to open every workspace (smoke test). Nobody has clicked through the installer on a real PC yet. See INSTALL.md.
+
+## Works (tested headless)
 
 ### Shell and shared model
 - Project folder with `project.axiom.json`: parts, signals (rename once, every view updates), MCU pin map, links, robot links/joints, runs.
