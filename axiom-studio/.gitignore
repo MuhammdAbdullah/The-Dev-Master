@@ -10,3 +10,4 @@ build/
 dist/
 # Package metadata created by pip
 *.egg-info/
+engines/

@@ -16,6 +16,8 @@ ENGINES = {  # engine id -> (title, executable names, Windows install globs)
     "gcc": ("Arm GCC", ["arm-none-eabi-gcc"], [r"C:\Program Files*\Arm GNU Toolchain*\*\bin\arm-none-eabi-gcc.exe"]),  # compiler
     "freecad": ("FreeCAD (no GUI)", ["FreeCADCmd", "freecadcmd"], [r"C:\Program Files\FreeCAD*\bin\FreeCADCmd.exe"]),  # FreeCAD
     "ngspice": ("ngspice", ["ngspice_con", "ngspice"], [r"C:\Program Files\Spice64\bin\ngspice_con.exe", r"C:\Spice64\bin\ngspice_con.exe"]),  # SPICE (console build on Windows, the GUI build prints nothing to stdout)
+    "qemu": ("QEMU Arm (virtual STM32)", ["qemu-system-arm"], [r"C:\Program Files\qemu\qemu-system-arm.exe"]),  # virtual board
+    "sigrok-cli": ("sigrok-cli (logic decoders)", ["sigrok-cli"], [r"C:\Program Files*\sigrok\sigrok-cli\sigrok-cli.exe"]),  # protocol decoders
     "renode": ("Renode", ["renode"], [r"C:\Program Files\Renode\bin\Renode.exe"]),  # MCU simulator
     "ros2": ("ROS 2", ["ros2"], [r"C:\pixi_ws\ros2-windows\Scripts\ros2.exe"]),  # ROS 2
     "check_urdf": ("URDF checker", ["check_urdf"], []),  # urdfdom tool
@@ -53,8 +55,8 @@ def find_engine(engine_id: str, overrides: dict[str, str] | None = None) -> str 
     if overrides and overrides.get(engine_id) and Path(overrides[engine_id]).exists():  # user set a path in Settings
         return overrides[engine_id]  # use it
     for name in names:  # bundled copy first
-        for candidate in bundled_root().glob(f"*/bin/{name}*"):  # engines/<engine>/bin/<name>[.exe]
-            if candidate.is_file():  # real file
+        for candidate in sorted(bundled_root().glob(f"*/bin/{name}*")):  # engines/<engine>/bin/<name>[.exe]
+            if candidate.is_file() and candidate.name.lower() in (name.lower(), name.lower() + ".exe"):  # exact program (not arm-none-eabi-gcc-ar and the like)
                 return str(candidate)  # use it
     for name in names:  # then PATH
         found = shutil.which(name)  # search PATH

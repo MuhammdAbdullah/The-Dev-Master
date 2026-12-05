@@ -3,6 +3,7 @@
 from __future__ import annotations  # allow modern type hints
 
 import shutil  # which()
+from .discovery import find_engine  # bundled engines first
 import socket  # wait for the GDB port
 import subprocess  # run the emulator
 import time  # waiting
@@ -33,7 +34,7 @@ class QemuBoard:  # one running QEMU with a GDB server
         if not self.machine:  # no close machine
             raise ValueError(f"No QEMU machine for {mcu}; use Renode")  # clear error
         self.gdb_port = gdb_port or free_port()  # GDB server port (a free one unless given; Windows reserves some port ranges)
-        self.exe = exe or shutil.which("qemu-system-arm")  # emulator path
+        self.exe = exe or find_engine("qemu")  # emulator path (bundled copy, PATH, then the usual install folder)
         self.proc: subprocess.Popen | None = None  # running emulator
         self.log_path = self.elf.parent / "qemu.log"  # QEMU messages go here (a file never blocks, unlike a pipe on Windows)
 

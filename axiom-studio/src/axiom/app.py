@@ -34,7 +34,37 @@ def build_window(argv: list[str]) -> tuple[QApplication, MainWindow]:  # create 
     return app, window  # both
 
 
+def smoke_test(report: Path) -> int:  # start, open every workspace, list engines, quit (used by the installer build)
+    import os  # environment
+    import tempfile  # throwaway settings and project
+    from .engines.discovery import discover_engines  # engine status
+    from .workspaces.registry import WORKSPACES  # every workspace
+    os.environ.setdefault("AXIOM_SETTINGS_DIR", tempfile.mkdtemp())  # do not touch real settings
+    lines = [f"python {sys.version.split()[0]}"]  # report lines
+    try:  # any failure is written to the report
+        app, window = build_window(["axiom"])  # build the window
+        window.confirm_close = False  # no close prompt
+        for spec in WORKSPACES:  # each workspace
+            window.open_workspace(spec.id)  # open it
+            app.processEvents()  # let it paint
+            page = window.pages.get(spec.id)  # its page
+            lines.append(f"workspace {spec.id}: {type(page).__module__ if page else 'missing'}")  # which module loaded
+        for info in discover_engines():  # each engine
+            lines.append(f"engine {info.id}: {info.path or 'not found'}")  # where it is
+        window.close()  # close the window
+        lines.append("SMOKE TEST OK")  # success marker
+        code = 0  # success
+    except Exception as exc:  # startup failed
+        import traceback  # details
+        lines.append("SMOKE TEST FAILED: " + "".join(traceback.format_exception(exc)))  # write why
+        code = 1  # failure
+    report.write_text("\n".join(lines) + "\n", encoding="utf-8")  # save the report (the packaged app has no console)
+    return code  # exit code
+
+
 def main() -> int:  # entry point for "axiom-studio" and "python -m axiom"
+    if len(sys.argv) > 2 and sys.argv[1] == "--smoke-test":  # installer build check
+        return smoke_test(Path(sys.argv[2]))  # run it and quit
     app, window = build_window(sys.argv)  # build everything
     window.show()  # show the window
     return app.exec()  # run until closed

@@ -6,6 +6,10 @@ One open-source desktop app (Windows first) for designing, simulating and buildi
 
 Nothing in Axiom Studio is a safety, design-code or compliance certification. Every simulated result is an engineering estimate and shows the engine and limits behind it.
 
+## Install
+
+See [INSTALL.md](INSTALL.md) for the installer and for what is untested on Windows.
+
 ## Run it (Windows, from source)
 
 1. Install Python 3.12 (64-bit) from python.org.
@@ -18,7 +22,7 @@ pip install -e .[test]
 python -m axiom
 ```
 
-Optional engines it will use when found (on PATH or in their normal install folder): KiCad 9 (`kicad-cli`), OpenOCD, Arm GNU Toolchain (`arm-none-eabi-gcc`, `arm-none-eabi-gdb`), FreeCAD 1.x (`FreeCADCmd`), ROS 2 Jazzy. Settings shows which ones it found. A one-file Windows installer that bundles all engines is planned, not built yet.
+Optional engines it will use when found (on PATH or in their normal install folder): KiCad 9 (`kicad-cli`), OpenOCD, Arm GNU Toolchain (`arm-none-eabi-gcc`, `arm-none-eabi-gdb`), FreeCAD 1.x (`FreeCADCmd`), ROS 2 Jazzy. Settings shows which ones it found. A Windows installer with ngspice, Arm GCC/GDB, OpenOCD, QEMU and sigrok-cli bundled is built on every push: see [INSTALL.md](INSTALL.md).
 
 ## Tests
 
