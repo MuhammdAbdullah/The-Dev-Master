@@ -32,7 +32,7 @@ Nothing in Axiom Studio is a safety, design-code or compliance certification. Ev
 | [docs/progress.md](docs/progress.md) | Detailed progress log per workspace |
 | [docs/cad_todo.md](docs/cad_todo.md) | Mechanical CAD tools: done, partly done, planned |
 
-Requirements and design (private links): [requirements](https://claude.ai/artifact/7RSnhGD7EFZyUbgAeARWcg) and [design canvas](https://claude.ai/artifact/RFFWG6cVKkcGtVH9C9u9h8).
+Requirements and design (private links): [requirements](https://claude.ai/artifact/7RSnhGD7EFZyUbgAeARWcg) [design canvas](https://claude.ai/artifact/RFFWG6cVKkcGtVH9C9u9h8) and [status page](https://claude.ai/artifact/5Xmq8LHB4N35WQ9PgXjDcS).
 
 ## Run it from source (Windows)
 

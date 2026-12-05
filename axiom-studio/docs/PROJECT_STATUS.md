@@ -139,6 +139,7 @@ Stack: Python 3.12, Qt 6 through PySide6, engines as child processes ("engine ho
 | #7 | `axiom-factory-3d` | Factory 3D, real-time PLC, OpenPLC download, STM32 board PLC, Hardware Link | 154 passed, 27 skipped |
 | #8 | `axiom-assistant` | Assistant tools per workspace, cost tracking | 14 new tests, fake model |
 | #9 | `axiom-shortcuts` | Familiar shortcut registry, F1 help, cheat sheets | 193 passed, 34 skipped |
+| #10 | `axiom-docs` | This page, user guide, roadmap, README overview | Docs only |
 | #3 | `axiom-touch-docs` | Shown as open, but its workspaces are already merged; only a small test-file change is left | — |
 
 PRs #8 and #9 reported a missing `engines/sketch.py` on the base branch; that was fixed in `dab3f36b`.
