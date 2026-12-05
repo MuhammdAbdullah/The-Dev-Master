@@ -241,6 +241,7 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.modbus_bridge: modbus.PlcModbusBridge | None = None  # image <-> tables
         self.opcua = None  # OPC UA server
         self.listeners: list = []  # callables() when files reload
+        self.animating = False  # True while the factory view drives the simulated clock
         self.reload()  # read files
 
     def reload(self) -> None:  # read the PLC and scene files
