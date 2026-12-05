@@ -10,4 +10,7 @@ build/
 dist/
 # Package metadata created by pip
 *.egg-info/
+# Bundled engine binaries (made by packaging/bundle_engines.ps1)
 engines/
+# Engine code of the app itself is source, not bundled engines
+!src/axiom/engines/
