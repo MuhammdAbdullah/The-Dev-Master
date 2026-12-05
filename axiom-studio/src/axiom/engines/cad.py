@@ -28,6 +28,11 @@ class ChassisParams:  # RB-1 chassis plate (all mm); every number is editable in
     board_hole_pitch_x: float = 60.0  # PCB mounting hole spacing along x
     board_hole_pitch_y: float = 50.0  # PCB mounting hole spacing along y
     material: str = "PLA"  # material for mass and inertia
+    corner_fillet: float = 0.0  # radius of the four vertical plate corners; 0 = sharp
+    hole_chamfer: float = 0.0  # 45 degree lead-in on the top of each mounting hole; 0 = none
+
+
+OPTIONAL_PARAMS = ("corner_fillet", "hole_chamfer")  # parameters that may be 0 (feature off)
 
 
 @dataclass  # plain record
@@ -93,9 +98,11 @@ def _run_freecad(job: dict) -> CadResult:  # run one job inside FreeCADCmd
 # ---- OpenCASCADE (OCP) backend ------------------------------------------------------
 def _occt_chassis(p: ChassisParams, out_dir: Path) -> CadResult:  # same chassis with OCP
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut  # boolean cut
-    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder  # primitives
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder  # primitives
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # geometry
     shape = BRepPrimAPI_MakeBox(gp_Pnt(-p.length / 2, -p.width / 2, 0), p.length, p.width, p.thickness).Shape()  # plate
+    if p.corner_fillet > 0:  # round the four vertical corners before anything is cut
+        shape = _occt_fillet_vertical_edges(shape, p.corner_fillet)  # OpenCASCADE fillet
     for sx in (-1, 1):  # front and back axle are not both used; RB-1 has one axle, so cut only at +axle_x
         if sx < 0:  # rear has the caster, no notch
             continue  # skip
@@ -106,12 +113,34 @@ def _occt_chassis(p: ChassisParams, out_dir: Path) -> CadResult:  # same chassis
     for hx, hy in board_holes(p):  # PCB mounting holes
         cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(hx, hy, -1), gp_Dir(0, 0, 1)), p.hole_d / 2, p.thickness + 2).Shape()  # drill
         shape = BRepAlgoAPI_Cut(shape, cyl).Shape()  # cut it
+        if p.hole_chamfer > 0:  # lead-in cone on the top face
+            r, c = p.hole_d / 2, p.hole_chamfer  # hole radius and chamfer size
+            cone = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(hx, hy, p.thickness - c), gp_Dir(0, 0, 1)), r, r + c + 1e-3, c + 1e-3).Shape()  # slightly oversize so the cut is clean
+            shape = BRepAlgoAPI_Cut(shape, cone).Shape()  # cut the chamfer
     step = out_dir / "chassis.step"  # STEP output
     stl = out_dir / "chassis.stl"  # STL output
     occt_write_step(shape, step)  # write STEP
     occt_write_stl(shape, stl)  # write STL
     mass = occt_mass_props(shape, DENSITIES[p.material])  # mass properties
     return CadResult(str(step), str(stl), mass, board_holes(p))  # result
+
+
+def _occt_fillet_vertical_edges(shape, radius: float):  # fillet every edge that runs along z
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet  # fillet builder
+    from OCP.BRep import BRep_Tool  # vertex points
+    from OCP.TopAbs import TopAbs_EDGE  # edge type
+    from OCP.TopExp import TopExp, TopExp_Explorer  # walk the shape
+    from OCP.TopoDS import TopoDS  # casts
+    maker = BRepFilletAPI_MakeFillet(shape)  # builder
+    explorer = TopExp_Explorer(shape, TopAbs_EDGE)  # every edge
+    while explorer.More():  # each edge
+        edge = getattr(TopoDS, "Edge_s", None) or TopoDS.Edge  # cast name differs between OCP releases (Edge_s up to 7.x, Edge in 8.x)
+        edge = edge(explorer.Current())  # edge
+        a, b = BRep_Tool.Pnt_s(TopExp.FirstVertex_s(edge)), BRep_Tool.Pnt_s(TopExp.LastVertex_s(edge))  # end points
+        if abs(a.X() - b.X()) < 1e-6 and abs(a.Y() - b.Y()) < 1e-6 and abs(a.Z() - b.Z()) > 1e-6:  # runs along z
+            maker.Add(radius, edge)  # fillet it
+        explorer.Next()  # next edge
+    return maker.Shape()  # rounded plate
 
 
 def occt_mass_props(shape, density: float) -> MassProps:  # volume, mass, centre of mass and inertia with OCP

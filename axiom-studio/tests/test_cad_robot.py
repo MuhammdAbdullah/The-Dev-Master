@@ -1,5 +1,6 @@
 """Tests for the CAD engine (OpenCASCADE backend in the cloud), URDF export and the ROS 2 package."""  # module purpose
 
+import math  # hand calculations
 import xml.etree.ElementTree as ET  # read URDF back
 
 import pytest  # test framework
@@ -38,6 +39,43 @@ def test_changing_a_dimension_changes_mass(tmp_path):  # parametric: thicker pla
     thin = cad.build_chassis(cad.ChassisParams(thickness=3), tmp_path / "a").mass.mass_kg  # 3 mm
     thick = cad.build_chassis(cad.ChassisParams(thickness=6), tmp_path / "b").mass.mass_kg  # 6 mm
     assert thick == pytest.approx(2 * thin, rel=1e-3)  # twice as heavy
+
+
+def _plate_volume(p, fillet=0.0, chamfer=0.0):  # hand calculation of the chassis volume with fillet and chamfer
+    hole = math.pi * (p.hole_d / 2) ** 2 * p.thickness  # one plain hole
+    v = p.length * p.width * p.thickness - 2 * p.wheel_cut_length * p.wheel_cut_depth * p.thickness - 4 * hole  # plate minus cuts
+    v -= 4 * (1 - math.pi / 4) * fillet ** 2 * p.thickness  # four rounded corners
+    r = p.hole_d / 2  # hole radius
+    v -= 4 * (math.pi * chamfer / 3 * ((r + chamfer) ** 2 + (r + chamfer) * r + r ** 2) - math.pi * r ** 2 * chamfer)  # four 45 degree lead-ins (frustum minus the hole)
+    return v  # mm^3
+
+
+@pytest.mark.skipif(not cad.backend_name(), reason="no CAD kernel installed")  # needs OCP or FreeCAD
+def test_fillet_and_chamfer_default_backend(tmp_path):  # whichever backend build_chassis picks
+    p = cad.ChassisParams(corner_fillet=6.0, hole_chamfer=0.8)  # both features on
+    res = cad.build_chassis(p, tmp_path)  # build
+    assert res.mass.volume_mm3 == pytest.approx(_plate_volume(p, 6.0, 0.8), rel=2e-3)  # matches hand calculation
+    assert res.mass.volume_mm3 < cad.build_chassis(cad.ChassisParams(), tmp_path / "plain").mass.volume_mm3  # material was removed
+
+
+def test_fillet_and_chamfer_opencascade_backend(tmp_path):  # OCP path directly, so it is tested even when FreeCAD is installed
+    pytest.importorskip("OCP")  # needs the OpenCASCADE wheel
+    p = cad.ChassisParams(corner_fillet=6.0, hole_chamfer=0.8)  # both features on
+    (tmp_path / "o").mkdir()  # output folder
+    res = cad._occt_chassis(p, tmp_path / "o")  # OCP backend
+    assert res.mass.volume_mm3 == pytest.approx(_plate_volume(p, 6.0, 0.8), rel=2e-3)  # matches hand calculation
+    plain = cad._occt_chassis(cad.ChassisParams(), tmp_path / "o").mass.volume_mm3  # no features
+    assert plain == pytest.approx(_plate_volume(cad.ChassisParams()), rel=1e-3)  # defaults unchanged
+
+
+def test_fillet_and_chamfer_limits():  # impossible sizes are rejected before a build
+    from axiom.assistant.ops import chassis_problems  # geometry checks
+    assert chassis_problems(cad.ChassisParams()) == []  # defaults fine
+    assert chassis_problems(cad.ChassisParams(corner_fillet=6.0, hole_chamfer=0.8)) == []  # sensible values fine
+    assert any("Corner fillet" in m for m in chassis_problems(cad.ChassisParams(corner_fillet=60.0)))  # bigger than half the plate
+    assert any("wheel notch" in m for m in chassis_problems(cad.ChassisParams(corner_fillet=12.0)))  # meets the notch (40+25+12 > 75)
+    assert any("Hole chamfer" in m for m in chassis_problems(cad.ChassisParams(hole_chamfer=5.0)))  # deeper than the 4 mm plate
+    assert any("negative" in m for m in chassis_problems(cad.ChassisParams(corner_fillet=-1.0)))  # negative
 
 
 def test_urdf_from_template_is_valid(tmp_path):  # URDF has every link and joint and passes check_urdf

@@ -14,7 +14,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [~] **Parametric part from dimensions**: Only the RB-1 chassis with a fixed set of parameters; Rebuild works.
 - [~] **Extrude and extruded cut from your own sketch**: Extrude works as a new body from closed outlines; extruded cut and merging with other bodies are planned.
-- [ ] **Fillet and chamfer**: OpenCASCADE fillet and chamfer.
+- [~] **Fillet and chamfer**: Chassis only: corner fillet on the plate and a 45 degree lead-in on the mounting holes (OpenCASCADE fillet; FreeCAD and OCP backends). Picking any edge in the 3D view is planned.
 - [ ] **Hole tool (tapped, counterbore, countersink)**: Board holes in the chassis are plain drilled holes today.
 - [ ] **Linear and circular patterns, mirror**: 
 - [ ] **Revolve, sweep, loft**: 
@@ -100,4 +100,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 13 work, 17 partly, 35 planned.
+Totals: 13 work, 18 partly, 34 planned.

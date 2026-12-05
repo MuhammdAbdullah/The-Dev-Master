@@ -457,6 +457,15 @@ def chassis_problems(p: Any) -> list[str]:  # checks that keep the plate buildab
         problems.append("Wheel notch runs past the end of the plate")  # problem
     if p.board_hole_pitch_x + p.hole_d >= p.length or p.board_hole_pitch_y + p.hole_d >= p.width - 2 * p.wheel_cut_depth:  # holes off the plate or into the notches
         problems.append("Board holes do not fit on the plate between the wheel notches")  # problem
+    fillet, chamfer = float(getattr(p, "corner_fillet", 0)), float(getattr(p, "hole_chamfer", 0))  # optional features
+    if fillet < 0 or chamfer < 0:  # negative size
+        problems.append("corner_fillet and hole_chamfer cannot be negative")  # problem
+    if fillet >= min(p.length, p.width) / 2:  # corner radius eats the plate
+        problems.append("Corner fillet is larger than half the plate")  # problem
+    elif fillet and abs(p.axle_x) + p.wheel_cut_length / 2 + fillet > p.length / 2:  # rounded corner would meet the wheel notch
+        problems.append("Corner fillet runs into the wheel notch")  # problem
+    if chamfer >= p.thickness or p.hole_d / 2 + chamfer >= min(p.board_hole_pitch_x, p.board_hole_pitch_y) / 2:  # chamfer deeper than plate or holes merge
+        problems.append("Hole chamfer is larger than the plate thickness or reaches the next hole")  # problem
     return problems  # list
 
 

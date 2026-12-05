@@ -23,7 +23,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Sketch', 'Trim, extend, offset, mirror entities', PLANNED, ''),  # trim, extend, offset, mirror entities
     RoadmapItem('Part modelling', 'Parametric part from dimensions', PARTIAL, 'Only the RB-1 chassis with a fixed set of parameters; Rebuild works.'),  # parametric part from dimensions
     RoadmapItem('Part modelling', 'Extrude and extruded cut from your own sketch', PARTIAL, 'Extrude works as a new body from closed outlines; extruded cut and merging with other bodies are planned.'),  # extrude and extruded cut from your own sketch
-    RoadmapItem('Part modelling', 'Fillet and chamfer', PLANNED, 'OpenCASCADE fillet and chamfer.'),  # fillet and chamfer
+    RoadmapItem('Part modelling', 'Fillet and chamfer', PARTIAL, 'Chassis only: corner fillet on the plate and a 45 degree lead-in on the mounting holes (OpenCASCADE fillet; FreeCAD and OCP backends). Picking any edge in the 3D view is planned.'),  # fillet and chamfer
     RoadmapItem('Part modelling', 'Hole tool (tapped, counterbore, countersink)', PLANNED, 'Board holes in the chassis are plain drilled holes today.'),  # hole tool
     RoadmapItem('Part modelling', 'Linear and circular patterns, mirror', PLANNED, ''),  # linear and circular patterns, mirror
     RoadmapItem('Part modelling', 'Revolve, sweep, loft', PLANNED, ''),  # revolve, sweep, loft
