@@ -42,6 +42,9 @@ class SettingsPage(QWidget):  # the Settings screen
         self.theme.addItems(["dark", "light"])  # choices
         self.theme.setCurrentText(s.theme)  # current value
         f.addRow("Theme", self.theme)  # row
+        self.workspace_themes = QCheckBox("Familiar colours per workspace (PCB dark, CAD light grey, PLC light...); off uses the theme above everywhere")  # per-workspace themes
+        self.workspace_themes.setChecked(getattr(s, "workspace_themes", True))  # current value
+        f.addRow("Workspace themes", self.workspace_themes)  # row
         self.mode = QComboBox()  # user mode picker
         self.mode.addItems(["pro", "field", "learn"])  # engineer, electrician, student
         self.mode.setCurrentText(s.mode)  # current value
@@ -137,6 +140,7 @@ class SettingsPage(QWidget):  # the Settings screen
     def save(self) -> None:  # copy fields into settings and write them
         s = self.ctx.settings  # short name
         s.theme = self.theme.currentText()  # theme
+        s.workspace_themes = self.workspace_themes.isChecked()  # per-workspace themes
         s.mode = self.mode.currentText()  # mode
         s.layout_preset = self.preset.currentText()  # preset
         s.reduce_motion = self.reduce_motion.isChecked()  # motion

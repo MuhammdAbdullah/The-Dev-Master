@@ -209,3 +209,14 @@ def test_slim_strip_shows_only_related_workspaces(window):  # PCB work does not 
     window.open_workspace("plc")  # PLC programming
     assert "plc" in window.rail.buttons and "wiring" in window.rail.buttons  # PLC and its related ones
     assert "pcb" in window.rail.buttons  # PCB stays reachable as recent
+
+
+def test_workspace_themes_and_global_override(window):  # PCB dark, CAD light; one switch turns it off
+    window.open_workspace("pcb")  # PCB
+    assert "#25272B" in window.pages["pcb"].styleSheet() and window.theme_name("pcb") == "EDA dark"  # dark EDA colours on the page only
+    window.open_workspace("cad")  # CAD
+    assert "#E9EBEE" in window.pages["cad"].styleSheet()  # light grey CAD colours
+    assert "#25272B" not in window.styleSheet()  # shell chrome keeps the global theme
+    window.ctx.settings.workspace_themes = False  # one theme everywhere
+    window.apply_theme()  # re-theme
+    assert window.pages["cad"].styleSheet() == "" and window.theme_name("cad").startswith("Axiom")  # pages follow the global theme

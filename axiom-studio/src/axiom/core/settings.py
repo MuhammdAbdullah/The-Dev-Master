@@ -22,7 +22,8 @@ def settings_dir() -> Path:  # folder where settings.json lives
 
 @dataclass  # plain record
 class Settings:  # everything on the Settings screen except the secret key
-    theme: str = "dark"  # dark or light
+    theme: str = "dark"  # dark or light: the shell, and every workspace when workspace_themes is off
+    workspace_themes: bool = True  # each workspace uses the colours of the tool it follows (off: one theme everywhere)
     mode: str = "pro"  # pro (engineer), field (electrician), learn (student)
     layout_preset: str = "familiar"  # familiar (per workspace) or unified
     reduce_motion: bool = False  # follow the Windows "reduce animations" setting

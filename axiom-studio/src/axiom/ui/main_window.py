@@ -4,9 +4,9 @@ from __future__ import annotations  # allow modern type hints
 
 import importlib  # load workspace modules lazily
 
-from PySide6.QtCore import Qt  # flags
+from PySide6.QtCore import QPropertyAnimation, Qt  # flags and fades
 from PySide6.QtGui import QAction  # menu actions (keys come from the shortcut registry)
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,  # widgets
+from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QFileDialog, QFrame, QHBoxLayout,  # widgets
                                QInputDialog, QLabel, QLineEdit, QListWidget,  # more widgets
                                QMainWindow, QMessageBox, QPlainTextEdit,  # more widgets
                                QPushButton, QSplitter, QStackedWidget,  # more widgets
@@ -23,7 +23,7 @@ from .context import AppContext  # shared state
 from .settings_page import SettingsPage  # settings screen
 from .shortcuts_ui import ShortcutHelpOverlay, ShortcutManager  # central keyboard shortcuts
 from .switcher import WorkspaceMap, WorkspaceSwitcher  # switcher and map
-from .theme import stylesheet  # colours
+from .theme import WORKSPACE_THEMES, stylesheet, workspace_tokens  # colours
 from .workspace_base import PlaceholderWorkspace, WorkspaceWidget  # workspace skeleton
 
 SETTINGS_ID = "settings"  # pseudo-workspace id for the Settings screen
@@ -315,17 +315,30 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
                         self.ctx.report("Error", f"Could not load {spec.title}: {exc}", spec.id)  # show in Problems
                 page = cls(spec, self.ctx)  # build it
             self.pages[workspace_id] = page  # remember it
+            self._theme_page(workspace_id, page)  # its familiar colours
             self.stack.addWidget(page)  # add to the stack
         return self.pages[workspace_id]  # the page
 
     def _show_location(self, loc: Location) -> None:  # make the window match a history location
         page = self.page_for(loc.workspace)  # get or create the page
+        changed = self.stack.currentWidget() is not page  # a real switch
         self.stack.setCurrentWidget(page)  # show it
+        if changed and not self.ctx.settings.reduce_motion:  # short fade so different workspace colours do not flash
+            effect = QGraphicsOpacityEffect(page)  # opacity on the page
+            page.setGraphicsEffect(effect)  # attach
+            anim = QPropertyAnimation(effect, b"opacity", self)  # fade in
+            anim.setDuration(140)  # quick
+            anim.setStartValue(0.55)  # start dimmed
+            anim.setEndValue(1.0)  # end solid
+            anim.finished.connect(lambda p=page: p.setGraphicsEffect(None))  # remove the effect afterwards (keeps drawing fast)
+            anim.start()  # run
+            self._fade = anim  # keep it alive
         self.rail.set_active(loc.workspace)  # rail highlight
         title = "Settings" if loc.workspace == SETTINGS_ID else by_id(loc.workspace).title  # workspace name
         hue = "#A9B1BF" if loc.workspace == SETTINGS_ID else by_id(loc.workspace).hue  # workspace colour
         self.strip.setStyleSheet(f"background: {hue};")  # colour strip
         self.breadcrumb.setText(f"{self.ctx.project.model.name} / {title} ▾")  # breadcrumb
+        self.breadcrumb.setToolTip(f"Theme: {self.theme_name(loc.workspace)} (Settings > Workspace themes)")  # which colours this workspace uses
         self.setWindowTitle(f"{title} - {self.ctx.project.model.name} - Axiom Studio")  # window title
         self.carried.setText(f"carried: {loc.carried.label}" if loc.carried else "")  # carried chip
         self.back_btn.setEnabled(self.nav.can_back())  # back state
@@ -485,8 +498,24 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         path = self.ctx.project.save()  # write model
         self.ctx.log(f"Saved {path}")  # console note
 
-    def apply_theme(self) -> None:  # apply the current theme to the whole app
-        QApplication.instance().setStyleSheet(stylesheet(self.ctx.settings.theme))  # one style sheet
+    def apply_theme(self) -> None:  # shell in the global theme, each workspace page in its own (or the global one)
+        QApplication.instance().setStyleSheet(stylesheet(self.ctx.settings.theme))  # shell chrome stays consistent
+        for wid, page in self.pages.items():  # every page made so far
+            self._theme_page(wid, page)  # its colours
+
+    def _theme_page(self, workspace_id: str, page: QWidget) -> None:  # colours for one workspace page
+        if workspace_id == SETTINGS_ID:  # settings follows the shell
+            return  # nothing to do
+        s = self.ctx.settings  # settings
+        per = getattr(s, "workspace_themes", True)  # familiar themes on?
+        if per and workspace_id in WORKSPACE_THEMES:  # has its own theme
+            page.setStyleSheet(stylesheet(workspace_tokens(workspace_id, s.theme, True)))  # scoped to this page
+        else:  # global theme
+            page.setStyleSheet("")  # inherit the app style sheet
+
+    def theme_name(self, workspace_id: str) -> str:  # which theme a workspace shows (for the status line and tests)
+        per = getattr(self.ctx.settings, "workspace_themes", True)  # familiar themes on?
+        return WORKSPACE_THEMES[workspace_id][0] if per and workspace_id in WORKSPACE_THEMES else f"Axiom {self.ctx.settings.theme}"  # name
 
     def toggle_theme(self) -> None:  # View > Toggle light/dark
         self.ctx.settings.theme = "light" if self.ctx.settings.theme == "dark" else "dark"  # flip
