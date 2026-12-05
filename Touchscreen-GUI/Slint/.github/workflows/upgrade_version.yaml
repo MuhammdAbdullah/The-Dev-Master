@@ -1,0 +1,81 @@
+# Copyright © SixtyFPS GmbH <info@slint.dev>
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+name: Upgrade Version Number
+
+on:
+    workflow_dispatch:
+        inputs:
+            new_version:
+                description: "The new version number"
+                required: true
+
+jobs:
+    upgrade_version_number:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: ./.github/actions/setup-rust
+              with:
+                  cache: false
+            - uses: jdx/mise-action@v5.3.0
+              with:
+                  version: 2026.11.1
+                  install_args: uv
+            - name: Upgrade the version
+              run: scripts/upgrade_version.sh "${{ github.event.inputs.new_version }}"
+
+            - name: Commit
+              run: |
+                  git config --global user.email "${GITHUB_ACTOR}@users.noreply.github.com"
+                  git config --global user.name "${GITHUB_ACTOR}"
+                  git commit -a --message "Bump version number to ${{ github.event.inputs.new_version }}"
+            - name: Result
+              run: |
+                  git diff
+
+            - name: Push changes
+              uses: ad-m/github-push-action@master
+              with:
+                  branch: wip/version-bump
+
+    # update https://releases.slint.dev/versions.json
+    update_versions_json:
+        runs-on: ubuntu-latest
+        if: github.ref == 'refs/heads/master'
+        steps:
+            - name: Generate a token
+              id: app-token
+              uses: actions/create-github-app-token@v3
+              with:
+                  app-id: ${{ vars.READ_WRITE_APP_ID }}
+                  private-key: ${{ secrets.READ_WRITE_PRIVATE_KEY }}
+                  repositories: www-releases
+            - name: Clone www-releases directory
+              uses: actions/checkout@v7
+              with:
+                  repository: slint-ui/www-releases
+                  sparse-checkout: |
+                      releases/versions.json
+                  path: www-releases
+                  token: ${{ steps.app-token.outputs.token }}
+            - name: Update version in versions.json
+              run: |
+                  sed -i '0,/"version": "[0-9]\+\.[0-9]\+\.[0-9]\+"/s//"version": "${{ github.event.inputs.new_version }}"/' www-releases/releases/versions.json
+            - name: Adjust redirections
+              run: |
+                  sed -i "/\/[0-9]*\.[0-9]*\.[0-9]*\/* https:\/\/snapshots\.slint\.dev\/master\/:splat/ s/[0-9]*\.[0-9]*\.[0-9]*/${{ github.event.inputs.new_version }}/" www-releases/releases/_redirects
+            - name: Get GitHub App User ID
+              id: get-user-id
+              run: echo "user-id=$(gh api "/users/${{ steps.app-token.outputs.app-slug }}[bot]" --jq .id)" >> "$GITHUB_OUTPUT"
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+            - name: commit and push
+              working-directory: ./www-releases
+              run: |
+                  git config user.name '${{ steps.app-token.outputs.app-slug }}[bot]'
+                  git config user.email '${{ steps.get-user-id.outputs.user-id }}+${{ steps.app-token.outputs.app-slug }}[bot]@users.noreply.github.com>'
+                  git add .
+                  git add -u .
+                  git commit --message "Update $NAME from $GITHUB_REPOSITORY" --message "Update versions.json"
+                  git push

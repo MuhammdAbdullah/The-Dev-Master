@@ -1,0 +1,20 @@
+# Copyright © Luke. D Jones <luke@ljones.dev>
+# SPDX-License-Identifier: MIT
+
+[workspace]
+
+[package]
+name = "zed_slint"
+version = "1.20.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+license = "MIT"
+
+[dependencies]
+# Don't update: a newer extension API requires a newer Zed.
+zed_extension_api = "0.6.0"
+
+[lib]
+path = "src/slint.rs"
+crate-type = ["cdylib"]

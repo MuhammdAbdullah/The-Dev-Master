@@ -1,0 +1,36 @@
+# Copyright © SixtyFPS GmbH <info@slint.dev>
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+[package]
+name = "test-driver-cpp"
+description = "Driver for the C++-based tests in Slint"
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[[bin]]
+path = "main.rs"
+name = "test-driver-cpp"
+
+[dev-dependencies]
+i-slint-compiler = { workspace = true, features = ["default", "cpp", "display-diagnostics", "bundle-translations", "renderer-software"] }
+
+cc = "1.0.54"
+scopeguard = "1.1.0"
+serde_json = "1"
+tempfile = "3"
+test_driver_lib = { path = "../driverlib" }
+
+[build-dependencies]
+test_driver_lib = { path = "../driverlib" }
+
+[features]
+default = ["backend-qt"]
+# Passed on to slint-cpp.
+backend-qt = []
+live-preview = []

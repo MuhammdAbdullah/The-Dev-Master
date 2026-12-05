@@ -1,0 +1,642 @@
+[
+  {
+    "PushClipLayer": {
+      "clip": "M0,0 L72,0 L72,29 L0,29 Z",
+      "fill": "NonZero",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        3.6
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            0.0,
+            0.902
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 10.5,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 198,
+          "x": 0.0,
+          "y": 11.2245
+        },
+        {
+          "id": 1,
+          "x": 3.948,
+          "y": 11.2245
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        3.6
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 10.5,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 53,
+          "x": 6.678,
+          "y": 11.2245
+        },
+        {
+          "id": 70,
+          "x": 11.781,
+          "y": 11.2245
+        },
+        {
+          "id": 68,
+          "x": 17.703,
+          "y": 11.2245
+        },
+        {
+          "id": 73,
+          "x": 22.743,
+          "y": 11.2245
+        },
+        {
+          "id": 79,
+          "x": 29.232,
+          "y": 11.2245
+        },
+        {
+          "id": 80,
+          "x": 35.721,
+          "y": 11.2245
+        },
+        {
+          "id": 77,
+          "x": 42.0735,
+          "y": 11.2245
+        },
+        {
+          "id": 80,
+          "x": 44.7825,
+          "y": 11.2245
+        },
+        {
+          "id": 72,
+          "x": 51.135,
+          "y": 11.2245
+        },
+        {
+          "id": 90,
+          "x": 57.5925,
+          "y": 11.2245
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        3.6
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M6.678,12 L62.9475,12 L62.9475,13 L6.678,13 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        3.6
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            0.0,
+            0.902
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 10.5,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 198,
+          "x": 0.0,
+          "y": 11.2245
+        },
+        {
+          "id": 1,
+          "x": 3.948,
+          "y": 11.2245
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        17.901
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 10.5,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 54,
+          "x": 6.678,
+          "y": 11.2245
+        },
+        {
+          "id": 84,
+          "x": 14.3535,
+          "y": 11.2245
+        },
+        {
+          "id": 66,
+          "x": 19.383,
+          "y": 11.2245
+        },
+        {
+          "id": 72,
+          "x": 25.2735,
+          "y": 11.2245
+        },
+        {
+          "id": 70,
+          "x": 31.731,
+          "y": 11.2245
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        17.901
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M6.678,27 L37.653,27 L37.653,28 L6.678,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        3.6
+      ]
+    }
+  },
+  "PopLayer",
+  {
+    "PushClipLayer": {
+      "clip": "M0,0 L72,0 L72,31 L0,31 Z",
+      "fill": "NonZero",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        33.2
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            0.0,
+            0.902
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 11.3,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 198,
+          "x": 0.0,
+          "y": 12.0797
+        },
+        {
+          "id": 1,
+          "x": 4.2488,
+          "y": 12.0797
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        33.2
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.8,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 11.3,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 39,
+          "x": 7.1868,
+          "y": 12.0797
+        },
+        {
+          "id": 70,
+          "x": 13.0515,
+          "y": 12.0797
+        },
+        {
+          "id": 70,
+          "x": 19.4247,
+          "y": 12.0797
+        },
+        {
+          "id": 69,
+          "x": 25.7979,
+          "y": 12.0797
+        },
+        {
+          "id": 67,
+          "x": 32.7474,
+          "y": 12.0797
+        },
+        {
+          "id": 66,
+          "x": 39.6969,
+          "y": 12.0797
+        },
+        {
+          "id": 68,
+          "x": 46.0362,
+          "y": 12.0797
+        },
+        {
+          "id": 76,
+          "x": 51.4602,
+          "y": 12.0797
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        33.2
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.8,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M7.1868,13 L57.4944,13 L57.4944,14 L7.1868,14 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        33.2
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            0.0,
+            0.902
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 11.3,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 198,
+          "x": 0.0,
+          "y": 12.0797
+        },
+        {
+          "id": 1,
+          "x": 4.2488,
+          "y": 12.0797
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        48.5906
+      ]
+    }
+  },
+  {
+    "GlyphRun": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.8,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "brush_alpha": 1.0,
+      "embolden": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "font_data": {
+        "index": 0,
+        "resource_id": 0
+      },
+      "font_size": 11.3,
+      "glyph_transform": null,
+      "glyphs": [
+        {
+          "id": 42,
+          "x": 7.1868,
+          "y": 12.0797
+        },
+        {
+          "id": 79,
+          "x": 11.0175,
+          "y": 12.0797
+        },
+        {
+          "id": 84,
+          "x": 18.0009,
+          "y": 12.0797
+        },
+        {
+          "id": 85,
+          "x": 23.4136,
+          "y": 12.0797
+        },
+        {
+          "id": 66,
+          "x": 27.4929,
+          "y": 12.0797
+        },
+        {
+          "id": 77,
+          "x": 33.8322,
+          "y": 12.0797
+        },
+        {
+          "id": 77,
+          "x": 36.7476,
+          "y": 12.0797
+        }
+      ],
+      "hint": false,
+      "normalized_coords": [],
+      "style": {
+        "Fill": "NonZero"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        48.5906
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.8,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M7.1868,29 L39.663,29 L39.663,30 L7.1868,30 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        4.3,
+        33.2
+      ]
+    }
+  },
+  "PopLayer"
+]

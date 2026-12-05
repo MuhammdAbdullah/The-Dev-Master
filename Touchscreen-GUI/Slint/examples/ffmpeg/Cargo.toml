@@ -1,0 +1,58 @@
+# Copyright © SixtyFPS GmbH <info@slint.dev>
+# SPDX-License-Identifier: MIT
+
+# cSpell: ignore ringbuf
+[package]
+name = "ffmpeg"
+version = "1.20.0"
+authors = ["Slint Developers <info@slint.dev>"]
+edition.workspace = true
+build = "build.rs"
+license = "MIT"
+publish = false
+
+[[bin]]
+path = "main.rs"
+name = "ffmpeg"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+path = "lib.rs"
+name = "ffmpeg_lib"
+
+[dependencies]
+slint = { path = "../../api/rs/slint", features = ["backend-android-activity-06"] }
+ffmpeg-next = { version = "9.0.0" }
+smol = { version = "2.0.0" }
+anyhow = { version = "1.0" }
+futures = { version = "0.3.28" }
+cpal = "0.18.2"
+ringbuf = "0.6.0"
+bytemuck = "1.13.1"
+derive_more = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ffmpeg-next = { version = "9.0.0", features = ["build"] }
+
+[build-dependencies]
+slint-build = { path = "../../api/rs/build" }
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[package.metadata.android.application]
+uses_cleartext_traffic = true
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 36
+
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW", "android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]

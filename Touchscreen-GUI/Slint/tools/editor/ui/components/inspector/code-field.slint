@@ -1,0 +1,55 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+import { Style, Typography, FieldStyle } from "../../style.slint";
+
+import { InspectorTextFieldBase } from "text-field-base.slint";
+import { Properties, PropertyEditKind, PropertyValue } from "../../properties.slint";
+import { Api } from "../../api.slint";
+
+export component InspectorCodeField inherits Rectangle {
+    in property <FieldStyle> style: Style.code-field;
+    in property <string> accessible-name: "";
+    in property <string> prefix: "";
+    private property <PropertyValue> editor-value: Properties.editor-property-value-data(root.property-name);
+    in property <string> value: root.editor-value.code != "" ? root.editor-value.code : root.fallback;
+    in property <string> commit-key: "";
+    in property <string> property-name: "";
+    in property <string> fallback: "";
+    callback accepted(string) -> bool;
+
+    horizontal-stretch: 1;
+    height: root.style.height;
+
+    field := InspectorTextFieldBase {
+        style: root.style;
+        accessible-name: root.accessible-name;
+        width: parent.width;
+        value: root.value;
+        commit-key: root.commit-key;
+        edit-input(text) => {
+            if root.property-name != "" && !Properties.inspector-preview-code(root.property-name, PropertyEditKind.string, text) {
+                Properties.inspector-cancel();
+            }
+        }
+        accepted(text) => {
+            if root.property-name != "" {
+                if Properties.inspector-preview-code(root.property-name, PropertyEditKind.string, text) {
+                    if Properties.inspector-commit() { return true; }
+                    Properties.inspector-cancel();
+                    return false;
+                }
+                Properties.inspector-cancel();
+                return Properties.commit-code-binding(Api.current-element, root.property-name, text);
+            }
+            return root.accepted(text);
+        }
+
+        if root.prefix != "": Text {
+            text: root.prefix;
+            color: field.paint-foreground;
+            font-size: Typography.caption.size;
+            vertical-alignment: center;
+        }
+    }
+}
