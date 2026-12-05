@@ -248,6 +248,12 @@ li = _set("links")  # links helper
 li("modbus", "Start/stop Modbus TCP server", "", "Servers", method="toggle_modbus", origin="axiom")  # no default
 li("opcua", "Start/stop OPC UA server", "", "Servers", method="toggle_opcua", origin="axiom")  # no default
 
+# ---------------------------------------------------------------- Hardware link: Axiom keys (real PLC and I/O)
+hl = _set("hwlink")  # hardware link helper
+hl("test", "Test connection (read only)", "F7", "Link", method="test_connection", origin="axiom")  # F7
+hl("save", "Save mapping and settings", "Ctrl+S", "File", method="save", origin="axiom")  # Ctrl+S
+hl("rebuild_map", "Rebuild I/O map", "F5", "Link", method="rebuild_map", origin="axiom")  # F5
+
 # ---------------------------------------------------------------- Mechanical CAD: SOLIDWORKS keys (handlers only; the CAD screen itself is untouched)
 m = _set("cad")  # CAD helper
 m("view_front", "Front view", "Ctrl+1", "View orientation", method="adapter:cad_view", args=("Front",))  # Ctrl+1
@@ -333,6 +339,7 @@ SCOPES: dict[str, ScopeInfo] = {  # what each set follows and where it was check
     "fluid": ScopeInfo("Fluid power", "FluidSIM", ("https://documentation.help/fl_sim_h/fl_sim_h_14.htm",)),  # fluid
     "factory": ScopeInfo("Factory scene", "Factory I/O", ("https://docs.factoryio.com/manual/shortcuts-controls/",)),  # factory
     "links": ScopeInfo("System links and comms", "", ()),  # links
+    "hwlink": ScopeInfo("Hardware link (real PLC and I/O)", "", ()),  # hardware link
     "cad": ScopeInfo("Mechanical CAD", "SOLIDWORKS", ("https://cdn-dev.goengineer.com/solidworks-keyboard-mouse-quick-reference-guides.pdf", "SOLIDWORKS help: Keyboard Shortcuts")),  # CAD
     "analysis": ScopeInfo("Analysis", "", ()),  # analysis
     "robotics": ScopeInfo("Robotics", "", ()),  # robotics
