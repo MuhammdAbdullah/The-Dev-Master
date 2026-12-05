@@ -23,6 +23,14 @@ def chassis(job):  # parametric RB-1 chassis as a FreeCAD document
     plate.setExpression("Width", "Params.width")  # driven by the sheet
     plate.setExpression("Height", "Params.thickness")  # driven by the sheet
     plate.Placement.Base = FreeCAD.Vector(-p["length"] / 2, -p["width"] / 2, 0)  # centred
+    base = plate  # what the cutters are removed from
+    if p.get("corner_fillet", 0) > 0:  # round the four vertical corners before anything is cut
+        doc.recompute()  # the plate must have its real size before its edges are picked
+        rounded = doc.addObject("Part::Fillet", "PlateFillet")  # OpenCASCADE fillet feature
+        rounded.Base = plate  # fillet the plate
+        vertical = [i + 1 for i, e in enumerate(plate.Shape.Edges) if abs(e.Vertexes[0].Z - e.Vertexes[-1].Z) > 1e-6]  # edges that run along z, 1-based
+        rounded.Edges = [(i, p["corner_fillet"], p["corner_fillet"]) for i in vertical]  # same radius at both ends
+        base = rounded  # cut from the rounded plate
     cutters = []  # notch and hole features
     for sy in (-1, 1):  # left and right wheel notches
         notch = doc.addObject("Part::Box", f"WheelNotch{'L' if sy > 0 else 'R'}")  # notch block
@@ -37,10 +45,16 @@ def chassis(job):  # parametric RB-1 chassis as a FreeCAD document
         cyl.Radius, cyl.Height = p["hole_d"] / 2, p["thickness"] + 2  # size
         cyl.Placement.Base = FreeCAD.Vector(x, y, -1)  # position
         cutters.append(cyl)  # keep it
+        c = p.get("hole_chamfer", 0)  # lead-in size
+        if c > 0:  # chamfer = cone on the top face
+            cone = doc.addObject("Part::Cone", f"HoleChamfer{i + 1}")  # lead-in cone
+            cone.Radius1, cone.Radius2, cone.Height = p["hole_d"] / 2, p["hole_d"] / 2 + c + 1e-3, c + 1e-3  # 45 degrees, slightly oversize for a clean cut
+            cone.Placement.Base = FreeCAD.Vector(x, y, p["thickness"] - c)  # sits in the top face
+            cutters.append(cone)  # keep it
     tools = doc.addObject("Part::MultiFuse", "Cutters")  # all cutters in one
     tools.Shapes = cutters  # members
     body = doc.addObject("Part::Cut", "Chassis")  # plate minus cutters
-    body.Base, body.Tool = plate, tools  # operands
+    body.Base, body.Tool = base, tools  # operands
     doc.recompute()  # build
     shape = body.Shape  # final solid
     out = job["out_dir"]  # output folder

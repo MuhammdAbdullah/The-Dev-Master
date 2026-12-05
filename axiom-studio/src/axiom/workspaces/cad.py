@@ -207,7 +207,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
                 form.addRow("Material", self.material)  # row
                 continue  # next
             box = QDoubleSpinBox()  # number field
-            box.setRange(0.1, 2000)  # mm range
+            box.setRange(0.0 if f.name in cad.OPTIONAL_PARAMS else 0.1, 2000)  # mm range; optional features may be 0 (off)
             box.setDecimals(2)  # precision
             box.setSuffix(" mm")  # unit
             box.setValue(getattr(self.params, f.name))  # current
