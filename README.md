@@ -21,8 +21,46 @@ Each folder is a snapshot (shallow clone, latest commit of the default branch, t
 | [Xyce](Xyce) | Xyce | Parallel SPICE-compatible circuit simulation (LTspice alternative) | https://github.com/Xyce/Xyce | `369a7be8` | GPL-3.0-or-later |
 | [Qucs-S](Qucs-S) | Qucs-S | Circuit simulator GUI for ngspice/Xyce (LTspice alternative) | https://github.com/ra3xdh/qucs_s | `8547af3d` | GPL-2.0-or-later |
 
+## Microcontroller simulation (Proteus-style: run your firmware on a simulated board)
+
+Proteus itself is closed source. These open-source tools cover the same ground: draw a circuit with a microcontroller and run real compiled firmware on it, or simulate a custom board.
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Microcontroller-Simulation/SimulIDE](Microcontroller-Simulation/SimulIDE) | SimulIDE | Draw circuits and run AVR, PIC and Arduino firmware inside them (closest to Proteus) | https://github.com/eeTools/SimulIDE-dev | `77bd6ce5` | GPL-3.0 |
+| [Microcontroller-Simulation/Renode](Microcontroller-Simulation/Renode) | Renode | Simulate STM32, NXP and custom microcontroller boards running unmodified firmware | https://github.com/renode/renode | `9832d72f` | MIT |
+| [Microcontroller-Simulation/QEMU](Microcontroller-Simulation/QEMU) | QEMU | Machine emulator with STM32 and NXP Cortex-M machines | https://github.com/qemu/qemu | `1774f220` | GPL-2.0 (parts other licenses, see COPYING/LICENSE) |
+
+## Microcontroller compilers and vendor SDKs (STM32, Microchip, NXP)
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Microcontroller-Toolchains/Arm-GNU-Toolchain/gcc](Microcontroller-Toolchains/Arm-GNU-Toolchain/gcc) | GCC 15.2.0 | C/C++ compiler; build as `arm-none-eabi` for STM32 and NXP Cortex-M | https://gcc.gnu.org (mirror: https://github.com/gcc-mirror/gcc, branch releases/gcc-15.2.0) | `5115c7e4` | GPL-3.0-or-later with GCC Runtime Library Exception |
+| [Microcontroller-Toolchains/Arm-GNU-Toolchain/newlib-cygwin](Microcontroller-Toolchains/Arm-GNU-Toolchain/newlib-cygwin) | newlib 4.6.0 | C library for embedded targets | https://sourceware.org/newlib (mirror: https://github.com/cygwin/cygwin, tag newlib-4.6.0) | `8ba4275b` | Various free licenses (see COPYING.NEWLIB) |
+| [Microcontroller-Toolchains/SDCC](Microcontroller-Toolchains/SDCC) | SDCC 4.6.0 | Small Device C Compiler; supports Microchip PIC14/PIC16, 8051, STM8 and more | https://sdcc.sourceforge.net | 4.6.0 release source | GPL-2.0-or-later (libraries with exceptions, see COPYING) |
+| [Microcontroller-Toolchains/STM32-Drivers](Microcontroller-Toolchains/STM32-Drivers) | STM32 CMSIS device + HAL drivers | Official ST register headers, startup files and HAL drivers for C0, F0-F7, G0, G4, H5, H7, L0-L5, U0, U5, WB and WL series | https://github.com/STMicroelectronics (cmsis_device_xx and stm32xxxx_hal_driver repos) | latest of each repo | CMSIS device: Apache-2.0; HAL: BSD-3-Clause |
+| [Microcontroller-Toolchains/ARM-CMSIS](Microcontroller-Toolchains/ARM-CMSIS) | Arm CMSIS 6 | Cortex-M core headers used by STM32 and NXP code | https://github.com/ARM-software/CMSIS_6 | `a35b6f64` | Apache-2.0 |
+| [Microcontroller-Toolchains/NXP-MCUXpresso-SDK](Microcontroller-Toolchains/NXP-MCUXpresso-SDK) | NXP MCUXpresso SDK | Official NXP drivers, device files and board support | https://github.com/nxp-mcuxpresso/mcux-sdk | `8a289764` | Repository: NXP LA_OPT software license; most drivers and devices BSD-3-Clause (see SW-Content-Register.txt) |
+
+## Touchscreen GUI design (TouchGFX-style)
+
+TouchGFX Designer is free but closed source from ST, so it is not included. These open-source tools do the same job: design screens from images, then run them on a microcontroller or a PC simulator.
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Touchscreen-GUI/LVGL](Touchscreen-GUI/LVGL) | LVGL 9.4.0 | Embedded graphics library for touchscreens on STM32, NXP and others. This version has the built-in XML UI loader (`src/others/xml`), so screens can be written in XML and loaded at run time; images convert to C | https://github.com/lvgl/lvgl (tag v9.4.0) | `c016f72d` | MIT |
+| [Touchscreen-GUI/Qt-Designer-qttools](Touchscreen-GUI/Qt-Designer-qttools) | Qt Designer (qttools) | Visual drag-and-drop UI designer; saves screens as XML `.ui` files (in `src/designer`) | https://github.com/qt/qttools | `544d87f3` | GPL-3.0 / LGPL-3.0 / commercial (see LICENSES) |
+| [Touchscreen-GUI/LVGL-PC-Simulator](Touchscreen-GUI/LVGL-PC-Simulator) | LVGL PC simulator | Run and test LVGL screens on a PC | https://github.com/lvgl/lv_port_pc_vscode | `7e4fb606` | MIT |
+| [Touchscreen-GUI/EEZ-Studio](Touchscreen-GUI/EEZ-Studio) | EEZ Studio | Drag-and-drop screen designer that imports images and generates LVGL code | https://github.com/eez-open/studio | `67fbd57a` | GPL-3.0 |
+| [Touchscreen-GUI/RmlUi](Touchscreen-GUI/RmlUi) | RmlUi | UI library that builds screens from RML (HTML-like) and RCSS markup | https://github.com/mikke89/RmlUi | `92f01434` | MIT |
+| [Touchscreen-GUI/Slint](Touchscreen-GUI/Slint) | Slint | Declarative UI language (`.slint` markup) with live preview, runs on MCUs | https://github.com/slint-ui/slint | `55ede287` | GPLv3, royalty-free or commercial (see LICENSE.md) |
+
 ## Notes
 
+- LVGL is pinned to 9.4.0 because later releases moved the XML loader out of the open-source library into LVGL Pro. LVGL's visual Editor (LVGL Pro) is not fully open source, so it is not included; EEZ Studio and Qt Designer are the open-source visual designers here.
+- GNU binutils (assembler and linker, needed with GCC) could not be downloaded when this snapshot was made. Get it from https://www.gnu.org/software/binutils/ or use the prebuilt Arm GNU Toolchain from https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads.
+- Microchip's own XC8, XC16 and XC32 compilers and MPLAB X are closed source, so SDCC (PIC) and GCC stand in for them.
+- QEMU, Renode and other projects use git submodules that are not included; see each `.gitmodules`.
 - ngspice comes from its official 47 release source tarball, because its git server could not be reached when this snapshot was made. LTspice itself is closed source, so it is not included.
 - Some projects (FreeCAD, GIMP, Hopsan, LibreOffice, QElectroTech) use git submodules. Their `.gitmodules` files are kept, but the submodule contents are not included. Fetch them from the URLs listed in each `.gitmodules` before building.
 - To build a program, follow the build instructions in its own folder.
