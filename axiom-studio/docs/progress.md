@@ -1,5 +1,7 @@
 # Progress
 
+Summary tables of what is built and tested: [PROJECT_STATUS.md](PROJECT_STATUS.md). What is left: [ROADMAP.md](ROADMAP.md).
+
 Last updated: 5 December 2026 (factory 3D, PLC download, hardware bench, assistant tools and shortcuts merged). Plain status of what works. "Tested headless" means it ran in automated tests without a screen. Nothing has been run on Windows with a real display yet. All five workspace branches are merged. On the axiom-assistant branch the Linux cloud run gives 142 passed, 34 skipped (engines not installed in that container).
 
 ## On real Windows (GitHub Windows runner, no screen)
