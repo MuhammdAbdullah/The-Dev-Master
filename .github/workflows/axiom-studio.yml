@@ -71,7 +71,7 @@ jobs:
         # Only on Linux
         if: runner.os == 'Linux'
         # Install QEMU
-        run: sudo apt-get install -y qemu-system-arm ngspice libngspice0 sigrok-cli libglu1-mesa
+        run: sudo apt-get install -y qemu-system-arm ngspice libngspice0 sigrok-cli libglu1-mesa calculix-ccx
       # ngspice (program and shared library) on Windows, from the official SourceForge builds
       - name: Windows ngspice
         # Only on Windows
@@ -98,7 +98,7 @@ jobs:
         # Inside the app folder
         working-directory: axiom-studio
         # Editable install with test extras, plus the OpenCASCADE kernel for CAD tests
-        run: python -m pip install -e .[test] cadquery-ocp gmsh pyserial
+        run: python -m pip install -e .[test] cadquery-ocp gmsh pyserial python-snap7 asyncua
       # Run the tests headless
       - name: Tests
         # Inside the app folder
