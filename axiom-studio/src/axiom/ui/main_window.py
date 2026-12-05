@@ -1,4 +1,4 @@
-"""The Axiom Studio main window: menus, grouped rail, top bar, workspaces, bottom dock and assistant corner."""  # module purpose
+"""The Axiom Studio main window: menus, slim navigation strip, top bar, workspaces, bottom dock and assistant corner."""  # module purpose
 
 from __future__ import annotations  # allow modern type hints
 
@@ -17,6 +17,7 @@ from ..assistant.provider import AssistantContext  # what the assistant sees
 from ..core.navigation import Location, NavigationHistory, SelectionItem  # back/forward
 from ..core.project import Project  # projects
 from ..workspaces.registry import GROUPS, WORKSPACES, by_id, shortcut_for  # workspace list
+from ..workspaces.related import related_to, short_label  # related workspaces for the slim strip
 from .assistant_panel import AssistantPanel  # assistant
 from .context import AppContext  # shared state
 from .settings_page import SettingsPage  # settings screen
@@ -27,41 +28,92 @@ from .workspace_base import PlaceholderWorkspace, WorkspaceWidget  # workspace s
 SETTINGS_ID = "settings"  # pseudo-workspace id for the Settings screen
 
 
-class Rail(QFrame):  # the grouped workspace rail on the left
-    """One button per workspace, grouped with headings; the active one gets a coloured side bar."""  # class purpose
+class Rail(QFrame):  # slim navigation strip on the left: hub, current workspace, related ones, recent, All, Settings
+    """Shows only what matters for the current work; everything else is one click away under All (map) or Ctrl K."""  # class purpose
 
-    def __init__(self, on_pick) -> None:  # on_pick(workspace_id) is called on click
+    WIDTH = 68  # strip width in pixels (the old rail was 240)
+
+    def __init__(self, on_pick, on_all=None) -> None:  # on_pick(workspace_id) on click; on_all() opens the full list
         super().__init__()  # Qt frame setup
         self.setObjectName("Rail")  # rail style
-        self.setFixedWidth(240)  # rail width
-        self.buttons: dict[str, QPushButton] = {}  # buttons by workspace id
-        layout = QVBoxLayout(self)  # vertical layout
-        layout.setContentsMargins(0, 8, 0, 8)  # small top/bottom margin
-        layout.setSpacing(0)  # buttons touch
-        for group in GROUPS:  # each group in order
-            heading = QLabel(group.upper())  # group heading
-            heading.setObjectName("RailGroup")  # heading style
-            heading.setContentsMargins(12, 0, 0, 0)  # indent
-            layout.addWidget(heading)  # add heading
-            for spec in (w for w in WORKSPACES if w.group == group):  # workspaces in the group
-                btn = QPushButton(f"{spec.icon}   {spec.title}")  # icon glyph and title
-                btn.setObjectName("RailButton")  # rail button style
-                btn.setToolTip(f"{spec.title} ({shortcut_for(spec.id) or 'Ctrl Tab'})")  # shortcut hint
-                btn.clicked.connect(lambda _=False, i=spec.id: on_pick(i))  # switch on click
-                self.buttons[spec.id] = btn  # remember it
-                layout.addWidget(btn)  # add it
-        layout.addStretch(1)  # push settings to the bottom
-        gear = QPushButton("⚙   Settings")  # settings entry
-        gear.setObjectName("RailButton")  # same style
-        gear.clicked.connect(lambda: on_pick(SETTINGS_ID))  # open settings
-        self.buttons[SETTINGS_ID] = gear  # remember it
-        layout.addWidget(gear)  # add it
+        self.setFixedWidth(self.WIDTH)  # slim
+        self.on_pick = on_pick  # switch callback
+        self.on_all = on_all or (lambda: None)  # All workspaces callback
+        self.recent: list[str] = []  # recently used workspaces, newest first
+        self.buttons: dict[str, QToolButton] = {}  # visible buttons by workspace id
+        self.layout_ = QVBoxLayout(self)  # vertical layout
+        self.layout_.setContentsMargins(4, 6, 4, 6)  # small margin
+        self.layout_.setSpacing(2)  # tight
+        self.current = "hub"  # active workspace
+        self._rebuild()  # first fill
 
-    def set_active(self, workspace_id: str) -> None:  # highlight the active workspace
-        for wid, btn in self.buttons.items():  # each button
-            hue = by_id(wid).hue if wid != SETTINGS_ID else "#A9B1BF"  # its colour
-            active = wid == workspace_id  # is it the active one
-            btn.setStyleSheet(f"border-left: 3px solid {hue}; font-weight: 600;" if active else "")  # coloured side bar
+    def _button(self, wid: str, active: bool = False) -> QToolButton:  # one icon button with a short label
+        spec = None if wid in (SETTINGS_ID, "__all__") else by_id(wid)  # workspace record
+        icon = "⚙" if wid == SETTINGS_ID else "▦" if wid == "__all__" else spec.icon  # glyph
+        label = "Settings" if wid == SETTINGS_ID else "All" if wid == "__all__" else short_label(wid)  # short label
+        hue = spec.hue if spec else "#A9B1BF"  # colour
+        btn = QToolButton()  # button
+        btn.setObjectName("RailButton")  # style
+        btn.setText(f"{icon}\n{label}")  # glyph over label
+        btn.setToolButtonStyle(Qt.ToolButtonTextOnly)  # text only (glyphs are our own)
+        btn.setFixedSize(self.WIDTH - 8, 48)  # square-ish
+        tip = "Settings" if wid == SETTINGS_ID else "All workspaces (Ctrl M map, Ctrl K search)" if wid == "__all__" else f"{spec.title} ({shortcut_for(wid) or 'Ctrl Tab'})"  # tooltip
+        btn.setToolTip(tip)  # tooltip
+        style = f"border-left: 3px solid {hue}; font-weight: 600; color: {hue};" if active else ""  # coloured bar on the active one
+        btn.setStyleSheet(style)  # apply
+        if wid == "__all__":  # full list
+            btn.clicked.connect(lambda: self.on_all())  # open the map
+        else:  # a workspace or Settings
+            btn.clicked.connect(lambda _=False, i=wid: self.on_pick(i))  # switch
+        return btn  # button
+
+    def _heading(self, text: str) -> None:  # small group label
+        lab = QLabel(text)  # label
+        lab.setObjectName("RailGroup")  # style
+        lab.setAlignment(Qt.AlignCenter)  # centred
+        self.layout_.addWidget(lab)  # add
+
+    def _rebuild(self) -> None:  # refill the strip for the current workspace
+        while self.layout_.count():  # clear old widgets
+            item = self.layout_.takeAt(0)  # next
+            if item.widget():  # a widget
+                item.widget().deleteLater()  # delete it
+        self.buttons = {}  # forget old buttons
+        shown: list[str] = []  # ids already on the strip
+        def add(wid: str) -> None:  # add one workspace button
+            if wid in shown:  # no duplicates
+                return  # skip
+            btn = self._button(wid, wid == self.current)  # button
+            self.buttons[wid] = btn  # remember
+            self.layout_.addWidget(btn)  # add
+            shown.append(wid)  # mark
+        add("hub")  # project hub always first
+        if self.current not in ("hub", SETTINGS_ID):  # the workspace in use
+            self._heading("NOW")  # label
+            add(self.current)  # it
+        related = [w for w in related_to(self.current) if w not in shown]  # related ones
+        if related:  # any
+            self._heading("RELATED")  # label
+            for wid in related:  # each
+                add(wid)  # button
+        recent = [w for w in self.recent if w not in shown][:2]  # up to two recent others
+        if recent:  # any
+            self._heading("RECENT")  # label
+            for wid in recent:  # each
+                add(wid)  # button
+        self.layout_.addStretch(1)  # push the rest down
+        all_btn = self._button("__all__")  # every workspace
+        self.buttons["__all__"] = all_btn  # remember
+        self.layout_.addWidget(all_btn)  # add
+        gear = self._button(SETTINGS_ID, self.current == SETTINGS_ID)  # settings
+        self.buttons[SETTINGS_ID] = gear  # remember
+        self.layout_.addWidget(gear)  # add
+
+    def set_active(self, workspace_id: str) -> None:  # new current workspace: show its related ones
+        if self.current not in (workspace_id, SETTINGS_ID):  # leaving a workspace
+            self.recent = [self.current] + [w for w in self.recent if w != self.current][:5]  # remember it
+        self.current = workspace_id  # store
+        self._rebuild()  # refill
 
 
 class MainWindow(QMainWindow):  # the one window of Axiom Studio
@@ -81,7 +133,7 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         body = QHBoxLayout(central)  # rail | main column
         body.setContentsMargins(0, 0, 0, 0)  # no margin
         body.setSpacing(0)  # no gap
-        self.rail = Rail(self.open_workspace)  # grouped rail
+        self.rail = Rail(self.open_workspace, lambda: self.show_map())  # slim strip: hub, current, related, recent, All, Settings
         body.addWidget(self.rail)  # left
         column = QVBoxLayout()  # top bar, strip, content
         column.setSpacing(0)  # no gaps
