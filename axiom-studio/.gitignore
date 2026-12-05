@@ -10,5 +10,5 @@ build/
 dist/
 # Package metadata created by pip
 *.egg-info/
-# Bundled engine binaries at the top of axiom-studio only (src/axiom/engines/ is source)
+# Bundled engine binaries (made by packaging/bundle_engines.ps1); anchored so src/axiom/engines/ stays tracked
 /engines/

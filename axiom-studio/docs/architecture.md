@@ -99,7 +99,7 @@ WorkspaceSpec(id="pcb", title="Circuit and PCB", group="Electronics",
 ```
 
 * The shell owns the common skeleton: title bar and menus, grouped rail (Start, Electronics, Automation, Mechanical, Verify and build), top bar with back/forward, breadcrumb and switcher, left tree, centre canvas, right inspector, bottom dock, assistant corner.
-* A workspace only supplies its canvas, its left tree content, its inspector and its toolbar actions, plus its "Familiar" shortcut set.
+* A workspace only supplies its canvas, its left tree content, its inspector and its toolbar actions. Its "Familiar" keys live in the central shortcut registry (`core/shortcut_sets.py`, see [shortcuts.md](shortcuts.md)); the shell binds them while the workspace is open.
 * Workspaces are loaded lazily the first time they are opened, so start-up stays fast.
 * Third-party workspaces can be added later through the same registry (Python entry points group `axiom.workspaces`).
 
@@ -111,6 +111,8 @@ WorkspaceSpec(id="pcb", title="Circuit and PCB", group="Electronics",
 * The assistant only sees the open project, the active workspace and the selection, and its header says so.
 * It never edits the model directly. It returns a **ChangeSet**: a list of proposed operations, each marked added (+), changed (~) or found (▲), plus stated limits. The UI shows the preview; nothing changes until the user presses Apply. Apply turns the ChangeSet into one compound Command, so one Ctrl Z undoes it.
 * It can never flash a board, download to a PLC or start a motor. Those operations are not in its tool list.
+* Code: `axiom/assistant/`. `agent.py` runs the tool loop (manual loop, at most 12 model calls, append-only conversation); `llm.py` holds `AnthropicClient` (official SDK, beta Messages endpoint for `fallbacks="default"`, top-level prompt caching) and `FakeClient` for offline tests; `tools.py` is the registry; `builtin/` registers the per-workspace tools; `ops.py` defines every operation kind (describe, detail, validate, undoable command); `usage.py` estimates cost and keeps `assistant_usage.json` next to settings; `refresh.py` redraws open pages after Apply or undo; `panel.py` is the UI.
+* A workspace adds its own tools with the `@tool(...)` decorator from `axiom.assistant.tools` (name, description, JSON input schema, workspace ids, `proposes=True` for tools that queue operations) and new operation kinds with `register_op`. Read tools return JSON text; propose tools return `ChangeOp`s and never change the project.
 
 ## 7. Build and test plan
 

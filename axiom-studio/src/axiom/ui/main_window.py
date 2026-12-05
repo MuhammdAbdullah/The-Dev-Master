@@ -5,7 +5,7 @@ from __future__ import annotations  # allow modern type hints
 import importlib  # load workspace modules lazily
 
 from PySide6.QtCore import Qt  # flags
-from PySide6.QtGui import QAction, QKeySequence, QShortcut  # menu actions and shortcuts
+from PySide6.QtGui import QAction  # menu actions (keys come from the shortcut registry)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,  # widgets
                                QInputDialog, QLabel, QLineEdit, QListWidget,  # more widgets
                                QMainWindow, QMessageBox, QPlainTextEdit,  # more widgets
@@ -21,6 +21,7 @@ from ..workspaces.related import related_to, short_label  # related workspaces f
 from .assistant_panel import AssistantPanel  # assistant
 from .context import AppContext  # shared state
 from .settings_page import SettingsPage  # settings screen
+from .shortcuts_ui import ShortcutHelpOverlay, ShortcutManager  # central keyboard shortcuts
 from .switcher import WorkspaceMap, WorkspaceSwitcher  # switcher and map
 from .theme import stylesheet  # colours
 from .workspace_base import PlaceholderWorkspace, WorkspaceWidget  # workspace skeleton
@@ -127,6 +128,8 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.nav = NavigationHistory("hub")  # start at the project hub
         self.pages: dict[str, QWidget] = {}  # created workspace widgets by id
         self.confirm_close = True  # ask about unsaved changes on close (tests turn this off)
+        self.shortcut_manager = ShortcutManager(self, ctx.shortcuts)  # every key comes from the registry
+        self.help_overlay: ShortcutHelpOverlay | None = None  # F1 overlay, built on first use
         self._build_menus()  # File .. Help
         central = QWidget()  # window body
         self.setCentralWidget(central)  # install it
@@ -151,6 +154,8 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.assistant = AssistantPanel(ctx, self.assistant_context)  # assistant panel
         self.assistant.setParent(central)  # float over the body
         self.assistant.hide()  # closed until asked
+        self.assistant.pages = lambda: dict(self.pages)  # open pages, so unsaved editors are saved before the assistant reads files
+        self.assistant.reload_pages = self.reload_workspaces  # redraw pages whose files the assistant changed (Apply and Ctrl Z)
         self.assistant_btn = QToolButton(central)  # round button bottom right
         self.assistant_btn.setObjectName("AssistantButton")  # round style
         self.assistant_btn.setText("AI")  # label
@@ -171,32 +176,33 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
     def _build_menus(self) -> None:  # File, Edit, View, Run, Tools, Help
         mb = self.menuBar()  # Windows-style menu bar
         file_menu = mb.addMenu("&File")  # File menu
-        self._add(file_menu, "New project…", "Ctrl+N", self.new_project)  # new
-        self._add(file_menu, "Open project…", "Ctrl+O", self.open_project)  # open
-        self._add(file_menu, "Save", "Ctrl+S", self.save_project)  # save
+        self._add(file_menu, "New project…", "global.new_project", self.new_project)  # new
+        self._add(file_menu, "Open project…", "global.open_project", self.open_project)  # open
+        self._add(file_menu, "Save", "global.save", self.save_project)  # save
         file_menu.addSeparator()  # divider
-        self._add(file_menu, "Exit", "Alt+F4", self.close)  # exit
+        self._add(file_menu, "Exit", "global.exit", self.close)  # exit
         edit = mb.addMenu("&Edit")  # Edit menu
-        self.undo_action = self._add(edit, "Undo", "Ctrl+Z", self.undo)  # undo
-        self.redo_action = self._add(edit, "Redo", "Ctrl+Y", self.redo)  # redo
+        self.undo_action = self._add(edit, "Undo", "global.undo", self.undo)  # undo
+        self.redo_action = self._add(edit, "Redo", "global.redo", self.redo)  # redo
         view = mb.addMenu("&View")  # View menu
-        self._add(view, "Switch workspace…", "Ctrl+Tab", self.show_switcher)  # switcher
-        self._add(view, "Workspace map…", "Ctrl+M", self.show_map)  # map
-        self._add(view, "Back", "Alt+Left", self.go_back)  # back
-        self._add(view, "Forward", "Alt+Right", self.go_forward)  # forward
+        self._add(view, "Switch workspace…", "global.switcher", self.show_switcher)  # switcher
+        self._add(view, "Workspace map…", "global.map", self.show_map)  # map
+        self._add(view, "Back", "global.back", self.go_back)  # back
+        self._add(view, "Forward", "global.forward", self.go_forward)  # forward
         self._add(view, "Toggle light/dark", "", self.toggle_theme)  # theme
         run = mb.addMenu("&Run")  # Run menu
         self._add(run, "Run all (co-simulation)", "", self.run_all)  # one Run button
         tools = mb.addMenu("&Tools")  # Tools menu
-        self._add(tools, "Assistant", "Ctrl+J", self.toggle_assistant)  # assistant
-        self._add(tools, "Settings", "Ctrl+,", lambda: self.open_workspace(SETTINGS_ID))  # settings
+        self._add(tools, "Assistant", "global.assistant", self.toggle_assistant)  # assistant
+        self._add(tools, "Settings", "global.settings", self.open_settings)  # settings
         help_menu = mb.addMenu("&Help")  # Help menu
+        self._add(help_menu, "Keyboard shortcuts…", "global.help_keys", self.show_shortcut_help)  # F1 overlay with the open workspace's keys
         self._add(help_menu, "About Axiom Studio", "", self.about)  # about
 
-    def _add(self, menu, text: str, keys: str, slot) -> QAction:  # helper: one menu action
+    def _add(self, menu, text: str, action_id: str, slot) -> QAction:  # helper: one menu action, keys from the registry
         action = QAction(text, self)  # create it
-        if keys:  # has a shortcut
-            action.setShortcut(QKeySequence(keys))  # bind keys
+        if action_id:  # has an entry in the shortcut registry
+            self.shortcut_manager.add_menu_action(action_id, action)  # keys come from there (and follow Settings)
         action.triggered.connect(slot)  # wire it
         menu.addAction(action)  # add to menu
         return action  # return it
@@ -257,12 +263,29 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self._refresh_signals()  # first fill
         return self.dock  # finished dock
 
-    def _build_shortcuts(self) -> None:  # keys that are not in menus
-        for spec in WORKSPACES:  # Ctrl+1..9 jump to a workspace
-            keys = shortcut_for(spec.id)  # its shortcut, if any
-            if keys:  # only the first nine
-                QShortcut(QKeySequence(keys), self, activated=lambda i=spec.id: self.open_workspace(i))  # bind
-        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.search.setFocus)  # focus search
+    def _build_shortcuts(self) -> None:  # keys that are not in menus (Ctrl+1..9, Ctrl+K, F1), all from the registry
+        self.shortcut_manager.bind_globals()  # bind them
+
+    def focus_search(self) -> None:  # Ctrl+K
+        self.search.setFocus()  # cursor in the search box
+        self.search.selectAll()  # ready to type over
+
+    def open_settings(self) -> None:  # Ctrl+,
+        self.open_workspace(SETTINGS_ID)  # Settings screen
+
+    def show_shortcut_help(self) -> None:  # F1 / Ctrl+/: overlay with the open workspace's keys
+        if self.help_overlay is None:  # first use
+            self.help_overlay = ShortcutHelpOverlay(self)  # build it
+        if not self.help_overlay.isHidden():  # already open
+            self.help_overlay.close_overlay()  # F1 again closes it
+            return  # done
+        wid = self.current_workspace_id()  # open workspace
+        self.help_overlay.open_for(wid if wid in self.ctx.shortcuts.scope_ids() else "global")  # its keys
+
+    def shortcuts_changed(self) -> None:  # Settings changed a key: save it and rebind
+        self.ctx.settings.shortcut_overrides = self.ctx.shortcuts.overrides()  # only the changed keys
+        self.ctx.settings.save()  # remember them
+        self.shortcut_manager.refresh()  # live at once
 
     # ---- navigation ---------------------------------------------------------
     def open_workspace(self, workspace_id: str) -> None:  # go to a workspace, carrying the selection
@@ -280,6 +303,7 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
             if workspace_id == SETTINGS_ID:  # settings screen
                 page = SettingsPage(self.ctx)  # build it
                 page.applied.connect(self.apply_theme)  # re-theme on save
+                page.shortcuts_changed.connect(self.shortcuts_changed)  # key edits apply at once
             else:  # a real workspace
                 spec = by_id(workspace_id)  # its description
                 cls = PlaceholderWorkspace  # default page
@@ -308,6 +332,7 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.fwd_btn.setEnabled(self.nav.can_forward())  # forward state
         if isinstance(page, WorkspaceWidget):  # real workspace
             page.activated(loc.carried)  # let it highlight the carried item
+        self.shortcut_manager.activate(loc.workspace, page if isinstance(page, WorkspaceWidget) else None)  # this workspace's familiar keys
         self.assistant.refresh_header()  # assistant sees the new workspace
 
     def current_workspace_id(self) -> str:  # id of the visible workspace
@@ -378,20 +403,27 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         wid = self.current_workspace_id() if hasattr(self, "nav") else "hub"  # active workspace
         title = "Settings" if wid == SETTINGS_ID else by_id(wid).title  # its title
         summary = {"name": m.name, "parts": [f"{p.designator} {p.value}" for p in m.parts.values()][:200], "signals": [s.name for s in m.signals.values()][:200]}  # small summary
-        return AssistantContext(title, [i.label for i in self.ctx.project.selection.items], summary)  # context
+        return AssistantContext(title, [i.label for i in self.ctx.project.selection.items], summary, wid)  # context, with the id that picks the tools
+
+    def reload_workspaces(self, ids) -> None:  # open pages re-read files the assistant changed (Apply and Ctrl Z)
+        from ..assistant.refresh import refresh_page  # per-workspace refresh through each page's own methods
+        for wid in ids:  # each page to redraw
+            refresh_page(wid, self.pages.get(wid), self.ctx.log)  # pages not opened yet read the files when first shown
 
     def _place_assistant(self) -> None:  # keep the button and panel in the bottom-right corner
         body = self.centralWidget()  # window body
         w, h = body.width(), body.height()  # its size
         self.assistant_btn.move(w - 68, h - 68)  # button 20 px from the corner
         self.assistant_btn.raise_()  # keep it on top
-        self.assistant.setFixedHeight(min(560, h - 100))  # panel height
+        self.assistant.setFixedHeight(max(360, min(780, h - 100)))  # panel height (room for chat, preview and code)
         self.assistant.move(w - self.assistant.width() - 20, h - self.assistant.height() - 76)  # above the button
         self.assistant.raise_()  # keep it on top
 
     def resizeEvent(self, event) -> None:  # window resized
         super().resizeEvent(event)  # default handling
         self._place_assistant()  # keep the corner layout
+        if self.help_overlay is not None and not self.help_overlay.isHidden():  # help open
+            self.help_overlay.setGeometry(self.centralWidget().rect())  # keep it covering the body
 
     def showEvent(self, event) -> None:  # window shown
         super().showEvent(event)  # default handling
