@@ -1,0 +1,130 @@
+<hopsandependencies>
+
+<!--
+  Attributes:
+  Required: name
+  Optional: version            For different versions of the same name
+  Optional: type [toolchain]   Toolchain dependencies will not be unpacked into name-code automatically
+
+  Required: sha256
+  Optional: platform [windows] Specify file meant for Windows only
+
+  Template:
+  <dependency name="" version="" type="">
+    <releasefile md5="" sha1="" sha256="" platform="windows">
+      <url>https://github.com/</url>
+      <url>https://backupurl</url>
+    </releasefile>
+    <releasefile sha256="">
+      <url>https://github.com/</url>
+    </releasefile>
+  </dependency>
+-->
+
+  <dependency name="discount">
+    <releasefile sha256="4ea6cc8782c6508b3051c469ed7a1b6ca20b023c2a0c26ccd9c83bc7e61dfc16">
+      <url>https://github.com/Orc/discount/archive/refs/tags/v3.0.1.2.tar.gz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="hdf5">
+    <releasefile sha256="e4defbac30f50d64e1556374aa49e574417c9e72c6b1de7a4ff88c4b1bea6e9b">
+      <url>https://support.hdfgroup.org/releases/hdf5/v1_14/v1_14_6/downloads/hdf5-1.14.6.tar.gz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="katex">
+    <releasefile sha256="0bfaaa3f778d527b4841e7718010a209a2d31aa76e0976b5a441522791d06d18" platform="windows">
+      <url>https://github.com/KaTeX/KaTeX/releases/download/v0.12.0/katex.zip</url>
+    </releasefile>
+    <releasefile sha256="9fd44a2e93cb1abb819c258b35c725cba54e5123c8420799b6a40a6a76ccf89e">
+      <url>https://github.com/KaTeX/KaTeX/releases/download/v0.12.0/katex.tar.gz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="msgpack-c">
+    <releasefile sha256="8592d12e19ac3796889b8358bc8f78df9272e6aa7a9ea1834bafd68e4073549a">
+      <url>https://github.com/msgpack/msgpack-c/releases/download/cpp-3.1.1/msgpack-3.1.1.tar.gz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="qwt">
+    <releasefile sha256="dcb085896c28aaec5518cbc08c0ee2b4e60ada7ac929d82639f6189851a6129a">
+      <url>https://downloads.sourceforge.net/project/qwt/qwt/6.3.0/qwt-6.3.0.tar.bz2</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="tclap">
+    <releasefile sha256="9f9f0fe3719e8a89d79b6ca30cf2d16620fba3db5b9610f9b51dd2cd033deebb">
+      <url>https://downloads.sourceforge.net/project/tclap/tclap-1.2.1.tar.gz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="zeromq">
+    <releasefile sha256="6653ef5910f17954861fe72332e68b03ca6e4d9c7160eb3a8de5a5a913bfab43">
+      <url>https://github.com/zeromq/libzmq/releases/download/v4.3.5/zeromq-4.3.5.tar.gz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="cppzmq">
+    <releasefile sha256="0fff4ff311a7c88fdb76fceefba0e180232d56984f577db371d505e4d4c91afd">
+      <url>https://github.com/zeromq/cppzmq/archive/refs/tags/v4.11.0.tar.gz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="asio">
+    <releasefile sha256="fef563b29470c1a2341c81278a514218297c760f862469f9bf83cbffcdb354da">
+      <url>https://master.dl.sourceforge.net/project/asio/asio/1.12.1%20%28Stable%29/asio-1.12.1.zip</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="xerces">
+    <releasefile sha256="47b90cc64241d1cf854aa488c9ba7f6a33b27449946246ac50b10e6ce7e366af">
+      <!-- This is the latest commit on master as of 20260314, (commit from oct 21 2024) -->
+      <url>https://github.com/apache/xerces-c/archive/53c0401812bfe5523594c1180f5ac7c758a2eaf7.zip</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="zlib">
+    <releasefile sha256="72af66d44fcc14c22013b46b814d5d2514673dda3d115e64b690c1ad636e7b17" platform="windows">
+      <url>https://github.com/madler/zlib/releases/download/v1.3.1/zlib131.zip</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="libzip">
+    <releasefile sha256="8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b">
+      <url>https://github.com/nih-at/libzip/releases/download/v1.11.4/libzip-1.11.4.tar.xz</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="dcplib">
+    <releasefile sha256="553b26515e4dc586b75d0b0c607c99b1e54ea8cda7ab89375c02fd1ee83f2c2d">
+      <url>https://github.com/modelica/DCPLib/archive/359d16b.zip</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="mingw-w64" version="5.4.0" type="toolchain">
+    <releasefile sha1="608c72d6d2fcd91920fc49aa7fd295134bff3010" platform="windows">
+      <url>https://sourceforge.net/projects/mingw-w64/files/Toolchains%20targetting%20Win64/Personal%20Builds/mingw-builds/5.4.0/threads-posix/seh/x86_64-5.4.0-release-posix-seh-rt_v5-rev0.7z</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="qt-mingw-w64" version="5.9.9" type="toolchain">
+    <releasefile sha1="AEC1C773904D64A7BDEC7FC94A45420ED0B988CE" platform="windows">
+      <url>https://github.com/Hopsan/hopsan_qt_mingw64/releases/download/v5.9.9/qt-5.9.9-x64-5.4.0-release-posix-seh-rt_v5-rev0-webkit.7z</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="fmi4c">
+    <releasefile sha256="aa709d0e2c77a499336a9adaf0b118967964a3bd11a666cde00447c47aee35d4">
+      <url>https://github.com/robbr48/fmi4c/archive/4a77c6a971750be6b70b7d52f7ee492d0f901819.zip</url>
+    </releasefile>
+  </dependency>
+
+  <dependency name="ssp4c">
+    <releasefile sha256="a97a4f8d11226151c66f66d94ba2a3c1fb84a2d20d2a6ac24117faf98bbf030f">
+      <url>https://github.com/peterNordin/ssp4c/archive/72339ea2955a6c44ab058193723b8fc260bfd56e.zip</url>
+    </releasefile>
+  </dependency>
+
+</hopsandependencies>
