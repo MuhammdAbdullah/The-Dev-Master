@@ -35,6 +35,7 @@ class Settings:  # everything on the Settings screen except the secret key
     solver_ram_gb: int = 10  # share of the cap for heavy solvers
     recent_projects: list[str] = field(default_factory=list)  # most recent first
     engine_paths: dict[str, str] = field(default_factory=dict)  # overrides such as {"openocd": "C:/..."}
+    shortcut_overrides: dict[str, list[str]] = field(default_factory=dict)  # keys the user changed, by action id (defaults are not stored)
 
     def ai_budget_state(self) -> str:  # ok, warn (80 %) or paused (100 %)
         if self.ai_monthly_limit_usd <= 0:  # no limit set

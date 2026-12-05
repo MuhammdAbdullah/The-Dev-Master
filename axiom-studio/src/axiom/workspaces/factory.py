@@ -228,20 +228,7 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         self.timer.timeout.connect(self.advance)  # step
         self.refresh()  # first fill
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Factory I/O style keys (layout only)
-        return {"F5": "Run", "F6": "Edit", "Delete": "Remove part"}  # shortcuts
 
-    def keyPressEvent(self, ev) -> None:  # workspace keys
-        if ev.key() == Qt.Key_F5:  # run
-            self.run_btn.setChecked(True)  # Run mode
-        elif ev.key() == Qt.Key_F6:  # edit
-            self.edit_btn.setChecked(True)  # Edit mode
-        elif ev.key() == Qt.Key_Delete and self.view.selected and not self.running:  # delete
-            self.session.scene.remove(self.view.selected)  # remove
-            self.view.selected = None  # nothing selected
-            self.refresh()  # redraw
-        else:  # other keys
-            super().keyPressEvent(ev)  # default
 
     def refresh(self) -> None:  # redraw everything from the session
         rows = self.session.scene.tag_list()  # tags
