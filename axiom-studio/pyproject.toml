@@ -27,7 +27,7 @@ dependencies = [
   "anthropic>=2.17",
   # Reads datasheet text in the Part builder
   "pypdf>=4",
-  # Serial port for driving real motors from the Touchscreen designer
+  # Serial and USB CDC monitor for real boards, and real motors from the Touchscreen designer
   "pyserial>=3.5",
 ]
 
