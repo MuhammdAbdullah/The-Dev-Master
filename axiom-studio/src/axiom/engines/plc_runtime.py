@@ -37,8 +37,8 @@ class Target:  # a place a PLC program can run
 
 TARGETS: tuple[Target, ...] = (  # every target, in menu order
     Target("sim", "Axiom PLC simulator", True, True, "Axiom ST runtime (own code); MatIEC checks", "Simulated clock; scan timing is not real-time."),  # simulator
-    Target("openplc", "OpenPLC runtime (PC, Raspberry Pi)", True, False, "MatIEC builds the program; Modbus TCP for live tags", "Axiom builds the .st program file; uploading it to the runtime is not built yet."),  # OpenPLC
-    Target("stm32", "STM32 / PIC / NXP board as a PLC", True, False, "MatIEC C output + GCC; Modbus for live tags", "Board builds and USB flashing come from the Firmware workspace; not built yet for PLC programs."),  # MCU as PLC
+    Target("openplc", "OpenPLC runtime (PC, Raspberry Pi)", True, True, "OpenPLC v3 web interface for download; Modbus TCP for live tags", "Download logs in, uploads the .st file, compiles on the runtime and starts it. Plain HTTP login: trusted network only."),  # OpenPLC
+    Target("stm32", "STM32F4 board as a PLC", True, True, "MatIEC C output + Arm GCC + Axiom scan loop; flash over ST-LINK (OpenOCD)", "STM32F4 only: digital I/O on GPIO, analog words in RAM (debugger), 16 MHz internal clock. PIC and NXP boards are not built yet."),  # MCU as PLC
     Target("s7", "Siemens S7-300/400/1200/1500", True, False, "Snap7 (python-snap7)", "Live tags only. Program download needs TIA Portal; Axiom exports PLCopen XML. S7-1200/1500 need PUT/GET enabled and non-optimised DBs."),  # Siemens
     Target("logix", "Allen-Bradley ControlLogix / CompactLogix / Micro800", True, False, "libplctag or pycomm3", "Live tags only. Program download needs the vendor's software."),  # Rockwell
     Target("melsec", "Mitsubishi iQ-R / Q / L / iQ-F (MC protocol 3E)", True, False, "Axiom MC protocol client (pymcprotocol compatible)", "Live tags only. Program download needs the vendor's software. Enable the MC protocol port on the PLC."),  # Mitsubishi

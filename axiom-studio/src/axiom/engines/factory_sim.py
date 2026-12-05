@@ -730,7 +730,7 @@ class Scene:  # the whole cell
                 self.tags[p.tag] = (not p.pressed) if p.normally_closed else p.pressed  # contact state
             elif isinstance(p, RobotArm):  # arm status
                 if p.busy_tag:  # busy
-                    self.tags[p.busy_tag] = p.phase not in ("home", "done")  # moving
+                    self.tags[p.busy_tag] = p.phase not in ("home", "done", "fault")  # moving
                 if p.done_tag:  # done
                     self.tags[p.done_tag] = p.phase == "done"  # finished
                 if p.fault_tag:  # fault
