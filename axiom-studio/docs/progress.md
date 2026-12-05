@@ -30,7 +30,7 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - No Windows installer yet; run from source.
 
 ## Other workspaces
-Being built in parallel on their own branches (circuit simulation and instruments; PLC, factory and comms; electrical drawing and fluid power; analysis and SI/EMC; touchscreen, documents and part builder). They show an honest "not built yet" page until merged.
+Being built in parallel on their own branches (circuit simulation and instruments; PLC, factory and comms; analysis and SI/EMC; touchscreen, documents and part builder). They show an honest "not built yet" page until merged.
 
 ## Electrical drawing and panel (tested headless)
 
