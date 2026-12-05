@@ -77,8 +77,11 @@ class Rail(QFrame):  # slim navigation strip on the left: hub, current workspace
     def _rebuild(self) -> None:  # refill the strip for the current workspace
         while self.layout_.count():  # clear old widgets
             item = self.layout_.takeAt(0)  # next
-            if item.widget():  # a widget
-                item.widget().deleteLater()  # delete it
+            w = item.widget()  # the widget, if any
+            if w is not None:  # a widget
+                w.hide()  # stop drawing it at once
+                w.setParent(None)  # detach from the strip
+                w.deleteLater()  # delete it
         self.buttons = {}  # forget old buttons
         shown: list[str] = []  # ids already on the strip
         def add(wid: str) -> None:  # add one workspace button
