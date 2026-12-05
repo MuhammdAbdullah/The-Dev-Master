@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests without a screen. Nothing has been run on Windows with a real display yet. All five workspace branches are merged; 153 tests pass on Linux (8 skipped for engines not installed there).
+Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests without a screen. Nothing has been run on Windows with a real display yet. All five workspace branches are merged. On the axiom-assistant branch the Linux cloud run gives 142 passed, 34 skipped (engines not installed in that container).
 
 ## On real Windows (GitHub Windows runner, no screen)
 
@@ -15,7 +15,8 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - Undo/redo across workspaces, grouped steps (one Ctrl Z undoes a whole import or assistant change).
 - Main window: menus, grouped rail, colour strip, breadcrumb, back/forward (Alt Left/Right), Ctrl 1-9, Ctrl Tab switcher, Ctrl M map, Ctrl K search, bottom dock (Console, Problems, Signals, Terminal), carried selection chip.
 - Settings: theme, Pro/Field/Learn mode, layout preset, AI provider/model/key/offline/monthly limit, memory limits, engine discovery. Key kept in the OS keychain, never in files or logs.
-- AI assistant panel (Ctrl J): preview (+ / ~ / ▲ and limits), Apply, one undo step, refuses hardware actions. Official Anthropic SDK, user's own key.
+- AI assistant panel (Ctrl J), tested headless with a scripted offline model (no real Claude call has been made yet; that needs the user's key): Claude through the official Anthropic SDK with the user's own key (Credential Manager), default `claude-opus-5-5`, server-side refusal fallback, prompt caching. It works through tools picked per workspace: read tools (project overview, selection details, files, netlist, PLC program, firmware facts, chassis parameters, studies, BOM, part lookup) and propose tools that only queue operations. Proposals are checked before they reach the preview (PLC code must compile with the Axiom IEC checker, firmware is syntax-checked with Arm GCC when installed, chassis geometry must stay buildable, netlists must parse), and errors go back to the model so it can fix them. What it can propose: parts, signals, pin assignments, BOM fields (MPN, manufacturer, source, DNP), review findings, SPICE netlists for Circuit simulation, firmware sources in firmware/, PLC tags and ST/IL blocks, chassis parameters in Mechanical CAD, new analysis studies, Part builder runs (AI values stay flagged low confidence). Preview shows each change with its code, diff or values; Apply is one undo step and open pages refresh after Apply and Ctrl Z. Cost per request and per month (estimate from list prices) with the Settings monthly limit enforced between steps; usage file holds no key. Never flashes, downloads to a PLC or starts a motor.
+- Assistant limits: it cannot draw ladder/FBD/SFC, schematic wires, CAD sketches or free features, wiring, fluid or HMI screens beyond writing XML files; schematic changes go into the shared model and reach KiCad files only through Write back to KiCad. Only Claude is built in (other providers can be added behind the same client interface). Tested only with scripted answers, so answer quality with the real model is untested.
 - Project hub: brief, readiness table, engine status, Robot buggy RB-1 template.
 
 ### Circuit simulation and virtual instruments
