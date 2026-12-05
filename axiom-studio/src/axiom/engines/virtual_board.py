@@ -5,6 +5,7 @@ from __future__ import annotations  # allow modern type hints
 import shutil  # which()
 from .discovery import find_engine  # bundled engines first
 import socket  # wait for the GDB port
+import sys  # platform check
 import subprocess  # run the emulator
 import time  # waiting
 from pathlib import Path  # file paths
@@ -39,7 +40,8 @@ class QemuBoard:  # one running QEMU with a GDB server
         self.log_path = self.elf.parent / "qemu.log"  # QEMU messages go here (a file never blocks, unlike a pipe on Windows)
 
     def command(self) -> list[str]:  # QEMU command line
-        return [self.exe or "qemu-system-arm", "-machine", self.machine, "-nographic", "-monitor", "none", "-serial", "null", "-kernel", str(self.elf), "-S", "-gdb", f"tcp:127.0.0.1:{self.gdb_port}"]  # halted, GDB server on IPv4 localhost only
+        display = ["-display", "none"] if sys.platform == "win32" else ["-nographic"]  # Windows: no console redirection at all (-nographic ties QEMU to stdio)
+        return [self.exe or "qemu-system-arm", "-machine", self.machine, *display, "-monitor", "none", "-serial", "null", "-kernel", str(self.elf), "-S", "-gdb", f"tcp:127.0.0.1:{self.gdb_port}"]  # halted, GDB server on IPv4 localhost only
 
     def start(self, wait_s: float = 45.0) -> None:  # start and wait for the GDB port
         if not self.exe:  # not installed
