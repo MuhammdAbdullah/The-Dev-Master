@@ -106,3 +106,26 @@ def test_pcb_workspace_imports_and_draws(window, tmp_path):  # PCB screen import
     assert (window.ctx.project.folder / "pcb" / "led.kicad_sch").exists()  # copied into the project
     page.run_erc()  # no kicad-cli here: clear error in Problems, no crash
     assert window.problems.count() >= 1  # problem reported
+
+
+def test_firmware_workspace_debugs_virtual_board(window, qtbot):  # build, debug, stop at main, step, read variables (needs Arm GCC, GDB, QEMU)
+    import shutil  # tool lookup
+    from axiom.engines.discovery import find_engine  # tool lookup
+    if not (find_engine("gcc") and find_engine("gdb") and shutil.which("qemu-system-arm")):  # tools missing
+        pytest.skip("Arm GCC, GDB and QEMU not all installed here")  # skip honestly
+    window.pages["hub"]._load_buggy() if "hub" in window.pages else None  # hub page exists from start
+    window.open_workspace("firmware")  # open Firmware and MCU
+    page = window.pages["firmware"]  # its page
+    page.new_project()  # starter project from the schematic
+    assert "pins.h" in [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # pins.h written
+    page.start_debug()  # F11 on the virtual board
+    try:  # always stop
+        qtbot.waitUntil(lambda: "in main" in page.where.text(), timeout=20000)  # stopped at main
+        page.watch_input.setCurrentText("loop_count")  # live expression
+        page.add_watch()  # add it
+        page.step_over()  # F6
+        qtbot.waitUntil(lambda: "end-stepping-range" in page.where.text(), timeout=20000)  # stepped
+        assert page.stack_table.rowCount() >= 1  # call stack shown
+        assert page.regs_table.rowCount() > 5  # registers shown
+    finally:  # clean up
+        page.stop_debug()  # stop
