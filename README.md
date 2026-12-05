@@ -115,10 +115,53 @@ A full open-source path from electronics to a simulated robot: design the PCB in
 | [Robotics/ros2_control](Robotics/ros2_control) | ros2_control, ros2_controllers, gz_ros2_control | Hardware interfaces and controllers; gz_ros2_control runs them inside Gazebo | https://github.com/ros-controls (branch jazzy) | jazzy | Apache-2.0 |
 | [Robotics/Robot-Description](Robotics/Robot-Description) | xacro, urdf_tutorial, joint_state_publisher, freecad.cross | Write and check URDF robot models; freecad.cross exports FreeCAD assemblies to URDF | https://github.com/ros/xacro, https://github.com/ros/urdf_tutorial, https://github.com/ros/joint_state_publisher, https://github.com/galou/freecad.cross | ros2 / main branches | BSD-3-Clause; freecad.cross LGPL-2.1 |
 
+## PLC drivers and IEC 61131-3 tools
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [PLC-Drivers/Snap7](PLC-Drivers/Snap7) | Snap7 1.4.2 | Siemens S7 (S7-300/400/1200/1500) communication library; official release archive (extract with 7-Zip) | https://snap7.sourceforge.net | 1.4.2 release | LGPL-3.0 |
+| [PLC-Drivers/python-snap7](PLC-Drivers/python-snap7) | python-snap7 | Python wrapper for Snap7 | https://github.com/gijzelaerr/python-snap7 | `9019e16a` | MIT |
+| [PLC-Drivers/libplctag](PLC-Drivers/libplctag) | libplctag | Read/write tags on Allen-Bradley/Rockwell (ControlLogix, CompactLogix, Micro800, PLC-5, SLC) and Omron NX/NJ over EtherNet/IP; Modbus | https://github.com/libplctag/libplctag | `7712ed7f` | MPL-2.0 or LGPL-2.0+ |
+| [PLC-Drivers/pycomm3](PLC-Drivers/pycomm3) | pycomm3 | Python driver for Allen-Bradley/Rockwell PLCs over EtherNet/IP | https://github.com/ottowayi/pycomm3 | `36aeb19b` | MIT |
+| [PLC-Drivers/OpENer](PLC-Drivers/OpENer) | OpENer | EtherNet/IP adapter (device) stack | https://github.com/EIPStackGroup/OpENer | `fb90c991` | Adapted BSD-style (see license.txt) |
+| [PLC-Drivers/pymcprotocol](PLC-Drivers/pymcprotocol) | pymcprotocol | Mitsubishi MELSEC MC protocol (SLMP, 3E/4E frames) for Q, L and iQ-R series | https://github.com/senrust/pymcprotocol | `aa06b03c` | MIT |
+| [PLC-Drivers/aphytcomm](PLC-Drivers/aphytcomm) | aphytcomm | Omron FINS and EtherNet/IP communication for Omron PLCs | https://github.com/aphyt/aphytcomm | `f3076f9c` | GPL-2.0 |
+| [PLC-Drivers/Beremiz](PLC-Drivers/Beremiz) | Beremiz | Open-source IEC 61131-3 PLC IDE and runtime | https://github.com/beremiz/beremiz | `b857b7f7` | IDE GPL-2.0+; runtimes LGPL (see COPYING files) |
+| [PLC-Drivers/MatIEC](PLC-Drivers/MatIEC) | MatIEC | IEC 61131-3 compiler (ST, IL, SFC to C), used by Beremiz and OpenPLC | https://github.com/beremiz/matiec | `dd35fae5` | GPL-3.0 |
+
+Modbus (libmodbus) and OPC UA (open62541) are in [Industrial-Automation](Industrial-Automation).
+
+## Debugging and programming (STM32 and other microcontrollers)
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Debugging/OpenOCD](Debugging/OpenOCD) | OpenOCD | On-chip debugger and flasher (ST-LINK, J-Link, CMSIS-DAP); GDB server | https://openocd.org (mirror: https://github.com/openocd-org/openocd) | `eda6152e` | GPL-2.0-or-later |
+| [Debugging/stlink](Debugging/stlink) | stlink tools | st-flash, st-info and st-util (GDB server) for ST-LINK probes | https://github.com/stlink-org/stlink | `34de09cf` (testing branch) | BSD-3-Clause |
+| [Debugging/probe-rs](Debugging/probe-rs) | probe-rs | Modern debugger and flasher for ARM and RISC-V (STM32, NXP and more) | https://github.com/probe-rs/probe-rs | `40732821` | MIT or Apache-2.0 |
+| [Debugging/Cortex-Debug](Debugging/Cortex-Debug) | Cortex-Debug | VS Code extension for debugging Cortex-M with OpenOCD, ST-LINK, J-Link or probe-rs | https://github.com/Marus/cortex-debug | `c76f94f7` | MIT |
+
+## CAD analysis (FEM, CFD, thermal, meshing)
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [CAD-Analysis/OpenFOAM-13](CAD-Analysis/OpenFOAM-13) | OpenFOAM 13 | CFD and heat transfer (conjugate thermal, turbulence, multiphase) | https://github.com/OpenFOAM/OpenFOAM-13 (OpenFOAM Foundation) | `18870c24` | GPL-3.0 |
+| [CAD-Analysis/SU2](CAD-Analysis/SU2) | SU2 | CFD, aerodynamics and shape optimisation | https://github.com/su2code/SU2 | `6c0e5c5c` | LGPL-2.1 |
+| [CAD-Analysis/Netgen](CAD-Analysis/Netgen) | Netgen | Automatic tetrahedral mesh generator (used by FreeCAD FEM) | https://github.com/NGSolve/netgen | `cf0b2238` | LGPL-2.1 |
+
+Elmer (multiphysics FEM, including thermal) is in [Engineering-Simulation](Engineering-Simulation). FreeCAD's FEM workbench can drive Netgen, Gmsh, CalculiX and Elmer.
+
+## CAD kernels
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [CAD-Kernel/OCCT](CAD-Kernel/OCCT) | Open CASCADE Technology | B-rep geometry kernel used by FreeCAD, KiCad 3D export and others | https://github.com/Open-Cascade-SAS/OCCT | `4dbfdcc4` | LGPL-2.1 with Open CASCADE exception |
+| [CAD-Kernel/SolveSpace](CAD-Kernel/SolveSpace) | SolveSpace | Parametric 2D/3D CAD with its own constraint solver (also usable as a library) | https://github.com/solvespace/solvespace | `5553e843` | GPL-3.0 |
+
 ## Notes
 
 - Some ROS 2 repositories have no top-level LICENSE file upstream; their license is declared per package in each `package.xml`.
-- CalculiX (FEM) is not included: its official site (http://www.dhondt.de) could not be reached when this snapshot was made, and it has no official git repository. Download it from http://www.calculix.de.
+- CalculiX (FEM) and Gmsh (meshing) are not included: their official sites (calculix.de, dhondt.de, gmsh.info, gitlab.onelab.info) could not be reached when this snapshot was made, and neither has an official GitHub repository. Download them from http://www.calculix.de and https://gmsh.info.
+- STM32CubeMX (pin and clock configuration) is closed source, so it is not included.
 - FreeCAD already includes CAM (G-code) in its CAM/Path workbench, inside the FreeCAD folder.
 - LVGL is pinned to 9.4.0 because later releases moved the XML loader out of the open-source library into LVGL Pro. LVGL's visual Editor (LVGL Pro) is not fully open source, so it is not included; EEZ Studio and Qt Designer are the open-source visual designers here.
 - GNU binutils (assembler and linker, needed with GCC) could not be downloaded when this snapshot was made. Get it from https://www.gnu.org/software/binutils/ or use the prebuilt Arm GNU Toolchain from https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads.
