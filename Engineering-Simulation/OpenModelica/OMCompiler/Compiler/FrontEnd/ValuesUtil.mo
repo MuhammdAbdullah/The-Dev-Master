@@ -1,0 +1,1432 @@
+/*
+ * This file is part of OpenModelica.
+ *
+ * Copyright (c) 1998-2026, Open Source Modelica Consortium (OSMC),
+ * c/o Linköpings universitet, Department of Computer and Information Science,
+ * SE-58183 Linköping, Sweden.
+ *
+ * All rights reserved.
+ *
+ * THIS PROGRAM IS PROVIDED UNDER THE TERMS OF AGPL VERSION 3 LICENSE OR
+ * THIS OSMC PUBLIC LICENSE (OSMC-PL) VERSION 1.8.
+ * ANY USE, REPRODUCTION OR DISTRIBUTION OF THIS PROGRAM CONSTITUTES
+ * RECIPIENT'S ACCEPTANCE OF THE OSMC PUBLIC LICENSE OR THE GNU AGPL
+ * VERSION 3, ACCORDING TO RECIPIENTS CHOICE.
+ *
+ * The OpenModelica software and the OSMC (Open Source Modelica Consortium)
+ * Public License (OSMC-PL) are obtained from OSMC, either from the above
+ * address, from the URLs:
+ * http://www.openmodelica.org or
+ * https://github.com/OpenModelica/ or
+ * http://www.ida.liu.se/projects/OpenModelica,
+ * and in the OpenModelica distribution.
+ *
+ * GNU AGPL version 3 is obtained from:
+ * https://www.gnu.org/licenses/licenses.html#GPL
+ *
+ * This program is distributed WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE, EXCEPT AS EXPRESSLY SET FORTH
+ * IN THE BY RECIPIENT SELECTED SUBSIDIARY LICENSE CONDITIONS OF OSMC-PL.
+ *
+ * See the full OSMC Public License conditions for more details.
+ *
+ */
+
+encapsulated package ValuesUtil
+" file:        ValuesUtil.mo
+  package:     ValuesUtil
+  description: Evaluated expression values
+
+
+  The package Values contains utility functions for handling evaluated
+  expression values."
+
+public import Absyn;
+public import DAE;
+public import Values;
+public import ValuesDump;
+public import ValuesMake;
+
+protected import Debug;
+protected import Dump;
+protected import Error;
+protected import Expression;
+protected import ExpressionSimplify;
+protected import ExpressionSimplifyTypes;
+protected import Flags;
+protected import List;
+protected import ClassInf;
+protected import Types;
+
+public function typeConvert "Apply type conversion on a list of Values"
+  input DAE.Type inType1;
+  input DAE.Type inType2;
+  input list<Values.Value> inValueLst3;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst := match (inType1,inType2,inValueLst3)
+    local
+      list<Values.Value> vallst,vrest,vallst2,vals;
+      Real rval,r;
+      DAE.Type from,to;
+      Integer i,ival;
+      list<Integer> dims;
+
+    case (_,_,{}) then {};
+
+    case (from as DAE.T_INTEGER(),to as DAE.T_REAL(),(Values.INTEGER(integer = i) :: vrest))
+      algorithm
+        vallst := typeConvert(from, to, vrest);
+        rval := intReal(i);
+      then
+        (Values.REAL(rval) :: vallst);
+
+    case (from as DAE.T_REAL(),to as DAE.T_INTEGER(),(Values.REAL(real = r) :: vrest))
+      algorithm
+        vallst := typeConvert(from, to, vrest);
+        ival := realInt(r);
+      then
+        (Values.INTEGER(ival) :: vallst);
+
+    case (from,to,(Values.ARRAY(valueLst = vals, dimLst = dims) :: vrest))
+      algorithm
+        vallst := typeConvert(from, to, vals);
+        vallst2 := typeConvert(from, to, vrest);
+      then
+        (Values.ARRAY(vallst,dims) :: vallst2);
+  end match;
+end typeConvert;
+
+public function isZero "Returns true if value is zero"
+  input Values.Value inValue;
+  output Boolean isZero;
+algorithm
+  isZero := match inValue
+    local
+      Real rval;
+      Integer ival;
+
+    case Values.REAL(rval) then realEq(rval, 0.0);
+    case Values.INTEGER(ival) then intEq(ival, 0);
+    else false;
+  end match;
+end isZero;
+
+public function isArray "Return true if Value is an array."
+  input Values.Value inValue;
+  output Boolean outBoolean;
+algorithm
+  outBoolean := match inValue
+    case Values.ARRAY() then true;
+    else false;
+  end match;
+end isArray;
+
+public function isRecord "Return true if Value is an array."
+  input Values.Value inValue;
+  output Boolean outBoolean;
+algorithm
+  outBoolean := match inValue
+    case Values.RECORD() then true;
+    else false;
+  end match;
+end isRecord;
+
+public function nthArrayelt "author: PA
+  Return the nth value of an array, indexed from 1..n"
+  input Values.Value inValue;
+  input Integer inInteger;
+  output Values.Value outValue;
+protected
+  list<Values.Value> vlst;
+algorithm
+  Values.ARRAY(valueLst=vlst) := inValue;
+  outValue := listGet(vlst, inInteger);
+end nthArrayelt;
+
+public function safeIntRealOp
+  "Performs mul, div, sub, add and pow on integers and reals.
+   If for example an integer multiplication does not fit in a
+   integer, a real is returned instead. The is not the ideal way of
+   handling this, since the types are decided in run-time. Currently,
+   this is the simplest and best alternative for the moment though.
+
+   In the future, we should introduce BIG-INTS, or maybe throw exceptions
+   (when exceptions are available in the language).
+  "
+  input Values.Value val1;
+  input Values.Value val2;
+  input Values.IntRealOp op;
+  output Values.Value outv;
+algorithm
+  outv := matchcontinue(val1, val2, op)
+    local
+      Real rv1,rv2,rv3;
+      Integer iv1, iv2;
+      DAE.Exp e;
+      //MUL
+    case (Values.INTEGER(iv1),Values.INTEGER(iv2), Values.MULOP())
+      algorithm
+        e := ExpressionSimplify.safeIntOp(iv1,iv2,ExpressionSimplifyTypes.MULOP());
+        outv := expValue(e);
+      then
+        outv;
+    case (Values.REAL(rv1),Values.INTEGER(iv2), Values.MULOP())
+      algorithm
+        rv2 := intReal(iv2);
+        rv3 := rv1 * rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.INTEGER(iv1), Values.REAL(rv2), Values.MULOP())
+      algorithm
+        rv1 := intReal(iv1);
+        rv3 := rv1 * rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.REAL(rv1), Values.REAL(rv2), Values.MULOP())
+      algorithm
+        rv3 := rv1 * rv2;
+      then
+        Values.REAL(rv3);
+        //DIV
+    case (Values.INTEGER(iv1),Values.INTEGER(iv2), Values.DIVOP())
+      algorithm
+        e := ExpressionSimplify.safeIntOp(iv1,iv2,ExpressionSimplifyTypes.DIVOP());
+        outv := expValue(e);
+      then
+        outv;
+    case (Values.REAL(rv1),Values.INTEGER(iv2), Values.DIVOP())
+      algorithm
+        rv2 := intReal(iv2);
+        rv3 := rv1 / rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.INTEGER(iv1), Values.REAL(rv2), Values.DIVOP())
+      algorithm
+        rv1 := intReal(iv1);
+        rv3 := rv1 / rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.REAL(rv1), Values.REAL(rv2), Values.DIVOP())
+      algorithm
+        rv3 := rv1 / rv2;
+      then
+        Values.REAL(rv3);
+        //POW
+    case (Values.INTEGER(iv1),Values.INTEGER(iv2), Values.POWOP()) // this means indirect that we are dealing with decimal numbers (a^(-b)) = 1/a^b
+      algorithm
+        true := (iv2 < 0);
+        rv1 := intReal(iv1);
+        rv2 := intReal(iv2);
+        rv3 := realPow(rv1, rv2);
+      then
+        Values.REAL(rv3);
+    case (Values.INTEGER(iv1),Values.INTEGER(iv2), Values.POWOP())
+      algorithm
+        e := ExpressionSimplify.safeIntOp(iv1,iv2,ExpressionSimplifyTypes.POWOP());
+        outv := expValue(e);
+      then
+        outv;
+    case (Values.REAL(rv1),Values.INTEGER(iv2), Values.POWOP())
+      algorithm
+        rv2 := intReal(iv2);
+        rv3 := realPow(rv1, rv2);
+      then
+        Values.REAL(rv3);
+    case (Values.INTEGER(iv1), Values.REAL(rv2), Values.POWOP())
+      algorithm
+        iv2 := realInt(rv2);
+        e := ExpressionSimplify.safeIntOp(iv1,iv2,ExpressionSimplifyTypes.POWOP());
+        outv := expValue(e);
+      then
+        outv;
+    case (Values.INTEGER(iv1), Values.REAL(rv2), Values.POWOP())
+      algorithm
+        rv1 := intReal(iv1);
+        rv3 := realPow(rv1, rv2);
+      then
+        Values.REAL(rv3);
+    case (Values.REAL(rv1), Values.REAL(rv2), Values.POWOP())
+      algorithm
+        rv3 := realPow(rv1, rv2);
+      then
+        Values.REAL(rv3);
+        //ADD
+    case (Values.INTEGER(iv1),Values.INTEGER(iv2), Values.ADDOP())
+      algorithm
+        e := ExpressionSimplify.safeIntOp(iv1,iv2,ExpressionSimplifyTypes.ADDOP());
+        outv := expValue(e);
+      then
+        outv;
+    case (Values.REAL(rv1),Values.INTEGER(iv2), Values.ADDOP())
+      algorithm
+        rv2 := intReal(iv2);
+        rv3 := rv1 + rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.INTEGER(iv1), Values.REAL(rv2), Values.ADDOP())
+      algorithm
+        rv1 := intReal(iv1);
+        rv3 := rv1 + rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.REAL(rv1), Values.REAL(rv2), Values.ADDOP())
+      algorithm
+        rv3 := rv1 + rv2;
+      then
+        Values.REAL(rv3);
+        //SUB
+    case (Values.INTEGER(iv1),Values.INTEGER(iv2), Values.SUBOP())
+      algorithm
+        e := ExpressionSimplify.safeIntOp(iv1,iv2,ExpressionSimplifyTypes.SUBOP());
+        outv := expValue(e);
+      then
+        outv;
+    case (Values.REAL(rv1),Values.INTEGER(iv2), Values.SUBOP())
+      algorithm
+        rv2 := intReal(iv2);
+        rv3 := rv1 - rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.INTEGER(iv1), Values.REAL(rv2), Values.SUBOP())
+      algorithm
+        rv1 := intReal(iv1);
+        rv3 := rv1 - rv2;
+      then
+        Values.REAL(rv3);
+    case (Values.REAL(rv1), Values.REAL(rv2), Values.SUBOP())
+      algorithm
+        rv3 := rv1 - rv2;
+      then
+        Values.REAL(rv3);
+  end matchcontinue;
+end safeIntRealOp;
+
+public function safeLessEq
+  "Checks if val1 is less or equal to val2. Val1 or val2 can be integers (or
+  something that can be converted to integer) or reals."
+  input Values.Value val1;
+  input Values.Value val2;
+  output Boolean outv;
+algorithm
+  outv := match(val1, val2)
+    local
+      Real r1, r2;
+      Integer i1, i2;
+
+    case (Values.REAL(r1), Values.REAL(r2))
+      then (r1 <= r2);
+
+    case (Values.REAL(r1), _)
+      algorithm
+        r2 := intReal(valueInteger(val2));
+      then (r1 <= r2);
+
+    case (_, Values.REAL(r2))
+      algorithm
+        r1 := intReal(valueInteger(val1));
+      then (r1 <= r2);
+
+    case (_, _)
+      algorithm
+        i1 := valueInteger(val1);
+        i2 := valueInteger(val2);
+      then
+        (i1 <= i2);
+  end match;
+end safeLessEq;
+
+public function addElementwiseArrayelt "
+  Perform elementwise addition of two arrays.
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst:=
+  match (inValueLst1,inValueLst2)
+    local
+      list<Values.Value> reslst,res2,v1lst,rest1,v2lst,rest2;
+      Integer res,v1,v2;
+      Real r1,r2,rres;
+      String s1,s2,sres;
+      list<Integer> dims;
+    case ((Values.ARRAY(valueLst = v1lst, dimLst = dims) :: rest1),(Values.ARRAY(valueLst = v2lst) :: rest2))
+      algorithm
+        reslst := addElementwiseArrayelt(v1lst, v2lst);
+        res2 := addElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.ARRAY(reslst,dims) :: res2);
+    case ((Values.INTEGER(integer = v1) :: rest1),(Values.INTEGER(integer = v2) :: rest2))
+      algorithm
+        res := v1 + v2;
+        res2 := addElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.INTEGER(res) :: res2);
+    case ((Values.REAL(real = r1) :: rest1),(Values.REAL(real = r2) :: rest2))
+      algorithm
+        rres := r1 + r2;
+        res2 := addElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.REAL(rres) :: res2);
+    case ((Values.STRING(string = s1) :: rest1),(Values.STRING(string = s2) :: rest2))
+      algorithm
+        sres := stringAppend(s1, s2);
+        res2 := addElementwiseArrayelt(rest1, rest2) "Addition of strings is string concatenation" ;
+      then
+        (Values.STRING(sres) :: res2);
+    case ({},{}) then {};
+  end match;
+end addElementwiseArrayelt;
+
+public function subElementwiseArrayelt "
+  Perform element subtraction of two arrays of values
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst:=
+  match (inValueLst1,inValueLst2)
+    local
+      list<Values.Value> reslst,res2,v1lst,rest1,v2lst,rest2;
+      Integer res,v1,v2;
+      list<Integer> dims;
+      Real r1,r2,rres;
+    case ((Values.ARRAY(valueLst = v1lst, dimLst = dims) :: rest1),(Values.ARRAY(valueLst = v2lst) :: rest2))
+      algorithm
+        reslst := subElementwiseArrayelt(v1lst, v2lst);
+        res2 := subElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.ARRAY(reslst,dims) :: res2);
+    case ((Values.INTEGER(integer = v1) :: rest1),(Values.INTEGER(integer = v2) :: rest2))
+      algorithm
+        res := v1 - v2;
+        res2 := subElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.INTEGER(res) :: res2);
+    case ((Values.REAL(real = r1) :: rest1),(Values.REAL(real = r2) :: rest2))
+      algorithm
+        rres := r1 - r2;
+        res2 := subElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.REAL(rres) :: res2);
+    case ({},{}) then {};
+  end match;
+end subElementwiseArrayelt;
+
+public function mulElementwiseArrayelt "
+  Perform elementwise multiplication of two arrays of values
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst:=
+  match (inValueLst1,inValueLst2)
+    local
+      list<Values.Value> reslst,res2,v1lst,rest1,v2lst,rest2;
+      Integer res,v1,v2;
+      list<Integer> dims;
+      Real rres,r1,r2;
+    case ((Values.ARRAY(valueLst = v1lst, dimLst = dims) :: rest1),(Values.ARRAY(valueLst = v2lst) :: rest2))
+      algorithm
+        reslst := mulElementwiseArrayelt(v1lst, v2lst);
+        res2 := mulElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.ARRAY(reslst,dims) :: res2);
+    case ((Values.INTEGER(integer = v1) :: rest1),(Values.INTEGER(integer = v2) :: rest2))
+      algorithm
+        res := v1 * v2;
+        res2 := mulElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.INTEGER(res) :: res2);
+    case ((Values.REAL(real = r1) :: rest1),(Values.REAL(real = r2) :: rest2))
+      algorithm
+        rres := r1 * r2;
+        res2 := mulElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.REAL(rres) :: res2);
+    case ({},{}) then {};
+  end match;
+end mulElementwiseArrayelt;
+
+public function divElementwiseArrayelt "
+  Perform elementwise division of two arrays of values
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst:=
+  match (inValueLst1,inValueLst2)
+    local
+      list<Values.Value> reslst,res2,v1lst,rest1,v2lst,rest2;
+      Real res,r1,r2;
+      Integer i1,i2;
+      list<Integer> dims;
+    case ((Values.ARRAY(valueLst = v1lst, dimLst = dims) :: rest1),(Values.ARRAY(valueLst = v2lst) :: rest2))
+      algorithm
+        reslst := divElementwiseArrayelt(v1lst, v2lst);
+        res2 := divElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.ARRAY(reslst,dims) :: res2);
+    case ((Values.INTEGER(integer = i1) :: rest1),(Values.INTEGER(integer = i2) :: rest2))
+      algorithm
+        r1:=intReal(i1);
+        r2:=intReal(i2);
+        res := r1 / r2;
+        res2 := divElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.REAL(res) :: res2);
+    case ((Values.REAL(real = r1) :: rest1),(Values.REAL(real = r2) :: rest2))
+      algorithm
+        res := r1 / r2;
+        res2 := divElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.REAL(res) :: res2);
+    case ({},{}) then {};
+  end match;
+end divElementwiseArrayelt;
+
+public function powElementwiseArrayelt "
+  Computes elementwise powers of two arrays of values
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst:=
+  match (inValueLst1,inValueLst2)
+    local
+      list<Values.Value> reslst,res2,v1lst,rest1,v2lst,rest2;
+      Integer i1,i2;
+      Real res,r1,r2;
+      list<Integer> dims;
+    case ((Values.ARRAY(valueLst = v1lst, dimLst = dims) :: rest1),(Values.ARRAY(valueLst = v2lst) :: rest2))
+      algorithm
+        reslst := powElementwiseArrayelt(v1lst, v2lst);
+        res2 := powElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.ARRAY(reslst,dims) :: res2);
+    case ((Values.INTEGER(integer = i1) :: rest1),(Values.INTEGER(integer = i2) :: rest2))
+      algorithm
+        r1:=intReal(i1);
+        r2:=intReal(i2);
+        res := r1 ^ r2;
+        res2 := powElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.REAL(res) :: res2);
+    case ((Values.REAL(real = r1) :: rest1),(Values.REAL(real = r2) :: rest2))
+      algorithm
+        res := r1 ^ r2;
+        res2 := powElementwiseArrayelt(rest1, rest2);
+      then
+        (Values.REAL(res) :: res2);
+    case ({},{}) then {};
+  end match;
+end powElementwiseArrayelt;
+
+public function absynExpValue
+  input Absyn.Exp exp;
+  output Values.Value value;
+algorithm
+  value := match exp
+    case Absyn.Exp.INTEGER() then Values.Value.INTEGER(exp.value);
+    case Absyn.Exp.REAL() then Values.Value.REAL(stringReal(exp.value));
+    case Absyn.Exp.CREF() then Values.Value.CODE(Absyn.CodeNode.C_VARIABLENAME(exp.componentRef));
+    case Absyn.Exp.STRING() then Values.Value.STRING(exp.value);
+    case Absyn.Exp.BOOL() then Values.Value.BOOL(exp.value);
+    case Absyn.Exp.ARRAY() then ValuesMake.makeArray(list(absynExpValue(e) for e in exp.arrayExp));
+    case Absyn.Exp.TUPLE() then ValuesMake.makeTuple(list(absynExpValue(e) for e in exp.expressions));
+    case Absyn.Exp.CODE() then Values.Value.CODE(exp.code);
+    else Values.Value.CODE(Absyn.CodeNode.C_EXPRESSION(exp));
+  end match;
+end absynExpValue;
+
+public function expValue "Returns the value of constant expressions in DAE.Exp"
+  input DAE.Exp inExp;
+  output Values.Value outValue;
+algorithm
+  outValue := match inExp
+    local
+      Integer i;
+      Real r;
+      Boolean b;
+      String s;
+    case DAE.ICONST(integer = i) then Values.INTEGER(i);
+    case DAE.RCONST(real = r) then Values.REAL(r);
+    case DAE.SCONST(string = s) then Values.STRING(s);
+    case DAE.BCONST(bool = b) then Values.BOOL(b);
+  end match;
+end expValue;
+
+public function valueExp "Transforms a Value into an Exp"
+  input Values.Value inValue;
+  input Option<DAE.Exp> originalExp = NONE();
+  output DAE.Exp outExp;
+algorithm
+  outExp := match inValue
+    local
+      list<DAE.Exp> explist;
+      DAE.Type vt;
+      DAE.Type t;
+      DAE.Exp e;
+      Values.Value v;
+      list<Values.Value> vallist;
+      list<DAE.Type> typelist;
+      list<Integer> int_dims;
+      Integer i;
+      Real r;
+      String s, scope, name, tyStr;
+      Boolean b;
+      list<DAE.Exp> expl;
+      list<DAE.Type> tpl;
+      list<String> namelst;
+      list<DAE.Var> varlst;
+      Integer ix;
+      Absyn.Path path;
+      Values.Value valType;
+      DAE.Type ety;
+
+    case Values.INTEGER(integer = i) then DAE.ICONST(i);
+    case Values.REAL(real = r)       then DAE.RCONST(r);
+    case Values.STRING(string = s)   then DAE.SCONST(s);
+    case Values.BOOL(boolean = b)    then DAE.BCONST(b);
+    case Values.ENUM_LITERAL(name = path, index = i) then DAE.ENUM_LITERAL(path, i);
+
+    case Values.ARRAY(valueLst = vallist, dimLst = int_dims) then valueExpArray(vallist,int_dims, originalExp);
+
+    case Values.TUPLE(valueLst = vallist)
+      algorithm
+        explist := List.map(vallist, function valueExp(originalExp=NONE()));
+      then
+        DAE.TUPLE(explist);
+
+    case Values.RECORD(path,vallist,namelst,-1)
+      algorithm
+        expl := List.map(vallist,function valueExp(originalExp=NONE()));
+        tpl := List.map(expl,Expression.typeof);
+        varlst := List.threadMap(namelst,tpl,Expression.makeVar);
+        t := DAE.T_COMPLEX(ClassInf.RECORD(path),varlst,NONE());
+      then DAE.RECORD(path,expl,namelst,t);
+
+    case Values.ENUM_LITERAL(name = path, index = ix)
+      then DAE.ENUM_LITERAL(path, ix);
+
+    case Values.TUPLE(vallist)
+      algorithm
+        explist := List.map(vallist, function valueExp(originalExp=NONE()));
+      then DAE.TUPLE(explist);
+
+    /* MetaModelica types */
+    case Values.RECORD(path,vallist,namelst,ix)
+      algorithm
+        true := ix >= 0;
+        explist := List.map(vallist, function valueExp(originalExp=NONE()));
+        typelist := List.map(vallist, Types.typeOfValue);
+        (explist,_) := Types.matchTypeTuple(explist, typelist, List.map(typelist, Types.boxIfUnboxedType), true);
+      then DAE.METARECORDCALL(path,explist,namelst,ix,{});
+
+    case Values.META_FAIL()
+      then DAE.CALL(Absyn.IDENT("fail"),{},DAE.callAttrBuiltinOther);
+
+    case Values.EMPTY(scope = scope, name = name, tyStr = tyStr, ty = valType)
+      algorithm
+        if isSome(originalExp) then
+          SOME(e) := originalExp;
+        else
+          ety := Types.simplifyType(Types.typeOfValue(valType));
+          e := DAE.EMPTY(scope, DAE.CREF_IDENT(name, ety, {}), ety, tyStr);
+        end if;
+      then
+        e;
+
+    case Values.NORETCALL()
+      then DAE.TUPLE({});
+
+    case v
+      algorithm
+        s := "ValuesUtil.valueExp failed for " + ValuesDump.valString(v);
+        Error.addMessage(Error.INTERNAL_ERROR, {s});
+      then
+        fail();
+  end match;
+end valueExp;
+
+public function valueExpNoOriginal "valueExp without an original expression; Susan cannot pass NONE()."
+  input Values.Value inValue;
+  output DAE.Exp outExp = valueExp(inValue);
+end valueExpNoOriginal;
+
+protected function valueExpArray
+  input list<Values.Value> values;
+  input list<Integer> inDims;
+  input Option<DAE.Exp> originalExp;
+  output DAE.Exp outExp;
+algorithm
+  outExp := matchcontinue (values,inDims, originalExp)
+    local
+      Values.Value v;
+      list<Values.Value> xs,xs2;
+      list<DAE.Exp> explist, exps1;
+      DAE.Dimensions dims;
+      list<Integer> int_dims;
+      DAE.Type t,vt;
+      Integer dim;
+      Boolean b;
+      list<list<DAE.Exp>> mexpl;
+    case ({},{},_) then DAE.ARRAY(DAE.T_UNKNOWN_DEFAULT,false,{});
+    case ({},_,_)
+      algorithm
+        dims := List.map(inDims, Expression.intDimension);
+      then DAE.ARRAY(DAE.T_ARRAY(DAE.T_UNKNOWN_DEFAULT, dims),false,{});
+
+    // Matrix
+    case(Values.ARRAY(valueLst=v::xs)::xs2,dim::int_dims,_)
+      algorithm
+        failure(Values.ARRAY() := v);
+        explist := List.map((v :: xs), function valueExp(originalExp=NONE()));
+        DAE.MATRIX(t,_,mexpl) := valueExp(Values.ARRAY(xs2,int_dims));
+        t := Expression.arrayDimensionSetFirst(t, DAE.DIM_INTEGER(dim));
+      then
+        DAE.MATRIX(t,dim,explist::mexpl);
+
+    // Matrix last row
+    case({Values.ARRAY(valueLst=v::xs)},_,_)
+      algorithm
+        failure(Values.ARRAY() := v);
+        dim := listLength(v::xs);
+        explist := List.map((v :: xs), function valueExp(originalExp=NONE()));
+        vt := Types.typeOfValue(v);
+        t := Types.simplifyType(vt);
+        dim := listLength(v::xs);
+        t := Expression.liftArrayR(t,DAE.DIM_INTEGER(dim));
+        t := Expression.liftArrayR(t,DAE.DIM_INTEGER(1));
+      then
+        DAE.MATRIX(t,dim,{explist});
+
+    // Generic array and we have original exp
+    case (v :: xs,_, SOME(DAE.ARRAY(array=exps1)))
+      algorithm
+        explist := list(valueExp(e1, SOME(e2)) threaded for e1 in values, e2 in exps1);
+        vt := Types.typeOfValue(v);
+        t := Types.simplifyType(vt);
+        dim := listLength(v::xs);
+        t := Expression.liftArrayR(t,DAE.DIM_INTEGER(dim));
+        b := Types.isArray(vt);
+        b := boolNot(b);
+      then DAE.ARRAY(t,b,explist);
+
+    case (v :: xs,_,_)
+      algorithm
+        explist := List.map((v :: xs), function valueExp(originalExp=NONE()));
+        vt := Types.typeOfValue(v);
+        t := Types.simplifyType(vt);
+        dim := listLength(v::xs);
+        t := Expression.liftArrayR(t,DAE.DIM_INTEGER(dim));
+        b := Types.isArray(vt);
+        b := boolNot(b);
+      then DAE.ARRAY(t,b,explist);
+  end matchcontinue;
+end valueExpArray;
+
+public function valueReal "
+  Return the real value of a Value. If the value is an integer,
+  it is cast to a real.
+"
+  input Values.Value inValue;
+  output Real outReal;
+algorithm
+  outReal:= match inValue
+    case Values.REAL() then inValue.real;
+    case Values.INTEGER() then intReal(inValue.integer);
+  end match;
+end valueReal;
+
+public function valueBool "Author: BZ, 2008-09
+  Return the bool value of a Value.
+"
+  input Values.Value inValue;
+  output Boolean outBool;
+algorithm
+  Values.BOOL(boolean = outBool) := inValue;
+end valueBool;
+
+public function valueReals "
+  Return the real value of a Value. If the value is an integer,
+  it is cast to a real.
+"
+  input list<Values.Value> inValue;
+  output list<Real> outReal;
+algorithm
+  outReal:=
+  match inValue
+    local
+      Real r;
+      list<Values.Value> rest;
+      list<Real> res;
+      Integer i;
+    case {} then {};
+    case Values.REAL(real = r)::rest
+      algorithm
+        res := valueReals(rest);
+       then
+         r::res;
+    case Values.INTEGER(integer = i)::rest
+      algorithm
+        r := intReal(i);
+        res := valueReals(rest);
+      then
+        r::res;
+    case _::rest
+      algorithm
+        res := valueReals(rest);
+      then
+        res;
+  end match;
+end valueReals;
+
+public function valueString
+  input Values.Value value;
+  output String str;
+algorithm
+  Values.Value.STRING(string = str) := value;
+end valueString;
+
+public function arrayValueInts
+  "Returns the integer values of a Values array."
+  input Values.Value inValue;
+  output list<Integer> outReal;
+protected
+  list<Values.Value> vals;
+algorithm
+  Values.ARRAY(valueLst=vals) := inValue;
+  outReal := List.map(vals, valueInteger);
+end arrayValueInts;
+
+public function arrayValueReals "
+  Return the real value of a Value. If the value is an integer,
+  it is cast to a real.
+"
+  input Values.Value inValue;
+  output list<Real> outReal;
+protected
+  list<Values.Value> vals;
+algorithm
+  Values.ARRAY(valueLst=vals) := inValue;
+  outReal := valueReals(vals);
+end arrayValueReals;
+
+public function matrixValueReals
+  "Returns the real values of a Values matrix."
+  input Values.Value inValue;
+  output list<list<Real>> outReals;
+algorithm
+  outReals := matchcontinue inValue
+    local
+      list<Values.Value> vals;
+      list<Real> reals;
+
+    // A matrix.
+    case Values.ARRAY(valueLst = vals)
+      then List.map(vals, arrayValueReals);
+
+    // A 1-dimensional array.
+    case Values.ARRAY(valueLst = vals)
+      algorithm
+        reals := valueReals(vals);
+      then
+        List.map(reals, List.create);
+
+  end matchcontinue;
+end matrixValueReals;
+
+public function arrayValueStrings
+  input Values.Value value;
+  output list<String> strings;
+algorithm
+  strings := list(valueString(v) for v in arrayValues(value));
+end arrayValueStrings;
+
+public function valueNeg "author: PA
+
+  Negates a Value
+"
+  input Values.Value inValue;
+  output Values.Value outValue;
+algorithm
+  outValue:=
+  match inValue
+    local
+      Real r_1,r;
+      Integer i_1,i;
+      list<Values.Value> vlst_1,vlst;
+      list<Integer> dims;
+    case Values.REAL(real = r)
+      algorithm
+        r_1 := - r;
+      then
+        Values.REAL(r_1);
+    case Values.INTEGER(integer = i)
+      algorithm
+        i_1 := -i;
+      then
+        Values.INTEGER(i_1);
+    case Values.ARRAY(valueLst = vlst, dimLst = dims)
+      algorithm
+        vlst_1 := List.map(vlst, valueNeg);
+      then
+        Values.ARRAY(vlst_1,dims);
+  end match;
+end valueNeg;
+
+public function valueSum
+  "Calculates the sum of two scalar values."
+  input Values.Value value1;
+  input Values.Value value2;
+  output Values.Value result;
+algorithm
+  result := match (value1, value2)
+    case (Values.INTEGER(), Values.INTEGER())
+      then Values.INTEGER(value1.integer + value2.integer);
+    case (Values.STRING(), Values.STRING())
+      then Values.STRING(value1.string + value2.string);
+    else Values.REAL(valueReal(value1) + valueReal(value2));
+  end match;
+end valueSum;
+
+public function valueSubtract
+  "Calculates the difference of two scalar values."
+  input Values.Value value1;
+  input Values.Value value2;
+  output Values.Value result;
+algorithm
+  result := match (value1, value2)
+    case (Values.INTEGER(), Values.INTEGER())
+      then Values.INTEGER(value1.integer - value2.integer);
+    else Values.REAL(valueReal(value1) - valueReal(value2));
+  end match;
+end valueSubtract;
+
+public function valueMultiply
+  "Calculates the product of two scalar values."
+  input Values.Value value1;
+  input Values.Value value2;
+  output Values.Value result;
+algorithm
+  result := match (value1, value2)
+    case (Values.INTEGER(), Values.INTEGER())
+      then Values.INTEGER(value1.integer * value2.integer);
+    else Values.REAL(valueReal(value1) * valueReal(value2));
+  end match;
+end valueMultiply;
+
+public function valueDivide
+  "Calculates the quotient of two scalar values."
+  input Values.Value value1;
+  input Values.Value value2;
+  output Values.Value result;
+algorithm
+  result := match value2
+    case Values.INTEGER(integer = 0)
+      algorithm
+        Error.addMessage(Error.DIVISION_BY_ZERO, {"0", intString(value2.integer)});
+      then
+        fail();
+
+    case Values.REAL(real = 0.0)
+      algorithm
+        Error.addMessage(Error.DIVISION_BY_ZERO, {"0", realString(value2.real)});
+      then
+        fail();
+
+    else Values.REAL(valueReal(value1) / valueReal(value2));
+  end match;
+end valueDivide;
+
+public function valuePow
+  "Calculates the power of two scalar values."
+  input Values.Value value1;
+  input Values.Value value2;
+  output Values.Value result;
+algorithm
+  result := Values.REAL(valueReal(value1) ^ valueReal(value2));
+end valuePow;
+
+public function sumArray
+  input Values.Value value;
+  output Values.Value result;
+algorithm
+  result := match value
+    case Values.ARRAY() then sumArrayelt(value.valueLst);
+    else value;
+  end match;
+end sumArray;
+
+public function sumArrayelt
+  "Calculate the sum of a list of Values."
+  input list<Values.Value> values;
+  output Values.Value result;
+algorithm
+  result := sumArray(listHead(values));
+
+  for v in listRest(values) loop
+    result := valueSum(sumArray(v), result);
+  end for;
+end sumArrayelt;
+
+public function multScalarArrayelt
+  "Multiply a scalar with an list of Values, i.e. array."
+  input Values.Value scalarValue;
+  input list<Values.Value> arrayValues;
+  output list<Values.Value> result;
+algorithm
+  result := list(
+    match v
+      case Values.ARRAY()
+        then Values.ARRAY(multScalarArrayelt(scalarValue, v.valueLst), v.dimLst);
+      else valueMultiply(scalarValue, v);
+    end match
+  for v in arrayValues);
+end multScalarArrayelt;
+
+public function addScalarArrayelt
+  "Adds a scalar to an list of Values, i.e. array."
+  input Values.Value scalarValue;
+  input list<Values.Value> arrayValues;
+  output list<Values.Value> result;
+algorithm
+  result := list(
+    match v
+      case Values.ARRAY()
+        then Values.ARRAY(addScalarArrayelt(scalarValue, v.valueLst), v.dimLst);
+      else valueSum(scalarValue, v);
+    end match
+  for v in arrayValues);
+end addScalarArrayelt;
+
+public function subScalarArrayelt
+  "Subtracts a list of Values, i.e. array, from a scalar."
+  input Values.Value scalarValue;
+  input list<Values.Value> arrayValues;
+  output list<Values.Value> result;
+algorithm
+  result := list(
+    match v
+      case Values.ARRAY()
+        then Values.ARRAY(subScalarArrayelt(scalarValue, v.valueLst), v.dimLst);
+      else valueSubtract(scalarValue, v);
+    end match
+  for v in arrayValues);
+end subScalarArrayelt;
+
+public function divScalarArrayelt
+  "Divides a scalar with a list of Values, i.e. array."
+  input Values.Value scalarValue;
+  input list<Values.Value> arrayValues;
+  output list<Values.Value> result;
+algorithm
+  result := list(
+    match v
+      case Values.ARRAY()
+        then Values.ARRAY(divScalarArrayelt(scalarValue, v.valueLst), v.dimLst);
+      else valueDivide(scalarValue, v);
+    end match
+  for v in arrayValues);
+end divScalarArrayelt;
+
+public function divArrayeltScalar
+  "Divides each array element with a scalar."
+  input Values.Value scalarValue;
+  input list<Values.Value> arrayValues;
+  output list<Values.Value> result;
+algorithm
+  result := list(
+    match v
+      case Values.ARRAY()
+        then Values.ARRAY(divArrayeltScalar(scalarValue, v.valueLst), v.dimLst);
+      else valueDivide(v, scalarValue);
+    end match
+  for v in arrayValues);
+end divArrayeltScalar;
+
+public function powScalarArrayelt
+  "Takes a power of a scalar with a list of Values, i.e. array."
+  input Values.Value scalarValue;
+  input list<Values.Value> arrayValues;
+  output list<Values.Value> result;
+algorithm
+  result := list(
+    match v
+      case Values.ARRAY()
+        then Values.ARRAY(powScalarArrayelt(scalarValue, v.valueLst), v.dimLst);
+      else valuePow(scalarValue, v);
+    end match
+  for v in arrayValues);
+end powScalarArrayelt;
+
+public function powArrayeltScalar
+  "Takes a power of a scalar with a list of Values, i.e. array."
+  input Values.Value scalarValue;
+  input list<Values.Value> arrayValues;
+  output list<Values.Value> result;
+algorithm
+  result := list(
+    match v
+      case Values.ARRAY()
+        then Values.ARRAY(powArrayeltScalar(scalarValue, v.valueLst), v.dimLst);
+      else valuePow(scalarValue, v);
+    end match
+  for v in arrayValues);
+end powArrayeltScalar;
+
+public function multScalarProduct "
+  Calculate the scalar product of two vectors / arrays.
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output Values.Value outValue;
+algorithm
+  outValue:=
+  matchcontinue (inValueLst1,inValueLst2)
+    local
+      Integer i1,i2,res,v1,v2,dim;
+      list<Values.Value> v1lst,v2lst,vres,rest,vlst,col,mat_1,vals,mat;
+      Values.Value sres,v;
+      list<Integer> dims;
+      Real r1,r2,rres;
+    case ((Values.INTEGER(integer = i1) :: (v1lst as (_ :: _))),(Values.INTEGER(integer = i2) :: (v2lst as (_ :: _))))
+      algorithm
+        i1 := i1*i2;
+        Values.INTEGER(i2) := multScalarProduct(v1lst, v2lst);
+        res := i1 + i2;
+      then
+        Values.INTEGER(res);
+    case ({Values.INTEGER(integer = v1)},{Values.INTEGER(integer = v2)})
+      algorithm
+        res := v1*v2;
+      then
+        Values.INTEGER(res);
+    case ((Values.REAL(real = r1) :: (v1lst as (_ :: _))),(Values.REAL(real = r2) :: (v2lst as (_ :: _))))
+      algorithm
+        r1 := r1 * r2;
+        Values.REAL(r2) := multScalarProduct(v1lst, v2lst);
+        rres := r1 + r2;
+      then
+        Values.REAL(rres);
+    case ({Values.REAL(real = r1)},{Values.REAL(real = r2)})
+      algorithm
+        rres := r1 * r2;
+      then
+        Values.REAL(rres);
+    case ((Values.ARRAY(valueLst = v2lst) :: rest),(vlst as (Values.INTEGER() :: _)))
+      algorithm
+        sres := multScalarProduct(v2lst, vlst);
+        Values.ARRAY(vres,dim::dims) := multScalarProduct(rest, vlst);
+        dim := dim+1;
+      then
+        Values.ARRAY(sres :: vres, dim::dims);
+    case ({},(Values.INTEGER() :: _)) then ValuesMake.makeArray({});
+    case ((Values.ARRAY(valueLst = v2lst) :: rest),(vlst as (Values.REAL() :: _)))
+      algorithm
+        sres := multScalarProduct(v2lst, vlst);
+        Values.ARRAY(vres,dim::dims) := multScalarProduct(rest, vlst);
+        dim := dim+1;
+      then
+        Values.ARRAY(sres :: vres,dim::dims);
+    case ({},(Values.REAL() :: _)) then ValuesMake.makeArray({});
+    case ((vlst as (Values.INTEGER() :: _)),(mat as (Values.ARRAY(valueLst = (_ :: (_ :: _))) :: _)))
+      algorithm
+        (Values.ARRAY(valueLst = col),mat_1) := matrixStripFirstColumn(mat);
+        v := multScalarProduct(vlst, col);
+        Values.ARRAY(vals,dim::dims) := multScalarProduct(vlst, mat_1);
+      then
+        Values.ARRAY(v :: vals, dim::dims);
+    case ((vlst as (Values.INTEGER() :: _)),(mat as (Values.ARRAY(valueLst = {_}) :: _)))
+      algorithm
+        (Values.ARRAY(valueLst = col),_) := matrixStripFirstColumn(mat);
+        Values.INTEGER(i1) := multScalarProduct(vlst, col);
+      then
+        ValuesMake.makeArray({Values.INTEGER(i1)});
+    case ((vlst as (Values.REAL() :: _)),(mat as (Values.ARRAY(valueLst = (_ :: (_ :: _))) :: _)))
+      algorithm
+        (Values.ARRAY(valueLst = col),mat_1) := matrixStripFirstColumn(mat);
+        v := multScalarProduct(vlst, col);
+        Values.ARRAY(valueLst = vals, dimLst = dim::dims) := multScalarProduct(vlst, mat_1);
+        dim := dim+1;
+      then
+        Values.ARRAY(v :: vals, dim::dims);
+    case ((vlst as (Values.REAL() :: _)),(mat as (Values.ARRAY(valueLst = {_}) :: _)))
+      algorithm
+        (Values.ARRAY(valueLst = col),_) := matrixStripFirstColumn(mat);
+        Values.REAL(r1) := multScalarProduct(vlst, col);
+      then
+        ValuesMake.makeArray({Values.REAL(r1)});
+    else
+      algorithm
+        true := Flags.isSet(Flags.FAILTRACE);
+        Debug.trace("Values.multScalarProduct failed\n");
+      then
+        fail();
+  end matchcontinue;
+end multScalarProduct;
+
+public function crossProduct "
+  Calculate the cross product of two vectors.
+  x,y => {x[2]*y[3]-x[3]*y[2],x[3]*y[1]-x[1]*y[3],x[1]*y[2]-x[2]*y[1]}
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output Values.Value outValue;
+algorithm
+  outValue := match(inValueLst1,inValueLst2)
+    local
+      Integer ix1,ix2,ix3,iy1,iy2,iy3,iz1,iz2,iz3;
+      Real x1,x2,x3,y1,y2,y3,z1,z2,z3;
+    case ({Values.REAL(x1),Values.REAL(x2),Values.REAL(x3)},
+          {Values.REAL(y1),Values.REAL(y2),Values.REAL(y3)})
+      algorithm
+        z1 := realSub(realMul(x2,y3),realMul(x3,y2));
+        z2 := realSub(realMul(x3,y1),realMul(x1,y3));
+        z3 := realSub(realMul(x1,y2),realMul(x2,y1));
+      then
+        ValuesMake.makeArray({Values.REAL(z1),Values.REAL(z2),Values.REAL(z3)});
+    case ({Values.INTEGER(ix1),Values.INTEGER(ix2),Values.INTEGER(ix3)},
+          {Values.INTEGER(iy1),Values.INTEGER(iy2),Values.INTEGER(iy3)})
+      algorithm
+        iz1 := intSub(intMul(ix2,iy3),intMul(ix3,iy2));
+        iz2 := intSub(intMul(ix3,iy1),intMul(ix1,iy3));
+        iz3 := intSub(intMul(ix1,iy2),intMul(ix2,iy1));
+      then
+        ValuesMake.makeArray({Values.INTEGER(iz1),Values.INTEGER(iz2),Values.INTEGER(iz3)});
+    else
+      algorithm
+        Error.addMessage(Error.INTERNAL_ERROR, {"ValuesUtil.crossProduct failed"});
+      then
+        fail();
+  end match;
+end crossProduct;
+
+public function multMatrix "
+  Calculate a matrix multiplication of two matrices, i.e. two dimensional
+  arrays.
+"
+  input list<Values.Value> inValueLst1;
+  input list<Values.Value> inValueLst2;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst:=
+  match (inValueLst1,inValueLst2)
+    local
+      Values.Value res1;
+      list<Values.Value> res2,v1lst,rest1,m2;
+    case (((Values.ARRAY(valueLst = v1lst) :: rest1)),(m2 as (Values.ARRAY() :: _)))
+      algorithm
+        res1 := multScalarProduct(v1lst, m2);
+        res2 := multMatrix(rest1, m2);
+      then
+        (res1 :: res2);
+    case ({},_) then {};
+  end match;
+end multMatrix;
+
+protected function matrixStripFirstColumn "This function takes a Value list representing a matrix and strips the
+  first column of the matrix, i.e. for each sub list it removes the first
+  element. Returning both the stripped column and the resulting matrix."
+  input list<Values.Value> inValueLst;
+  output Values.Value outValue;
+  output list<Values.Value> outValueLst;
+algorithm
+  (outValue,outValueLst) := match inValueLst
+    local
+      list<Values.Value> resl,resl2,vrest,rest;
+      Values.Value v1;
+      Integer i;
+      Integer dim;
+    case Values.ARRAY(valueLst = (v1 :: vrest), dimLst = {dim}) :: rest
+      algorithm
+        (Values.ARRAY(resl,{i}),resl2) := matrixStripFirstColumn(rest);
+        i := i+1;
+        dim := dim - 1;
+      then
+        (Values.ARRAY((v1 :: resl),{i}),(Values.ARRAY(vrest,{dim}) :: resl2));
+
+    case {} then (Values.ARRAY({},{0}),{});
+  end match;
+end matrixStripFirstColumn;
+
+public function intlistToValue "
+  Takes a list of integers and builds a Value from it, i.e. an
+  array of integers.
+"
+  input list<Integer> inIntegerLst;
+  output Values.Value outValue;
+algorithm
+  outValue:=
+  match inIntegerLst
+    local
+      list<Values.Value> res;
+      Integer i,len;
+      list<Integer> lst;
+    case {} then Values.ARRAY({},{0});
+    case i :: lst
+      algorithm
+        Values.ARRAY(res,{len}) := intlistToValue(lst);
+        len := len+1;
+      then
+        Values.ARRAY((Values.INTEGER(i) :: res),{len});
+  end match;
+end intlistToValue;
+
+public function arrayValues "
+  Return the values of an array.
+"
+  input Values.Value inValue;
+  output list<Values.Value> outValueLst;
+algorithm
+  outValueLst:=
+  match inValue
+    local list<Values.Value> v_lst;
+    case Values.ARRAY(valueLst = v_lst) then v_lst;
+  end match;
+end arrayValues;
+
+public function arrayScalar
+  "If an array contains only one value, returns that value. Otherwise fails."
+  input Values.Value inValue;
+  output Values.Value outValue;
+algorithm
+  Values.ARRAY(valueLst = {outValue}) := inValue;
+end arrayScalar;
+
+public function nthnthArrayelt "author: BZ
+
+  Return the nth nth....nth value of an array, indexed from 1..n
+"
+  input list<Values.Value> inLst;
+  input Values.Value inValue;
+  input Values.Value lastValue;
+  output Values.Value outValue;
+algorithm
+  outValue:=
+  match (inLst, inValue,lastValue)
+    local
+      Boolean b;
+      Integer n;
+      Values.Value res,preRes;
+      list<Values.Value> vlst,vlst2;
+
+    case({},_, preRes) then preRes;
+    case (((Values.INTEGER(integer=n))::vlst2),Values.ARRAY(valueLst = vlst),_)
+      algorithm
+        res := listGet(vlst, n);
+        res := nthnthArrayelt(vlst2,res,res);
+      then res;
+    case (((Values.ENUM_LITERAL(index=n))::vlst2),Values.ARRAY(valueLst = vlst),_)
+      algorithm
+        res := listGet(vlst, n);
+        res := nthnthArrayelt(vlst2,res,res);
+      then res;
+    case (((Values.BOOL(boolean=b))::vlst2),Values.ARRAY(valueLst = vlst),_)
+      algorithm
+        res := listGet(vlst, if b then 2 else 1);
+        res := nthnthArrayelt(vlst2,res,res);
+      then res;
+  end match;
+end nthnthArrayelt;
+
+public function valueInteger
+  "Converts a value to an Integer, or fails if that is not possible."
+  input Values.Value inValue;
+  output Integer outInteger;
+algorithm
+  outInteger := match inValue
+    local
+      Integer i;
+    case Values.INTEGER(integer = i) then i;
+    case Values.ENUM_LITERAL(index = i) then i;
+    case Values.BOOL(boolean = true) then 1;
+    case Values.BOOL(boolean = false) then 0;
+  end match;
+end valueInteger;
+
+public function valueDimensions
+  "Returns the dimensions of a value."
+  input Values.Value inValue;
+  output list<Integer> outDimensions;
+algorithm
+  outDimensions := match inValue
+    local
+      list<Integer> dims;
+    case Values.ARRAY(dimLst = dims) then dims;
+    else {};
+  end match;
+end valueDimensions;
+
+public function extractValueString
+  input Values.Value val;
+  output String str;
+algorithm
+  Values.STRING(str) := val;
+end extractValueString;
+
+public function getPath
+  input Values.Value val;
+  output Absyn.Path path;
+protected
+  Absyn.CodeNode code;
+algorithm
+  Values.CODE(code) := val;
+  Absyn.C_TYPENAME(path) := code;
+end getPath;
+
+public function printCodeVariableName
+  input Values.Value val;
+  output String str;
+algorithm
+  str := match val
+    local
+      Absyn.ComponentRef cr;
+      Absyn.Exp exp;
+      // der(x)
+    case Values.CODE(Absyn.C_EXPRESSION(exp)) then Dump.printExpStr(exp);
+      // x
+    case Values.CODE(Absyn.C_VARIABLENAME(cr))
+      then Dump.printComponentRefStr(cr);
+  end match;
+end printCodeVariableName;
+
+public function arrayOrListVals
+  input Values.Value v;
+  input Boolean boxIfUnboxed;
+  output list<Values.Value> vals;
+algorithm
+  vals := match (v,boxIfUnboxed)
+    case (Values.ARRAY(valueLst = vals),_) then vals;
+  end match;
+end arrayOrListVals;
+
+public function isEmpty
+  input Values.Value inValue;
+  output Boolean outIsEmpty;
+algorithm
+  outIsEmpty := match inValue
+    case Values.EMPTY() then true;
+    else false;
+  end match;
+end isEmpty;
+
+public function arraySize
+  input Values.Value value;
+  output Integer size;
+algorithm
+  size := match value
+    case Values.Value.ARRAY() then listHead(value.dimLst);
+    else 0;
+  end match;
+end arraySize;
+
+annotation(__OpenModelica_Interface="frontend_base");
+end ValuesUtil;

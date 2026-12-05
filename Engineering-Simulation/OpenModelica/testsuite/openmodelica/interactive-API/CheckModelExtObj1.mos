@@ -1,0 +1,35 @@
+// name: CheckModelExtObj1
+// keywords:
+// status: correct
+//
+
+loadString("
+class ExternalObject1
+  extends ExternalObject;
+
+  function constructor
+    output ExternalObject1 obj;
+    external \"C\" obj = initObject();
+  end constructor;
+
+  function destructor
+    input ExternalObject1 obj;
+    external \"C\" destroyObject(obj);
+  end destructor;
+end ExternalObject1;
+");
+
+checkModel(ExternalObject1.constructor);
+checkModel(ExternalObject1.destructor);
+checkModel(ExternalObject1);
+getErrorString();
+
+// Result:
+// true
+// "Check of ExternalObject1.constructor completed successfully."
+// "Check of ExternalObject1.destructor completed successfully."
+// "Check of ExternalObject1 completed successfully.
+// The ExternalObject is globally balanced with 0 equation(s) and variable(s).
+// 0 of these are trivial equation(s)."
+// ""
+// endResult

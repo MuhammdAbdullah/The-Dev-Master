@@ -1,0 +1,24 @@
+#CAPTION#
+delete
+------
+
+Deletes a connector, component, system, or model object.
+#END#
+
+#CAPI#
+.. code-block:: c
+
+  oms_status_enu_t oms_delete(const char* cref);
+
+#END#
+
+
+#OMC#
+.. code-block:: modelica
+
+  status := oms_delete(cref);
+
+#END#
+
+#DESCRIPTION#
+#END#

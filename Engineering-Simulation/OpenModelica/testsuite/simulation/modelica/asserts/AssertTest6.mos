@@ -1,0 +1,27 @@
+// name:     AssertTest6
+// keywords: assert
+// status:   correct
+// teardown_command: rm -rf Test6* output.log
+//
+//
+loadFile("AssertTest6.mo");
+getErrorString();
+
+// The assert in f stops the integrator where x reaches 0.5.
+echo(false);
+res := simulate(Test6, numberOfIntervals=10);
+messages := res.messages;
+echo(true);
+res.resultFile;
+regexBool(messages, "Simulation terminated at time 0.5\n");
+getErrorString();
+
+// Result:
+// true
+// ""
+// true
+// ""
+// true
+// "Warning: The initial conditions are not fully specified. For more information set -d=initialization. In OMEdit Tools->Options->Simulation->Show additional information from the initialization process, in OMNotebook call setCommandLineOptions(\"-d=initialization\").
+// "
+// endResult

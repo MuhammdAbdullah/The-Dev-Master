@@ -1,0 +1,12 @@
+// name: NonlinearSolverSimulation
+// status: correct
+// teardown_command: rm -f SolverFailure.NonlinearSolverSimulation* output.log
+// suite: disabled
+
+loadModel(Modelica, {"4.1.0"});
+loadFile("DebugPackage.mo"); getErrorString();
+
+simulate(SolverFailure.NonlinearSolverSimulation); getErrorString();
+
+// Result:
+// endResult

@@ -1,0 +1,15 @@
+// name: LookupBuiltin
+// status: correct
+
+loadFile("LookupBuiltin.mo");
+LookupBuiltin.identity("abc");
+getErrorString();
+LookupBuiltin.id("abc");
+getErrorString();
+// Result:
+// true
+// "abc"
+// ""
+// "abc"
+// ""
+// endResult

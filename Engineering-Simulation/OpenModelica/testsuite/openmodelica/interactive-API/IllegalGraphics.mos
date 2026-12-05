@@ -1,0 +1,11 @@
+// status: correct
+
+loadFile("IllegalGraphics.mo"); getErrorString();
+getIconAnnotation(IllegalGraphics); getErrorString();
+
+// Result:
+// true
+// ""
+// {-,-,-,-,false,-,-,}
+// ""
+// endResult

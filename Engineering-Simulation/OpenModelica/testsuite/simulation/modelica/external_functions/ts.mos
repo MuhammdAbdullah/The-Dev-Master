@@ -1,0 +1,140 @@
+// name:     ts.mos [ExternalMedia Test]
+// keywords: external media
+// status:   correct
+// teardown_command: rm -f ExternalMedia.Test.TestMedium.TestState* ExternalMedia_*
+//
+// Checks that simulation of a model with external definitions from ExternalMedia library works correctly
+//
+
+loadFile("ts.mo"); getErrorString();
+instantiateModel(ExternalMedia.Test.TestMedium.TestState); getErrorString();
+simulate(ExternalMedia.Test.TestMedium.TestState); getErrorString();
+
+"State at 0";
+val(state.T, 0);
+val(state.a, 0);
+val(state.beta, 0);
+val(state.cp, 0);
+val(state.cv, 0);
+val(state.d, 0);
+val(state.ddhp, 0);
+val(state.ddph, 0);
+val(state.eta, 0);
+val(state.h, 0);
+val(state.kappa, 0);
+val(state.lambda, 0);
+val(state.p, 0);
+// val(state.phase, 0);
+val(state.s, 0);
+
+"State at 1";
+val(state.T, 1);
+val(state.a, 1);
+val(state.beta, 1);
+val(state.cp, 1);
+val(state.cv, 1);
+val(state.d, 1);
+val(state.ddhp, 1);
+val(state.ddph, 1);
+val(state.eta, 1);
+val(state.h, 1);
+val(state.kappa, 1);
+val(state.lambda, 1);
+val(state.p, 1);
+// val(state.phase, 1);
+val(state.s, 1);
+
+// Result:
+// true
+// "Notification: Automatically loaded package Complex 4.1.0 due to uses annotation from Modelica.
+// "
+// "function ExternalMedia.Test.TestMedium.TestState.Medium.ThermodynamicState \"Automatically generated record constructor for ExternalMedia.Test.TestMedium.TestState.Medium.ThermodynamicState\"
+//   input Real T;
+//   input Real a;
+//   input Real beta;
+//   input Real cp;
+//   input Real cv;
+//   input Real d;
+//   input Real ddhp;
+//   input Real ddph;
+//   input Real eta;
+//   input Real h;
+//   input Real kappa;
+//   input Real lambda;
+//   input Real p;
+//   input Integer phase;
+//   input Real s;
+//   output ThermodynamicState res;
+// end ExternalMedia.Test.TestMedium.TestState.Medium.ThermodynamicState;
+//
+// impure function ExternalMedia.Test.TestMedium.TestState.Medium.setState_ph \"Return thermodynamic state record from p and h\"
+//   input Real p(quantity = \"Pressure\", unit = \"Pa\", displayUnit = \"bar\", min = 0.0, max = 1e8, start = 1e5, nominal = 1e5) \"pressure\";
+//   input Real h(quantity = \"SpecificEnergy\", unit = \"J/kg\", min = -1e10, max = 1e10, nominal = 1e6) \"specific enthalpy\";
+//   input Integer phase(min = 0, max = 2) = 0 \"2 for two-phase, 1 for one-phase, 0 if not known\";
+//   output ExternalMedia.Test.TestMedium.TestState.Medium.ThermodynamicState state;
+//
+//   external \"C\" TwoPhaseMedium_setState_ph_C_impl(p, h, phase, state, \"TestMedium\", \"TestMedium\", \"TestMedium\");
+// end ExternalMedia.Test.TestMedium.TestState.Medium.setState_ph;
+//
+// class ExternalMedia.Test.TestMedium.TestState \"Test case using TestMedium with a single state record\"
+//   Real state.T(quantity = \"ThermodynamicTemperature\", unit = \"K\", displayUnit = \"degC\", min = 1.0, max = 1e4, start = 300.0, nominal = 300.0) \"temperature\";
+//   Real state.a(quantity = \"Velocity\", unit = \"m/s\", min = 0.0, max = 1e5, start = 1000.0, nominal = 1000.0) \"velocity of sound\";
+//   Real state.beta(quantity = \"CubicExpansionCoefficient\", unit = \"1/K\") \"isobaric expansion coefficient\";
+//   Real state.cp(quantity = \"SpecificHeatCapacity\", unit = \"J/(kg.K)\", min = 0.0, max = 1e7, start = 1000.0, nominal = 1000.0) \"specific heat capacity cp\";
+//   Real state.cv(quantity = \"SpecificHeatCapacity\", unit = \"J/(kg.K)\", min = 0.0, max = 1e7, start = 1000.0, nominal = 1000.0) \"specific heat capacity cv\";
+//   Real state.d(quantity = \"Density\", unit = \"kg/m3\", displayUnit = \"g/cm3\", min = 0.0, max = 1e5, start = 1.0, nominal = 1.0) \"density\";
+//   Real state.ddhp(unit = \"kg.s2/m5\") \"derivative of density wrt enthalpy at constant pressure\";
+//   Real state.ddph(unit = \"s2/m2\") \"derivative of density wrt pressure at constant enthalpy\";
+//   Real state.eta(quantity = \"DynamicViscosity\", unit = \"Pa.s\", min = 0.0, max = 1e8, start = 0.001, nominal = 0.001) \"dynamic viscosity\";
+//   Real state.h(quantity = \"SpecificEnergy\", unit = \"J/kg\", min = -1e10, max = 1e10, nominal = 1e6) \"specific enthalpy\";
+//   Real state.kappa(quantity = \"Compressibility\", unit = \"1/Pa\") \"compressibility\";
+//   Real state.lambda(quantity = \"ThermalConductivity\", unit = \"W/(m.K)\", min = 0.0, max = 500.0, start = 1.0, nominal = 1.0) \"thermal conductivity\";
+//   Real state.p(quantity = \"Pressure\", unit = \"Pa\", displayUnit = \"bar\", min = 0.0, max = 1e8, start = 1e5, nominal = 1e5) \"pressure\";
+//   Integer state.phase(min = 0, max = 2) \"phase flag: 2 for two-phase, 1 for one-phase\";
+//   Real state.s(quantity = \"SpecificEntropy\", unit = \"J/(kg.K)\", min = -1e7, max = 1e7, nominal = 1000.0) \"specific entropy\";
+// equation
+//   state = ExternalMedia.Test.TestMedium.TestState.Medium.setState_ph(1e5, 1e5 + 1e5 * time, 0);
+// end ExternalMedia.Test.TestMedium.TestState;
+// "
+// "[simulation/modelica/external_functions/ts.mo:27:31-43:31:writable] Warning: The C struct of record ExternalMedia.Test.TestMedium.TestState.Medium.ThermodynamicState is assumed to have the components of the record in the same order. This is deprecated: give the record an Include annotation that defines the struct.
+// "
+// record SimulationResult
+//     resultFile = "ExternalMedia.Test.TestMedium.TestState_res.mat",
+//     simulationOptions = "startTime = 0.0, stopTime = 1.0, numberOfIntervals = 500, tolerance = 1e-6, method = 'auto', fileNamePrefix = 'ExternalMedia.Test.TestMedium.TestState', options = '', outputFormat = 'mat', variableFilter = '.*', cflags = '', simflags = ''",
+//     messages = "LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+// LOG_SUCCESS       | info    | The simulation finished successfully.
+// "
+// end SimulationResult;
+// "[simulation/modelica/external_functions/ts.mo:27:31-43:31:writable] Warning: The C struct of record ExternalMedia.Test.TestMedium.TestState.Medium.ThermodynamicState is assumed to have the components of the record in the same order. This is deprecated: give the record an Include annotation that defines the struct.
+// "
+// "State at 0"
+// 100.5
+// 0.6
+// 0.7
+// 0.8
+// 0.9
+// 1.11
+// 1.1
+// 1.2
+// 1.3
+// 1.4
+// 1.5
+// 1.6
+// 1.7
+// 2.1
+// "State at 1"
+// 100.5
+// 0.6
+// 0.7
+// 0.8
+// 0.9
+// 1.11
+// 1.1
+// 1.2
+// 1.3
+// 1.4
+// 1.5
+// 1.6
+// 1.7
+// 2.1
+// endResult

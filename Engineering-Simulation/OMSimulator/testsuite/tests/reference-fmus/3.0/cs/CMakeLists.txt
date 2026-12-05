@@ -1,0 +1,9 @@
+oms_add_test(
+  BouncingBall-cs.py
+  Dahlquist-cs.py
+  Feedthrough-cs.py
+  Resource-cs.py
+  Stair-cs.py
+  Stair-cs-event.py
+  VanDerPol-cs.py
+)

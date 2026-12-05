@@ -1,0 +1,12 @@
+// name: FiniteEscapeTime
+// status: correct
+// teardown_command: rm -f SolverFailure.FiniteEscapeTime* output.log
+// suite: disabled
+
+loadModel(Modelica, {"4.1.0"});
+loadFile("DebugPackage.mo"); getErrorString();
+
+simulate(SolverFailure.FiniteEscapeTime); getErrorString();
+
+// Result:
+// endResult
