@@ -107,7 +107,7 @@ def test_live_watch_reads_running_target_over_tcl():  # values change while the 
         watch.add_address("bad", 0x20000010, "float")  # float decode
         tcl.write_memory(0x20000010, struct.pack("<f", 1.5))  # user writes a value
         assert watch.sample()["bad"] == 1.5  # read back
-        assert "live" not in live_watch.LIMITS.lower() or live_watch.LIMITS  # limits text exists
+        assert "torn" in live_watch.LIMITS  # honest limits text names the tearing risk
     finally:  # clean up
         tcl.close()  # client
         server.close()  # server

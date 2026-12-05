@@ -23,6 +23,7 @@ class AppContext:  # one per main window
         self.bridge = DeviceBridge()  # Device Bridge shared by all workspaces
         self.bridge.register(BridgeEntry("mcu:U1", "Main board MCU", "Virtual STM32 (QEMU)", "Real board over USB debug probe"))  # RB-1 board
         self.live_pins = Event()  # emitted with ({signal: (level, output)}) while debugging; schematic views show them
+        self.stop_all = Event()  # emitted (no arguments) by the top-bar STOP ALL; every motor output listens
 
     def log(self, text: str) -> None:  # write one line to the Console
         stamp = datetime.datetime.now().strftime("%H:%M:%S")  # local time

@@ -174,13 +174,17 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.bridge = QPushButton(self.ctx.bridge.summary())  # bridge state; click to switch
         self.bridge.clicked.connect(self.show_bridge)  # open the switch list
         self.ctx.bridge.changed.connect(lambda _e: self.bridge.setText(self.ctx.bridge.summary()))  # keep the text current
+        self.stop_all_btn = QPushButton("■ STOP ALL")  # always visible in every workspace: stops every motor output
+        self.stop_all_btn.setObjectName("Danger")  # red
+        self.stop_all_btn.setToolTip("Stop every motor at once, in every workspace (no ramp)")  # hint
+        self.stop_all_btn.clicked.connect(lambda: self.ctx.stop_all.emit())  # tell every listener
         run = QPushButton("▶ Run")  # one Run button
         run.setObjectName("Primary")  # primary style
         run.clicked.connect(self.run_all)  # wire
         for w in (self.back_btn, self.fwd_btn, self.breadcrumb, self.carried):  # left side
             row.addWidget(w)  # add
         row.addStretch(1)  # spacer
-        for w in (self.search, self.run_status, self.bridge, run):  # right side
+        for w in (self.search, self.run_status, self.bridge, self.stop_all_btn, run):  # right side
             row.addWidget(w)  # add
         return bar  # finished bar
 
