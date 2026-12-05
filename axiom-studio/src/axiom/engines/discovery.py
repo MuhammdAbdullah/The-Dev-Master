@@ -19,6 +19,8 @@ ENGINES = {  # engine id -> (title, executable names, Windows install globs)
     "renode": ("Renode", ["renode"], [r"C:\Program Files\Renode\bin\Renode.exe"]),  # MCU simulator
     "ros2": ("ROS 2", ["ros2"], [r"C:\pixi_ws\ros2-windows\Scripts\ros2.exe"]),  # ROS 2
     "check_urdf": ("URDF checker", ["check_urdf"], []),  # urdfdom tool
+    "hopsancli": ("Hopsan command line", ["hopsancli", "HopsanCLI"], [r"C:\Program Files\Hopsan*\bin\hopsancli.exe"]),  # fluid power simulator
+    "qelectrotech": ("QElectroTech", ["qelectrotech"], [r"C:\Program Files\QElectroTech*\bin\qelectrotech.exe", r"C:\Program Files\QElectroTech*\qelectrotech.exe"]),  # wiring diagrams (file format shared)
     "gmsh": ("Gmsh mesher", ["gmsh"], [r"C:\Program Files\gmsh*\gmsh.exe", r"C:\gmsh*\gmsh.exe"]),  # meshing (Analysis)
     "ccx": ("CalculiX solver", ["ccx", "ccx_static", "ccx_2.21", "ccx_2.22"], [r"C:\Program Files*\bConverged\CalculiX\ccx\ccx*.exe", r"C:\CalculiX\ccx*.exe"]),  # FEM (Analysis)
     "elmer": ("Elmer solver", ["ElmerSolver"], [r"C:\Program Files\Elmer*\bin\ElmerSolver.exe"]),  # heat (Analysis)

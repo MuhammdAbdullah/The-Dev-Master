@@ -4,6 +4,7 @@ from __future__ import annotations  # allow modern type hints
 
 import datetime  # timestamps for console lines
 
+from ..core.bridge import BridgeEntry, DeviceBridge  # virtual / real switch
 from ..core.events import Event  # notifications
 from ..core.project import Project  # open project
 from ..core.settings import ApiKeyStore, Settings  # settings and key
@@ -19,6 +20,9 @@ class AppContext:  # one per main window
         self.log_line = Event()  # emitted with (text) for the Console dock
         self.problem = Event()  # emitted with (severity, text, workspace) for the Problems dock
         self.open_in = Event()  # emitted with (workspace_id) to ask the shell to switch workspace
+        self.bridge = DeviceBridge()  # Device Bridge shared by all workspaces
+        self.bridge.register(BridgeEntry("mcu:U1", "Main board MCU", "Virtual STM32 (QEMU)", "Real board over USB debug probe"))  # RB-1 board
+        self.live_pins = Event()  # emitted with ({signal: (level, output)}) while debugging; schematic views show them
 
     def log(self, text: str) -> None:  # write one line to the Console
         stamp = datetime.datetime.now().strftime("%H:%M:%S")  # local time

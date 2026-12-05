@@ -92,3 +92,74 @@ def test_hub_template_loads_buggy(window):  # RB-1 template fills the model in o
     assert any(p.pin == "PA8" or p.pin == "PA6" for p in m.pins)  # pins assigned
     assert "base_link" in m.robot_links  # robot present
     assert window.signals_list.count() > 10  # Signals dock refreshed
+
+
+def test_pcb_workspace_imports_and_draws(window, tmp_path):  # PCB screen imports KiCad files and draws the board
+    from pathlib import Path  # paths
+    fix = Path(__file__).parent / "fixtures"  # fixtures
+    window.open_workspace("pcb")  # open Circuit and PCB
+    page = window.pages["pcb"]  # its page
+    page.import_sch(str(fix / "led.kicad_sch"))  # import schematic
+    page.import_pcb(str(fix / "buggy.kicad_pcb"))  # import board
+    assert page.sch_table.rowCount() == 2  # R1 and R2 listed
+    assert "R1" in page.board.items_by_ref  # R1 drawn
+    assert (window.ctx.project.folder / "pcb" / "led.kicad_sch").exists()  # copied into the project
+    page.run_erc()  # no kicad-cli here: clear error in Problems, no crash
+    assert window.problems.count() >= 1  # problem reported
+
+
+def test_firmware_workspace_debugs_virtual_board(window, qtbot):  # build, debug, stop at main, step, read variables (needs Arm GCC, GDB, QEMU)
+    import shutil  # tool lookup
+    from axiom.engines.discovery import find_engine  # tool lookup
+    if not (find_engine("gcc") and find_engine("gdb") and shutil.which("qemu-system-arm")):  # tools missing
+        pytest.skip("Arm GCC, GDB and QEMU not all installed here")  # skip honestly
+    window.pages["hub"]._load_buggy() if "hub" in window.pages else None  # hub page exists from start
+    window.open_workspace("firmware")  # open Firmware and MCU
+    page = window.pages["firmware"]  # its page
+    page.new_project()  # starter project from the schematic
+    assert "pins.h" in [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # pins.h written
+    page.start_debug()  # F11 on the virtual board
+    try:  # always stop
+        qtbot.waitUntil(lambda: "in main" in page.where.text(), timeout=60000)  # stopped at main
+        page.watch_input.setCurrentText("loop_count")  # live expression
+        page.add_watch()  # add it
+        page.step_over()  # F6
+        qtbot.waitUntil(lambda: "end-stepping-range" in page.where.text(), timeout=20000)  # stepped
+        assert page.stack_table.rowCount() >= 1  # call stack shown
+        assert page.regs_table.rowCount() > 5  # registers shown
+    finally:  # clean up
+        page.stop_debug()  # stop
+
+
+def test_cad_to_robot_flow(window, tmp_path):  # template -> chassis in CAD -> mass to robot -> URDF and ROS 2 package
+    from axiom.engines import cad  # CAD engine
+    if not cad.backend_name():  # no CAD kernel
+        pytest.skip("no CAD kernel installed")  # skip honestly
+    window.pages["hub"]._load_buggy()  # RB-1 template
+    window.open_workspace("cad")  # Mechanical CAD
+    page = window.pages["cad"]  # its page
+    page.inputs["thickness"].setValue(5.0)  # change a dimension
+    page.rebuild()  # rebuild
+    assert page.result and page.view.bodies  # built and drawn
+    page.send_to_robot()  # mass properties to base_link
+    base = window.ctx.project.model.robot_links["base_link"]  # robot body
+    assert base.mesh.endswith("chassis.stl") and base.mass_kg == pytest.approx(page.result.mass.mass_kg)  # from CAD
+    window.open_workspace("robotics")  # Robotics
+    rob = window.pages["robotics"]  # its page
+    assert "chassis.stl" in rob.urdf_text.toPlainText()  # URDF uses the CAD mesh
+    assert rob.status.text() == "Robot model OK"  # no problems
+    rob.export()  # ROS 2 package
+    pkg = window.ctx.project.path("robot/rb1_description")  # package folder
+    assert (pkg / "meshes" / "chassis.stl").exists() and (pkg / "urdf" / "rb1.urdf").exists()  # files written
+    rob.check()  # check_urdf (if installed)
+    assert not [window.problems.item(i).text() for i in range(window.problems.count()) if "check_urdf" in window.problems.item(i).text()]  # passed
+
+
+def test_device_bridge_follows_firmware_target(window):  # switching in one place shows everywhere
+    window.open_workspace("firmware")  # Firmware page
+    page = window.pages["firmware"]  # its page
+    window.ctx.bridge.set_mode("mcu:U1", "real")  # switch through the bridge
+    assert page.target.currentText() == "Real board (USB)"  # firmware target follows
+    assert "real" in window.bridge.text()  # top bar shows it
+    page.target.setCurrentIndex(0)  # switch back in the firmware page
+    assert window.ctx.bridge.mode("mcu:U1") == "virtual"  # bridge follows

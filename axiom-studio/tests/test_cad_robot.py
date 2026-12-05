@@ -1,0 +1,65 @@
+"""Tests for the CAD engine (OpenCASCADE backend in the cloud), URDF export and the ROS 2 package."""  # module purpose
+
+import xml.etree.ElementTree as ET  # read URDF back
+
+import pytest  # test framework
+
+from axiom.core.project import Project  # projects
+from axiom.engines import cad  # CAD engine
+from axiom.robotics import inertia, urdf  # robot tools
+from axiom.workspaces.templates import load_robot_buggy  # RB-1 data
+
+HAVE_CAD = bool(cad.backend_name())  # FreeCAD or OCP installed
+
+
+def test_box_and_cylinder_inertia():  # textbook formulas
+    ixx, _, _, iyy, _, izz = inertia.box_inertia(12.0, 1.0, 2.0, 3.0)  # m/12 = 1
+    assert (ixx, iyy, izz) == (13.0, 10.0, 5.0)  # y²+z², x²+z², x²+y²
+    side, *_, axial = inertia.cylinder_inertia(2.0, 1.0, 3.0)  # m=2, r=1, l=3
+    assert axial == 1.0 and side == pytest.approx(2.0 * (3 + 9) / 12)  # mr²/2 and m(3r²+l²)/12
+
+
+@pytest.mark.skipif(not HAVE_CAD, reason="no CAD kernel installed")  # needs OCP or FreeCAD
+def test_chassis_build_and_mass(tmp_path):  # parametric chassis: volume, mass, inertia, files
+    p = cad.ChassisParams()  # defaults
+    res = cad.build_chassis(p, tmp_path)  # build
+    hole = 3.14159265 * (p.hole_d / 2) ** 2 * p.thickness  # one hole volume
+    expected = p.length * p.width * p.thickness - 2 * p.wheel_cut_length * p.wheel_cut_depth * p.thickness - 4 * hole  # plate minus cuts
+    assert res.mass.volume_mm3 == pytest.approx(expected, rel=1e-3)  # matches hand calculation
+    assert res.mass.mass_kg == pytest.approx(expected * 1240e-9, rel=1e-3)  # PLA density
+    assert res.mass.com_mm[2] == pytest.approx(p.thickness / 2, abs=1e-6)  # centre of mass mid-thickness
+    assert res.mass.inertia_kg_m2[0] > 0 and res.mass.inertia_kg_m2[5] > res.mass.inertia_kg_m2[0]  # plate spins hardest about z
+    assert len(cad.read_stl(res.stl)) > 20  # mesh written and readable
+    assert open(res.step, encoding="latin-1").read(20).startswith("ISO-10303-21")  # STEP written
+
+
+@pytest.mark.skipif(not HAVE_CAD, reason="no CAD kernel installed")  # needs OCP or FreeCAD
+def test_changing_a_dimension_changes_mass(tmp_path):  # parametric: thicker plate is heavier
+    thin = cad.build_chassis(cad.ChassisParams(thickness=3), tmp_path / "a").mass.mass_kg  # 3 mm
+    thick = cad.build_chassis(cad.ChassisParams(thickness=6), tmp_path / "b").mass.mass_kg  # 6 mm
+    assert thick == pytest.approx(2 * thin, rel=1e-3)  # twice as heavy
+
+
+def test_urdf_from_template_is_valid(tmp_path):  # URDF has every link and joint and passes check_urdf
+    p = Project.create(tmp_path / "rb1", "RB-1")  # project
+    load_robot_buggy(p)  # template robot
+    assert urdf.tree_problems(p.model) == []  # Axiom's own checks
+    text = urdf.build_urdf(p.model)  # URDF text
+    root = ET.fromstring(text.split("\n", 1)[1])  # parse it (skip declaration)
+    assert {l.get("name") for l in root.findall("link")} >= {"base_link", "left_wheel", "right_wheel", "caster"}  # links
+    assert root.find("joint[@name='left_wheel_joint']").get("type") == "continuous"  # wheel joint
+    plugin = root.find("gazebo/plugin[@name='gz::sim::systems::DiffDrive']")  # diff drive
+    assert plugin.find("wheel_separation").text == "0.12"  # 2 x 60 mm
+    pkg = urdf.export_ros2_package(p.model, tmp_path / "ros")  # ROS 2 package
+    ok, msg = urdf.check_urdf(pkg / "urdf" / "rb1.urdf")  # urdfdom check if installed
+    assert ok, msg  # valid
+    assert (pkg / "launch" / "gazebo.launch.py").exists() and (pkg / "package.xml").exists()  # package files
+
+
+def test_tree_problems_found(tmp_path):  # broken robots are reported, not exported silently
+    p = Project.create(tmp_path / "x", "X")  # project
+    load_robot_buggy(p)  # template
+    del p.model.robot_joints["caster_joint"]  # detach the caster
+    p.model.robot_links["left_wheel"].mass_kg = 0  # massless wheel
+    problems = urdf.tree_problems(p.model)  # check
+    assert any("caster" in x for x in problems) and any("left_wheel" in x for x in problems)  # both found

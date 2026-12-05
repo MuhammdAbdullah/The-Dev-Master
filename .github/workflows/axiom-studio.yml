@@ -1,0 +1,138 @@
+# Runs Axiom Studio's tests on a real Windows machine (and Linux) for every push that touches axiom-studio/
+name: Axiom Studio tests
+# When to run
+on:
+  # Pushes to the Axiom Studio branches
+  push:
+    # Only these branches
+    branches: [axiom-studio, "axiom-*"]
+    # Only when the app changes
+    paths: ["axiom-studio/**", ".github/workflows/axiom-studio.yml"]
+  # Pull requests into the Axiom Studio branch
+  pull_request:
+    # Only into these branches
+    branches: [axiom-studio, main]
+    # Only when the app changes
+    paths: ["axiom-studio/**"]
+# Read-only token is enough
+permissions:
+  # Read the repository
+  contents: read
+# The test job
+jobs:
+  # One job per operating system
+  test:
+    # Matrix of systems
+    strategy:
+      # Keep running the other system if one fails
+      fail-fast: false
+      # Windows is the main target; Linux matches the cloud
+      matrix:
+        # Systems to test on
+        os: [windows-latest, ubuntu-24.04]
+    # Runner image
+    runs-on: ${{ matrix.os }}
+    # Steps
+    steps:
+      # Get only the app folder (the repository is very large)
+      - uses: actions/checkout@v4
+        # Checkout options
+        with:
+          # Sparse checkout of the app only
+          sparse-checkout: axiom-studio
+      # Python 3.12
+      - uses: actions/setup-python@v5
+        # Python version
+        with:
+          # Version used by the app
+          python-version: "3.12"
+      # Qt needs these libraries on Linux
+      - name: Linux Qt libraries
+        # Only on Linux
+        if: runner.os == 'Linux'
+        # Install them
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 liburdfdom-tools
+      # Arm GCC and GDB (for the firmware build and debug tests)
+      - uses: carlosperate/arm-none-eabi-gcc-action@v1
+        # Toolchain version
+        with:
+          # Latest Arm GNU Toolchain release
+          release: latest
+      # KiCad and QEMU on Windows, so kicad-cli and the virtual board are tested for real
+      - name: Windows engines
+        # Only on Windows
+        if: runner.os == 'Windows'
+        # Install with Chocolatey and put QEMU on PATH
+        run: |
+          choco install -y --no-progress kicad qemu
+          echo "C:\Program Files\qemu" >> $env:GITHUB_PATH
+      # QEMU on Linux for the virtual board tests
+      - name: Linux engines
+        # Only on Linux
+        if: runner.os == 'Linux'
+        # Install QEMU
+        run: sudo apt-get install -y qemu-system-arm
+      # Install the app and test tools
+      - name: Install
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Editable install with test extras, plus the OpenCASCADE kernel for CAD tests
+        run: python -m pip install -e .[test] cadquery-ocp
+      # Run the tests headless
+      - name: Tests
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Offscreen Qt so no display is needed
+        env:
+          # Headless Qt
+          QT_QPA_PLATFORM: offscreen
+        # Run pytest
+        run: python -m pytest -q -rs
+  # Windows installer, built after the tests pass
+  package:
+    # Needs green tests first
+    needs: test
+    # Windows runner
+    runs-on: windows-latest
+    # Steps
+    steps:
+      # Get only the app folder
+      - uses: actions/checkout@v4
+        # Checkout options
+        with:
+          # Sparse checkout of the app only
+          sparse-checkout: axiom-studio
+      # Python 3.12
+      - uses: actions/setup-python@v5
+        # Python version
+        with:
+          # Version used by the app
+          python-version: "3.12"
+      # Install the app, PyInstaller and Inno Setup
+      - name: Install build tools
+        # Inside the app folder
+        working-directory: axiom-studio
+        # pip and Chocolatey
+        run: |
+          python -m pip install . pyinstaller cadquery-ocp
+          choco install -y --no-progress innosetup
+      # Freeze the app into a folder
+      - name: PyInstaller
+        # Inside the packaging folder
+        working-directory: axiom-studio/packaging
+        # Build into ../dist
+        run: pyinstaller --noconfirm --distpath ../dist --workpath ../build axiom-studio.spec
+      # Make the installer
+      - name: Inno Setup
+        # Inside the packaging folder
+        working-directory: axiom-studio/packaging
+        # Compile the script
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+      # Keep the installer as a downloadable artifact
+      - uses: actions/upload-artifact@v4
+        # Artifact settings
+        with:
+          # Name shown on the run page
+          name: AxiomStudio-Setup-windows
+          # The installer file
+          path: axiom-studio/dist/installer/*.exe

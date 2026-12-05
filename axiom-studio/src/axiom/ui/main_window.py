@@ -171,8 +171,9 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.search.setMaximumWidth(360)  # keep it compact
         self.search.returnPressed.connect(self.run_search)  # search on Enter
         self.run_status = QLabel("○ Idle")  # shape plus word, never colour alone
-        self.bridge = QLabel("Device Bridge: all virtual")  # bridge state
-        self.bridge.setObjectName("Muted")  # secondary text
+        self.bridge = QPushButton(self.ctx.bridge.summary())  # bridge state; click to switch
+        self.bridge.clicked.connect(self.show_bridge)  # open the switch list
+        self.ctx.bridge.changed.connect(lambda _e: self.bridge.setText(self.ctx.bridge.summary()))  # keep the text current
         run = QPushButton("▶ Run")  # one Run button
         run.setObjectName("Primary")  # primary style
         run.clicked.connect(self.run_all)  # wire
@@ -261,6 +262,31 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         dlg = WorkspaceSwitcher(self)  # build it
         if dlg.exec() and dlg.chosen:  # user picked one
             self.open_workspace(dlg.chosen)  # go there
+
+    def show_bridge(self) -> None:  # Device Bridge switch list
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout  # local widgets
+        dlg = QDialog(self)  # dialog
+        dlg.setWindowTitle("Device Bridge")  # title
+        form = QFormLayout(dlg)  # rows
+        form.addRow(QLabel("Switch one part at a time. Switching to real never starts hardware by itself."))  # rule
+        pickers = {}  # entry id -> combo
+        from PySide6.QtWidgets import QComboBox  # picker
+        for entry in self.ctx.bridge.entries.values():  # each item
+            combo = QComboBox()  # picker
+            combo.addItems([f"virtual: {entry.virtual}", f"real: {entry.real}"])  # two choices
+            combo.setCurrentIndex(0 if entry.mode == "virtual" else 1)  # current
+            form.addRow(entry.label, combo)  # row
+            pickers[entry.id] = combo  # remember
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)  # OK / Cancel
+        buttons.accepted.connect(dlg.accept)  # OK
+        buttons.rejected.connect(dlg.reject)  # Cancel
+        form.addRow(buttons)  # add
+        if dlg.exec():  # confirmed
+            for eid, combo in pickers.items():  # each item
+                mode = "virtual" if combo.currentIndex() == 0 else "real"  # chosen mode
+                if mode != self.ctx.bridge.mode(eid):  # changed
+                    self.ctx.bridge.set_mode(eid, mode)  # switch
+                    self.ctx.log(f"Device Bridge: {self.ctx.bridge.entries[eid].label} is now {mode}")  # console
 
     def show_map(self) -> None:  # Ctrl M
         WorkspaceMap(list(self.ctx.project.model.links.values()), self).exec()  # show links
