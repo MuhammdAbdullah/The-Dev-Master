@@ -49,12 +49,13 @@ def chassis(job):  # parametric RB-1 chassis as a FreeCAD document
     Mesh.export([body], stl)  # STL
     doc.saveAs(fcstd)  # parametric document
     density = job["density"] * 1e-9  # kg/mm^3
-    m = shape.MatrixOfInertia  # mm^5 about the centre of mass (unit density)
+    solid = shape.Solids[0] if len(shape.Solids) == 1 else shape  # newer FreeCAD returns a Compound around the one solid, and only a Solid has MatrixOfInertia
+    m = solid.MatrixOfInertia  # mm^5 about the centre of mass (unit density)
     k = density * 1e-6  # to kg m^2
     inertia = [m.A11 * k, m.A12 * k, m.A13 * k, m.A22 * k, m.A23 * k, m.A33 * k]  # upper triangle
-    c = shape.CenterOfMass  # centre of mass
+    c = solid.CenterOfMass  # centre of mass
     return {"step": step, "stl": stl, "fcstd": fcstd, "holes_mm": holes, "version": ".".join(FreeCAD.Version()[:3]),  # files and version
-            "mass": {"volume_mm3": shape.Volume, "mass_kg": shape.Volume * density, "com_mm": [c.x, c.y, c.z], "inertia_kg_m2": inertia}}  # mass section
+            "mass": {"volume_mm3": solid.Volume, "mass_kg": solid.Volume * density, "com_mm": [c.x, c.y, c.z], "inertia_kg_m2": inertia}}  # mass section
 
 
 def main():  # read job, run it, write result
