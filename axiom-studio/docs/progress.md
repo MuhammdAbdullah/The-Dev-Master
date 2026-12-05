@@ -31,3 +31,27 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 
 ## Other workspaces
 Being built in parallel on their own branches (circuit simulation and instruments; PLC, factory and comms; electrical drawing and fluid power; analysis and SI/EMC; touchscreen, documents and part builder). They show an honest "not built yet" page until merged.
+
+## Electrical drawing and panel (tested headless)
+
+- Wiring model: pages, devices with IEC 81346 style tags, terminals, wires with numbers, signals, sections and colours, cables, terminal strips. Saved as `wiring/wiring.json`.
+- Lists: wire list, terminal list, cable list, bill of materials, PLC I/O list (also as CSV for the PLC workspace).
+- Wire numbering (one number per potential) and rule checks: open terminals, more than 2 wires per screw, contacts without a coil, duplicate tags, duplicate PLC addresses, two signals shorted together, overfull cables, and a rough wire-size check after breakers. Checks are drawing rules only, not a cable sizing study or any certification.
+- QElectroTech `.qet` files: read (0.200 format with terminal UUIDs and old format with numeric ids) and write (embedded simple symbols, conductors, terminal strips, cabinet layout page in QElectroTech's own 1 mm = 1 unit convention). Tested against QElectroTech's example files; not yet opened in QElectroTech itself. Wires between pages are kept in Axiom and carried by their signal name, because QElectroTech conductors cannot cross pages.
+- Links: PCB connectors (J/P/X/CN parts) become wiring devices; sync adds parts, signals and PCB and PLC links to the System Model as one undo step; renaming a signal anywhere renames the wires.
+- Panel layout: auto layout on DIN rails between wire ducts, door devices, fit and depth checks, rough cabinet heat estimate (stated limits, not IEC TR 60890), 2D view, simple 3D box view that turns, SVG and OBJ export, STEP through FreeCADCmd when installed (not run here).
+- Workspace: page navigator, sheet, Lists, Checks, Panel 2D, Panel 3D tabs, inspector to edit devices, add devices and wires, live value overlay hook for co-simulation.
+
+Not yet: drawing real IEC symbols (devices are boxes with terminals), dragging devices and wires with the mouse on the sheet, cross-page reference arrows in the .qet output, PDF printing, STEP models of real devices in the 3D view.
+
+## Fluid power (tested headless)
+
+- Brief reader: "50 t press, 300 mm stroke, 8 s cycle, two-hand start" style text to numbers.
+- Hydraulic press sizing with every formula shown: bore and rod (ISO 3320 sizes), pressure, relief, pump flow and displacement, motor kW, valve size, tank, pipe diameters, expected cycle. Stated limits on every result.
+- Hopsan `.hmf` model of the press (pump, relief, check valve, 4/3 valve, cylinder, ram) written and read; reads Hopsan's own example models. Runs through `hopsancli` when installed; **not run here** (Hopsan not installed in the cloud), so that path is untested.
+- Axiom quick solver (Low fidelity, stated limits): one press cycle with pressure, position, force; meets the 50 t / 8 s brief in tests; valve can be driven by an outside controller (for PLC co-simulation later).
+- Pneumatic cylinder sizing (ISO bores, air use) and quick simulation.
+- Press to Electrical: solenoids, pressure sensor, limit switches, two-hand buttons, E-stop monitoring contact, PLC I/O, motor circuit, terminals; shared signals and PLC links in the System Model. Two-hand and E-stop are logic only; the real safety functions need certified devices and a qualified person.
+- Workspace: Brief and sizing, Circuit, Simulate (plot), Pneumatics tabs; every run is kept with engine, fidelity and limits.
+
+Not yet: ISO 1219 symbols and editing the circuit by drawing, OpenModelica, a real Hopsan run, PLC co-simulation (waits for the PLC workspace).
