@@ -76,8 +76,8 @@ Shortcut keys per workspace are being built on the `axiom-shortcuts` branch.
 - KiCad's own editor is not yet hosted inside the window (phase 2); schematic/PCB editing is done in KiCad files, viewing and syncing in Axiom.
 - FreeCAD's own 3D view and full feature set are not hosted yet; the CAD screen covers the parametric RB-1 chassis only. SolidWorks-class sketching, assemblies and drawings are not built.
 - Virtual board uses QEMU: CPU and memory are faithful, motors, PWM timers, ADC and I2C sensors are not modelled yet (Renode board description planned).
-- Live pin states: read from the STM32 GPIO registers whenever the debugger stops and shown in the Circuit and PCB pin map (register maths tested; QEMU does not model STM32 GPIO, so on the virtual board they read 0; on a real board they should work but are untested). Not yet drawn on the schematic picture or the 3D board.
-- Serial / USB CDC monitor with logging and number extraction works (tested through a loopback port); plotting comes with the Virtual instruments workspace.
+- Live pin states: read from the STM32 GPIO registers at each debugger stop, and now also while the CPU runs through the hardware bench live link. Shown on a chip drawing (Hardware bench > Pins) and in the Circuit and PCB pin map. Tested against the fake target only; QEMU does not model STM32 GPIO. Not yet drawn on the KiCad schematic picture or the 3D board.
+- Serial / USB CDC monitor: moved to Hardware bench > Comms (send box with line endings, hex view, RX/TX counters, plot of name=value numbers, log file). Tested through a loopback port.
 - micro-ROS node template (cmd_vel in, wheel ticks out) is written; it builds only once the micro-ROS static library is added, which is not done yet.
 - Device Bridge: top-bar switch list; the main board MCU can be switched virtual/real and the Firmware target follows (tested). Other parts join as their workspaces arrive.
 - Co-simulation Run button: not built.
@@ -141,3 +141,16 @@ Not yet (Analysis): picking faces by clicking a 3D view (faces are chosen by nam
 - S-parameters: Touchstone .sNp reader/writer (RI, MA, dB; uses scikit-rf when installed) and a plot of S11/S21.
 
 Not yet (SI/EMC): board-level runs from the real PCB (gerber2ems), near-field emission maps, stripline in the field solver, FasterCap capacitance, eye diagrams with channel loss from S-parameters.
+
+## Hardware link: real board, motors and ROS 2 (branch axiom-hardware, tested headless with fakes only)
+
+**Nothing in this section has been run against a real probe, board, motor or ROS 2 install yet.** Every panel has a fake (fake OpenOCD, fake STM32 memory, fake motor board, in-app ROS bus) so it is testable in the cloud; the fake is always named on screen.
+
+- Hardware bench: tabs under the Firmware editor. STOP ALL is in the app's top bar (every workspace), in the Firmware toolbar and in Motor test.
+- Probe: USB scan recognises ST-LINK V1/V2/V2-1/V3, CMSIS-DAP (DAPLink, Raspberry Pi Debug Probe, NXP MCU-Link) and J-Link by USB id (pyusb if installed, else only probes with a COM port are seen). Pick a probe by serial number, Connect under reset, Test connection. OpenOCD failures are turned into plain advice: no probe (with the virtual-board fallback), USB driver, no target power, target not answering, flash protected (Axiom never unlocks by itself), ports busy, verify failed, missing scripts, wrong chip. Flash refuses to report success without OpenOCD's "Verified OK".
+- Live watch: global variables read from the ELF symbol table (own reader, no toolchain needed; checked against a real Arm GCC build) or any address, read through OpenOCD's Tcl port while the CPU runs; types int/uint 8-64 and float/double; plot; CSV export. Limits shown: sampled values, multi-word values can tear, locals not readable while running, types are guessed from size (no DWARF yet).
+- Registers: CMSIS-SVD reader (derivedFrom, bitOffset/lsb-msb/bitRange fields) plus a small built-in STM32F4 map (GPIO A-C, TIM2-4, RCC, USART2, ADC1). Drop the vendor .svd into firmware/ for every register. USART DR is not read (clear-on-read).
+- Motor test: connect a serial port or the fake board, Arm (nothing moves before), per-motor sliders, ramp rate, duty cap, current limit (PC side and board side), latched faults, telemetry readouts and plot. Board side: generated C file with STOP first, a 500 ms watchdog, current limit and 20 Hz telemetry (compiles as C99; not run on a board). These are test aids, not a safety function.
+- ROS 2: serial bridge turns /cmd_vel into wheel duties through the motor test (so limits and STOP ALL still apply; ROS cannot arm motors) and publishes /rb1/wheel_ticks and /odom from encoder ticks; wheel radius and track come from the robot model. Uses rclpy when ROS 2 is installed (**untested**), otherwise an in-app bus. micro-ROS: shows the agent command for the board's port; starting it from Axiom is not built.
+- HIL compare: records the board's telemetry, runs the same duty through the motor model, and reports RMS difference, max, bias, R², lag and rise times against a tolerance; suggests a measured time constant but never changes the model by itself. Saved to runs/hil-*.json. Labelled as a comparison, not a validation.
+- Not done yet: DWARF types and struct members in the live watch, SWO/ITM trace, RTT, pyOCD as a second backend, Microchip/NXP specifics beyond OpenOCD's target scripts, HIL for signals other than motor speed.
