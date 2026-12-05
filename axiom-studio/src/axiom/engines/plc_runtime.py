@@ -112,6 +112,8 @@ class PlcRuntime:  # the simulated PLC
             self.state = "stopped"  # stay stopped
             return result  # caller shows problems
         self.interp = iec_st.Interpreter(result.unit)  # new program state (cold start)
+        for addr in [a for a in self.image if a.startswith("%M")]:  # memory is not retentive yet
+            del self.image[addr]  # forget old memory words
         self.interp.image = self.image  # share the process image
         self.instances = {}  # program instances
         for task in self.project.tasks:  # each task
@@ -124,9 +126,16 @@ class PlcRuntime:  # the simulated PLC
         for iv in intervals[1:]:  # each other cycle
             self.base_ms = math.gcd(self.base_ms, iv)  # common tick
         self._next_due = {t.name: self.now_ms for t in self.project.tasks}  # all tasks run on the first tick
+        for path, addr, _ in self.bindings:  # seed %M from initial values (HMI set points start sensible)
+            if addr.startswith("%M"):  # memory
+                self.image[addr] = self.read_initial(path)  # initial value
         self.state = "running"  # RUN
         self.fault = ""  # clear fault
         return result  # success
+
+    def read_initial(self, path: str) -> Any:  # value of a variable right after a cold start
+        holder, member = self._resolve(path)  # find it
+        return self.interp.globals[member] if holder is None else holder.get(member)  # value
 
     def stop(self) -> None:  # go to STOP (outputs are cleared like a real PLC)
         self.state = "stopped"  # STOP
