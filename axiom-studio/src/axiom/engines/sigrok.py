@@ -227,7 +227,7 @@ def sigrok_decode(capture: DigitalCapture, decoder: str, pins: dict[str, str], o
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # no console window on Windows
     shutil.rmtree(tmp, ignore_errors=True)  # tidy up
     if proc.returncode != 0:  # failed
-        raise RuntimeError(f"sigrok-cli failed: {proc.stderr.strip() or proc.stdout.strip()}")  # pass the error on
+        raise RuntimeError(f"sigrok-cli failed (exit code {proc.returncode}): {proc.stderr.strip() or proc.stdout.strip() or 'no message'}")  # pass the error on
     out = []  # annotations
     for line in proc.stdout.splitlines():  # "20904-21738 uart-1: 41"
         m = re.match(r"(\d+)-(\d+)\s+([\w-]+?)-\d+:\s*(.*)", line.strip())  # parse

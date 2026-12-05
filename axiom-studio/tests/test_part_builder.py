@@ -1,5 +1,6 @@
 """Part builder tests (tested without a Windows GUI, offscreen Qt only)."""  # module purpose
 
+import sys  # platform check
 import pytest  # test framework
 from PySide6.QtCore import QMarginsF, QPointF  # PDF layout
 from PySide6.QtGui import QFont, QPageSize, QPainter, QPdfWriter  # make a test datasheet
@@ -18,7 +19,7 @@ def make_datasheet(path, pages):  # write a small text PDF, one list of lines pe
     w.setPageSize(QPageSize(QPageSize.A4))  # A4
     w.setPageMargins(QMarginsF(10, 10, 10, 10))  # margins
     p = QPainter(w)  # draw
-    f = QFont("DejaVu Sans")  # plain font (fonts with ligatures turn "x" and "-" into private glyphs)
+    f = QFont("Arial" if sys.platform == "win32" else "DejaVu Sans")  # plain font with a text layer (fonts with ligatures turn "x" and "-" into private glyphs; DejaVu is not on Windows)
     f.setPixelSize(60)  # readable at 1200 dpi
     p.setFont(f)  # use it
     for i, lines in enumerate(pages):  # each page

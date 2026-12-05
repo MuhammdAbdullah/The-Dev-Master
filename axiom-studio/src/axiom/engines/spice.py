@@ -525,7 +525,9 @@ class NgspiceShared:  # ngspice loaded in this process through ctypes (used insi
         self.path = path or find_ngspice_library()  # library file
         if not self.path:  # nothing found
             raise SimulationError("ngspice shared library not found. Install ngspice or set its path in Settings.")  # honest error
-        self.lib = ctypes.CDLL(self.path)  # load it
+        if os.name == "nt":  # Windows only searches system folders for a DLL's own dependencies
+            self._dll_dir = os.add_dll_directory(str(Path(self.path).parent))  # so libomp140 next to ngspice.dll is found
+        self.lib = ctypes.CDLL(self.path, winmode=0) if os.name == "nt" else ctypes.CDLL(self.path)  # load it (winmode=0: standard Windows search incl. its own folder)
         self._out: list[str] = []  # engine text output
         self._exited = False  # ngspice asked to quit
         proto = ctypes.CFUNCTYPE  # C callback type maker
