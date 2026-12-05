@@ -22,6 +22,13 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - **Mechanical CAD:** parametric RB-1 chassis (every dimension editable), STEP and STL export, mass, centre of mass and inertia from the material (tested with OpenCASCADE; volume matches the hand calculation). PCB placed on standoffs from its outline; hole-fit sync check. FreeCAD path (`freecad_host.py`, saves a parametric .FCStd) is written but **untested: FreeCAD is not installed in the cloud**.
 - **Robotics:** URDF generated from the model (CAD mass, inertia and mesh, wheel joints, Gazebo Harmonic diff-drive plugin), passes `check_urdf` (urdfdom, tested for real). ROS 2 package with launch file for Gazebo. **Launching ROS 2 / Gazebo is untested (not installed here).**
 
+### Touchscreen, documents and part builder
+- Touchscreen designer: reads and writes LVGL 9.4 XML (screens, globals.xml subjects and images), imports a picture and guesses button areas (each marked amber until you confirm it), edit with undo, Check finds unbound buttons and bad bindings. Simulate runs the XML events (set, increment, screen load, C callbacks logged) and feeds a simple DC motor model. Real motors: a serial line protocol ("M left 40") with a generated board-side C snippet and a STOP ALL button; only the user can connect it. Export writes the XML plus C glue that loads it and sends subject changes to motors.
+- Documents and manufacturing: combined BOM (model parts + board footprints, filter by source, change marks against a saved revision), pick-and-place CSV, generated build instructions, A3 drawings with title block (exploded view with balloons, parts list and explode slider; three-view part drawings with overall dimensions) as PDF, SVG and DXF, assembly bodies as STEP. Every output records what it was built from and turns amber ("out of date") when the project changes.
+- Part builder: part number decoding (STM32 naming rules, a small table of common parts including every RB-1 sensor) and datasheet PDF reading (package, size, pitch, supply range, bus, I2C address, pin table), every value with its source page and a Checked box. Builds a KiCad 8 symbol, an IPC-7351-style footprint (SOIC/TSSOP/HTSSOP/SSOP/MSOP, SOT-23, QFN/DFN/LGA, LQFP/TQFP, DIP, chip passives), a STEP body, an ngspice behaviour stub and an STM32 HAL driver stub (I2C, SPI, ADC or GPIO). Add to project is blocked until every flagged value is checked.
+- Own STEP writer (planar B-rep, AP214). Checked by loading the files in OpenCASCADE through gmsh in the tests: volumes match.
+- Part builder: datasheet reading works on PDFs with a text layer only (no OCR); pin tables are found only when printed as "number name description" rows; generated footprints are simplified, so KiCad's reviewed library footprint is used whenever the part's table names one. SPICE output is a behaviour stub, not a real model. Not yet reachable from the assistant or Ctrl K.
+
 ## Not working yet (this thread)
 - KiCad's own editor is not yet hosted inside the window (phase 2); schematic/PCB editing is done in KiCad files, viewing and syncing in Axiom.
 - FreeCAD's own 3D view and full feature set are not hosted yet; the CAD screen covers the parametric RB-1 chassis only. SolidWorks-class sketching, assemblies and drawings are not built.
@@ -37,8 +44,13 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - Virtual instruments: readings come from ngspice only; Renode, Hopsan and OpenPLC sources are not linked yet. Instrument measurements run on the UI thread (short pause on long transients). The panel testers use a built-in demo panel model, not yet the wiring workspace. Current limit of the supply is checked at the operating point only.
 - No Windows installer yet; run from source.
 
+### Touchscreen, documents and part builder (limits)
+- Touchscreen preview is drawn by Axiom from the XML, not by LVGL: fonts, themes, flex layout and animations are approximate. LVGL's own renderer (PC simulator) inside the window is not built yet. Real-motor link not tested against a board.
+- Documents: drawings use bounding boxes from the model, not real CAD geometry (needs FreeCAD TechDraw); no XLSX yet (CSV only); Gerber and board STEP need kicad-cli, which is not installed in the cloud tests (reported as skipped). Wiring and terminal lists, firmware release pack and the test report are not built yet.
+- Part builder: datasheet reading works on PDFs with a text layer only (no OCR); pin tables are found only when printed as "number name description" rows; generated footprints are simplified, so KiCad's reviewed library footprint is used whenever the part's table names one. SPICE output is a behaviour stub, not a real model. Not yet reachable from the assistant or Ctrl K.
+
 ## Other workspaces
-Being built in parallel on their own branches (circuit simulation and instruments; PLC, factory and comms; analysis and SI/EMC; touchscreen, documents and part builder). They show an honest "not built yet" page until merged.
+Being built in parallel on their own branches (PLC, factory and comms; analysis and SI/EMC). They show an honest "not built yet" page until merged.
 
 ## Electrical drawing and panel (tested headless)
 

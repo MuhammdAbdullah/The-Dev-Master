@@ -26,7 +26,7 @@ WORKSPACES: tuple[WorkspaceSpec, ...] = (  # every workspace in rail order
     WorkspaceSpec("pcb", "Circuit and PCB", "Electronics", "#4CC9F0", "▦", ("KiCad",), "Altium / OrCAD layout", status="partial", module="axiom.workspaces.pcb", tags=("schematic", "board", "kicad")),  # schematic and board
     WorkspaceSpec("sim", "Circuit simulation", "Electronics", "#4CC9F0", "∿", ("ngspice", "Xyce"), "LTspice / Proteus layout", status="partial", module="axiom.workspaces.circuit_sim", tags=("spice", "filter", "ac", "transient")),  # SPICE
     WorkspaceSpec("firmware", "Firmware and MCU", "Electronics", "#A78BFA", "⌘", ("GCC Arm", "SDCC", "OpenOCD", "GDB", "Renode"), "STM32CubeIDE layout", status="partial", module="axiom.workspaces.firmware", tags=("stm32", "debug", "flash")),  # firmware
-    WorkspaceSpec("hmi", "Touchscreen designer", "Electronics", "#F472B6", "▣", ("LVGL 9.4 XML",), "Panel HMI editor layout", tags=("lvgl", "screen")),  # HMI
+    WorkspaceSpec("hmi", "Touchscreen designer", "Electronics", "#F472B6", "▣", ("LVGL 9.4 XML",), "Panel HMI editor layout", status="partial", module="axiom.workspaces.touchscreen", tags=("lvgl", "screen", "hmi", "motor")),  # HMI
     WorkspaceSpec("si", "Signal integrity and EMC", "Electronics", "#E879F9", "≋", ("openEMS", "gerber2ems"), tags=("emc", "impedance")),  # SI/EMC
     WorkspaceSpec("wiring", "Electrical drawing and panel", "Automation", "#4ADE80", "⚡", ("QElectroTech", "FreeCAD"), "EPLAN-style layout", status="partial", module="axiom.workspaces.electrical", tags=("panel", "wires", "qet", "terminals")),  # wiring
     WorkspaceSpec("plc", "PLC programming", "Automation", "#4ADE80", "≡", ("OpenPLC", "Snap7", "libplctag"), "TIA Portal / Studio 5000 layout", tags=("ladder", "iec 61131")),  # PLC
@@ -37,7 +37,8 @@ WORKSPACES: tuple[WorkspaceSpec, ...] = (  # every workspace in rail order
     WorkspaceSpec("analysis", "Analysis", "Mechanical", "#F97316", "△", ("CalculiX", "Elmer", "OpenFOAM", "Gmsh"), "Simulation study-tree layout", tags=("fem", "cfd", "thermal")),  # FEM/CFD
     WorkspaceSpec("robotics", "Robotics", "Mechanical", "#38BDF8", "⚙", ("ROS 2 Jazzy", "Gazebo Harmonic", "MoveIt 2"), "RViz / Gazebo layout", status="partial", module="axiom.workspaces.robotics", tags=("urdf", "ros")),  # robotics
     WorkspaceSpec("instruments", "Virtual instruments", "Verify and build", "#FB923C", "◎", ("ngspice", "sigrok decoders"), status="partial", module="axiom.workspaces.instruments", tags=("scope", "multimeter", "clamp", "logic", "insulation")),  # instruments
-    WorkspaceSpec("docs", "Documents and manufacturing", "Verify and build", "#7DD8F5", "▥", ("KiCad", "FreeCAD TechDraw"), tags=("bom", "drawings")),  # documents
+    WorkspaceSpec("docs", "Documents and manufacturing", "Verify and build", "#7DD8F5", "▥", ("KiCad", "FreeCAD TechDraw"), "Drawing and BOM manager layout", status="partial", module="axiom.workspaces.documents", tags=("bom", "drawings", "gerber", "pdf", "exploded")),  # documents
+    WorkspaceSpec("parts", "Part builder", "Verify and build", "#FACC15", "✚", ("KiCad libraries", "ngspice", "FreeCAD"), "Library manager layout", status="partial", module="axiom.workspaces.part_builder", tags=("symbol", "footprint", "datasheet", "library")),  # part builder
 )  # end of workspace list
 
 
