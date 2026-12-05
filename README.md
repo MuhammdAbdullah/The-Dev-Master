@@ -17,9 +17,13 @@ Each folder is a snapshot (shallow clone, latest commit of the default branch, t
 | [LibreOffice](LibreOffice) | LibreOffice | Office documents and spreadsheets | https://git.libreoffice.org/core (GitHub mirror: https://github.com/LibreOffice/core) | `73fe75ee` | MPL-2.0 (parts LGPL-3.0-or-later) |
 | [GIMP](GIMP) | GIMP | Image editing | https://gitlab.gnome.org/GNOME/gimp (GitHub mirror: https://github.com/GNOME/gimp) | `d0676bb2` | GPL-3.0-or-later (libraries LGPL-3.0-or-later) |
 | [Mindustry](Mindustry) | Mindustry | Factory-building game | https://github.com/Anuken/Mindustry | `19a0f40d` | GPL-3.0 |
+| [ngspice](ngspice) | ngspice | SPICE circuit simulation (LTspice alternative) | https://ngspice.sourceforge.io (git: https://sourceforge.net/p/ngspice/ngspice/) | release 47 source tarball | Modified BSD, with parts under other licenses (see COPYING) |
+| [Xyce](Xyce) | Xyce | Parallel SPICE-compatible circuit simulation (LTspice alternative) | https://github.com/Xyce/Xyce | `369a7be8` | GPL-3.0-or-later |
+| [Qucs-S](Qucs-S) | Qucs-S | Circuit simulator GUI for ngspice/Xyce (LTspice alternative) | https://github.com/ra3xdh/qucs_s | `8547af3d` | GPL-2.0-or-later |
 
 ## Notes
 
+- ngspice comes from its official 47 release source tarball, because its git server could not be reached when this snapshot was made. LTspice itself is closed source, so it is not included.
 - Some projects (FreeCAD, GIMP, Hopsan, LibreOffice, QElectroTech) use git submodules. Their `.gitmodules` files are kept, but the submodule contents are not included. Fetch them from the URLs listed in each `.gitmodules` before building.
 - To build a program, follow the build instructions in its own folder.
 - For the latest code, issues and contributions, use the upstream repositories above.
