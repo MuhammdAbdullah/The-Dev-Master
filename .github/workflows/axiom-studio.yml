@@ -88,3 +88,51 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         # Run pytest
         run: python -m pytest -q -rs
+  # Windows installer, built after the tests pass
+  package:
+    # Needs green tests first
+    needs: test
+    # Windows runner
+    runs-on: windows-latest
+    # Steps
+    steps:
+      # Get only the app folder
+      - uses: actions/checkout@v4
+        # Checkout options
+        with:
+          # Sparse checkout of the app only
+          sparse-checkout: axiom-studio
+      # Python 3.12
+      - uses: actions/setup-python@v5
+        # Python version
+        with:
+          # Version used by the app
+          python-version: "3.12"
+      # Install the app, PyInstaller and Inno Setup
+      - name: Install build tools
+        # Inside the app folder
+        working-directory: axiom-studio
+        # pip and Chocolatey
+        run: |
+          python -m pip install . pyinstaller cadquery-ocp
+          choco install -y --no-progress innosetup
+      # Freeze the app into a folder
+      - name: PyInstaller
+        # Inside the packaging folder
+        working-directory: axiom-studio/packaging
+        # Build into ../dist
+        run: pyinstaller --noconfirm --distpath ../dist --workpath ../build axiom-studio.spec
+      # Make the installer
+      - name: Inno Setup
+        # Inside the packaging folder
+        working-directory: axiom-studio/packaging
+        # Compile the script
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+      # Keep the installer as a downloadable artifact
+      - uses: actions/upload-artifact@v4
+        # Artifact settings
+        with:
+          # Name shown on the run page
+          name: AxiomStudio-Setup-windows
+          # The installer file
+          path: axiom-studio/dist/installer/*.exe
