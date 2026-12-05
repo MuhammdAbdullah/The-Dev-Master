@@ -18,10 +18,14 @@ def shot(name): pump(); win.grab().save(str(out / name)); print("saved", name)  
 win.open_workspace("hub"); pump(); win.pages["hub"]._load_buggy()  # RB-1 template
 win.open_workspace("pcb"); win.pages["pcb"].import_pcb(str(Path("tests/fixtures/buggy.kicad_pcb").resolve())); pump()  # RB-1 board outline
 win.open_workspace("cad"); cad = win.pages["cad"]; cad.rebuild(); pump()  # chassis
-shot("cad-1-part.png")  # part with parameters and feature list
+shot("cad-1-part.png")  # part with feature tree
+cad.show_parameters(); shot("cad-1b-properties.png"); cad.left_tabs.button(0).click()  # parameters tab
+for k, t in enumerate(["Sketch", "Assembly", "Evaluate", "Drawing"]):  # other ribbon tabs
+    cad.ribbon_tabs.setCurrentIndex(k + 1); shot(f"cad-tab-{t.lower()}.png")  # each tab
+cad.ribbon_tabs.setCurrentIndex(0)  # back to Features
 cad.place_board(quiet=True); shot("cad-2-assembly.png")  # chassis with PCB on standoffs
-cad.view.yaw, cad.view.pitch = 0.0, 89.0; cad.view.update(); shot("cad-3-top.png")  # top view
-cad.view.yaw, cad.view.pitch = 90.0, 0.0; cad.view.update(); shot("cad-4-side.png")  # side view
+cad.view.set_view("Top", 0.0, 89.0); shot("cad-3-top.png")  # top view
+cad.view.set_view("Right", -90.0, 0.0); shot("cad-4-side.png"); cad.view.set_view("Trimetric", -30.0, 22.0)  # side view
 win.open_workspace("docs"); docs = win.pages["docs"]; pump()  # documents workspace
 for k in range(docs.tabs.count()):  # find the drawings tab
     if docs.tabs.tabText(k) == "Drawings": docs.tabs.setCurrentIndex(k)  # show it
