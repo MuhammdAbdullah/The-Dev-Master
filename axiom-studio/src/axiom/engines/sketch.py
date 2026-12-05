@@ -1,0 +1,186 @@
+"""Axiom's own 2D sketch model and extrude: lines, rectangles and circles on a plane, closed profiles found automatically, extruded to a triangle mesh with exact area and volume for straight edges."""  # module purpose
+
+from __future__ import annotations  # allow modern type hints
+
+import json  # save and load
+import math  # geometry
+from dataclasses import asdict, dataclass, field  # records
+from pathlib import Path  # files
+
+CIRCLE_SEGMENTS = 64  # circles become 64-sided polygons in the mesh (area error about 0.16 %)
+SNAP_MM = 0.5  # end points closer than this are treated as the same point
+LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, no sketch relations yet."  # honest limits
+
+
+@dataclass  # plain record
+class Entity:  # one sketch entity
+    kind: str  # "line", "rect" or "circle"
+    a: float  # line x1 / rect x / circle centre x
+    b: float  # line y1 / rect y / circle centre y
+    c: float  # line x2 / rect width / circle radius
+    d: float = 0.0  # line y2 / rect height / unused
+    id: int = 0  # number within the sketch
+
+    def label(self) -> str:  # short description with its size
+        if self.kind == "line":  # line
+            return f"Line {self.id}: {self.length():.2f} mm"  # length
+        if self.kind == "rect":  # rectangle
+            return f"Rectangle {self.id}: {abs(self.c):.2f} x {abs(self.d):.2f} mm"  # size
+        return f"Circle {self.id}: Ø{2 * self.c:.2f} mm"  # diameter
+
+    def length(self) -> float:  # line length
+        return math.hypot(self.c - self.a, self.d - self.b)  # distance
+
+
+@dataclass  # plain record
+class Sketch:  # entities on one plane
+    name: str = "Sketch 1"  # shown in the feature tree
+    plane: str = "Top plane"  # sketch plane (only Top plane, XY, today)
+    entities: list[Entity] = field(default_factory=list)  # what is drawn
+    next_id: int = 1  # next entity number
+
+    def add(self, kind: str, a: float, b: float, c: float, d: float = 0.0) -> Entity:  # add an entity
+        ent = Entity(kind, a, b, c, d, self.next_id)  # new entity
+        self.next_id += 1  # count
+        self.entities.append(ent)  # keep it
+        return ent  # it
+
+    def remove(self, ent: Entity) -> None:  # delete an entity
+        self.entities = [e for e in self.entities if e is not ent]  # drop it
+
+    def set_size(self, ent: Entity, value: float, which: str = "") -> None:  # smart dimension: drive an entity's size
+        if value <= 0:  # sizes must be positive
+            raise ValueError("A dimension must be greater than zero")  # clear error
+        if ent.kind == "line":  # keep the start point and the direction
+            length = ent.length() or 1.0  # current length
+            ux, uy = (ent.c - ent.a) / length, (ent.d - ent.b) / length  # direction
+            ent.c, ent.d = ent.a + ux * value, ent.b + uy * value  # new end point
+        elif ent.kind == "rect":  # width or height
+            if which == "height":  # height
+                ent.d = math.copysign(value, ent.d or 1.0)  # keep the drag direction
+            else:  # width
+                ent.c = math.copysign(value, ent.c or 1.0)  # keep the drag direction
+        else:  # circle: value is the diameter
+            ent.c = value / 2  # radius
+
+    def profiles(self) -> list[list[tuple[float, float]]]:  # closed outlines that can be extruded
+        out = []  # polygons
+        for e in self.entities:  # rectangles and circles are closed by themselves
+            if e.kind == "rect":  # rectangle
+                x0, x1 = sorted((e.a, e.a + e.c))  # x range
+                y0, y1 = sorted((e.b, e.b + e.d))  # y range
+                out.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # anticlockwise
+            elif e.kind == "circle":  # circle
+                out.append([(e.a + e.c * math.cos(2 * math.pi * k / CIRCLE_SEGMENTS), e.b + e.c * math.sin(2 * math.pi * k / CIRCLE_SEGMENTS)) for k in range(CIRCLE_SEGMENTS)])  # polygon
+        out += _closed_line_loops([e for e in self.entities if e.kind == "line"])  # loops made of lines
+        return [p if polygon_area(p) > 0 else p[::-1] for p in out]  # all anticlockwise
+
+    def to_dict(self) -> dict:  # for saving
+        return {"name": self.name, "plane": self.plane, "next_id": self.next_id, "entities": [asdict(e) for e in self.entities]}  # plain data
+
+    @classmethod  # alternate constructor
+    def from_dict(cls, data: dict) -> "Sketch":  # from saved data
+        return cls(data["name"], data.get("plane", "Top plane"), [Entity(**e) for e in data["entities"]], data.get("next_id", 1))  # rebuild
+
+
+def _same(p: tuple[float, float], q: tuple[float, float]) -> bool:  # two points coincide
+    return math.hypot(p[0] - q[0], p[1] - q[1]) <= SNAP_MM  # within snap distance
+
+
+def _closed_line_loops(lines: list[Entity]) -> list[list[tuple[float, float]]]:  # chains of lines that close on themselves
+    unused = list(lines)  # lines not yet in a loop
+    loops = []  # results
+    while unused:  # start a chain
+        first = unused.pop(0)  # first line
+        chain = [(first.a, first.b), (first.c, first.d)]  # points so far
+        grown = True  # keep growing
+        while grown and not (len(chain) > 3 and _same(chain[0], chain[-1])):  # until closed or stuck
+            grown = False  # assume stuck
+            for ln in unused:  # find a line touching the chain end
+                if _same((ln.a, ln.b), chain[-1]):  # starts at the end
+                    chain.append((ln.c, ln.d))  # extend
+                elif _same((ln.c, ln.d), chain[-1]):  # ends at the end (drawn backwards)
+                    chain.append((ln.a, ln.b))  # extend
+                else:  # not touching
+                    continue  # next
+                unused.remove(ln)  # used now
+                grown = True  # keep going
+                break  # restart search
+        if len(chain) > 3 and _same(chain[0], chain[-1]):  # closed
+            loops.append(chain[:-1])  # drop the repeated start
+    return loops  # closed loops
+
+
+def polygon_area(poly: list[tuple[float, float]]) -> float:  # signed area (positive when anticlockwise)
+    return 0.5 * sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))  # shoelace formula
+
+
+def _triangulate(poly: list[tuple[float, float]]) -> list[tuple[int, int, int]]:  # ear clipping for a simple anticlockwise polygon
+    idx = list(range(len(poly)))  # remaining corners
+    tris = []  # result
+    guard = 0  # stop on bad input
+    while len(idx) > 3 and guard < 10000:  # until one triangle is left
+        guard += 1  # count
+        for k in range(len(idx)):  # try each corner
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]  # corner and neighbours
+            a, b, c = poly[i0], poly[i1], poly[i2]  # points
+            if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) <= 0:  # reflex corner
+                continue  # not an ear
+            if any(_inside(poly[j], a, b, c) for j in idx if j not in (i0, i1, i2)):  # another corner inside
+                continue  # not an ear
+            tris.append((i0, i1, i2))  # clip the ear
+            idx.pop(k)  # remove the corner
+            break  # restart
+    if len(idx) == 3:  # last triangle
+        tris.append(tuple(idx))  # add it
+    return tris  # triangles
+
+
+def _inside(p, a, b, c) -> bool:  # point inside triangle abc or on its edges (a corner touching the ear's edge blocks it)
+    def side(p1, p2, p3):  # orientation
+        return (p1[0] - p3[0]) * (p2[1] - p3[1]) - (p2[0] - p3[0]) * (p1[1] - p3[1])  # cross product
+    d1, d2, d3 = side(p, a, b), side(p, b, c), side(p, c, a)  # three sides
+    if p in (a, b, c):  # same point as a corner (repeated vertex)
+        return False  # does not block
+    return (d1 >= 0 and d2 >= 0 and d3 >= 0) or (d1 <= 0 and d2 <= 0 and d3 <= 0)  # inside or on an edge
+
+
+@dataclass  # plain record
+class ExtrudeResult:  # one extruded body
+    triangles: list  # mesh for the 3D view
+    volume_mm3: float  # exact for straight edges
+    profiles: int  # how many closed outlines were used
+    limits: str = LIMITS  # honest limits
+
+
+def extrude(sketch: Sketch, depth_mm: float, base_z: float = 0.0) -> ExtrudeResult:  # boss-extrude every closed profile upwards
+    if depth_mm <= 0:  # must go somewhere
+        raise ValueError("Extrude depth must be greater than zero")  # clear error
+    profs = sketch.profiles()  # closed outlines
+    if not profs:  # nothing closed
+        raise ValueError("The sketch has no closed outline. Draw a rectangle, a circle or lines that end where they started.")  # clear error
+    tris = []  # mesh
+    volume = 0.0  # total
+    z0, z1 = base_z, base_z + depth_mm  # bottom and top
+    for poly in profs:  # each outline
+        volume += polygon_area(poly) * depth_mm  # prism volume
+        for i0, i1, i2 in _triangulate(poly):  # caps
+            tris.append(((*poly[i0], z1), (*poly[i1], z1), (*poly[i2], z1)))  # top cap
+            tris.append(((*poly[i0], z0), (*poly[i2], z0), (*poly[i1], z0)))  # bottom cap (reversed)
+        for i in range(len(poly)):  # side walls
+            p, q = poly[i], poly[(i + 1) % len(poly)]  # edge
+            tris.append(((*p, z0), (*q, z0), (*q, z1)))  # wall triangle 1
+            tris.append(((*p, z0), (*q, z1), (*p, z1)))  # wall triangle 2
+    return ExtrudeResult(tris, volume, len(profs))  # result
+
+
+def save_sketches(path: Path, sketches: list[Sketch], extrudes: list[dict]) -> None:  # write cad/sketches.json
+    path.parent.mkdir(parents=True, exist_ok=True)  # folder
+    path.write_text(json.dumps({"sketches": [s.to_dict() for s in sketches], "extrudes": extrudes}, indent=2), encoding="utf-8")  # save
+
+
+def load_sketches(path: Path) -> tuple[list[Sketch], list[dict]]:  # read cad/sketches.json
+    if not path.exists():  # nothing saved
+        return [], []  # empty
+    data = json.loads(path.read_text(encoding="utf-8"))  # parse
+    return [Sketch.from_dict(s) for s in data.get("sketches", [])], data.get("extrudes", [])  # records

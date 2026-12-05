@@ -198,3 +198,14 @@ def test_cad_sketch_dimension_and_extrude(window):  # Sketch tab -> rectangle ->
     rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree rows
     assert any(r.startswith("Extrude 1 (8 mm)") for r in rows)  # feature listed
     assert page.run_command("fillet") == "planned" and page.run_command("Exit sketch") == "ran"  # command search
+
+
+def test_slim_strip_shows_only_related_workspaces(window):  # PCB work does not show PLC; All and Settings always there
+    window.open_workspace("pcb")  # Circuit and PCB
+    shown = set(window.rail.buttons)  # visible buttons
+    assert {"hub", "pcb", "sim", "firmware", "cad", "__all__", "settings"} <= shown  # hub, current, related, All, Settings
+    assert "plc" not in shown and "fluid" not in shown  # unrelated work hidden
+    assert window.rail.width() <= 70  # slim (the old rail was 240 px)
+    window.open_workspace("plc")  # PLC programming
+    assert "plc" in window.rail.buttons and "wiring" in window.rail.buttons  # PLC and its related ones
+    assert "pcb" in window.rail.buttons  # PCB stays reachable as recent
