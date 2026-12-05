@@ -55,7 +55,7 @@ class MeshView(QWidget):  # software-rendered shaded view
         cx, cy = self.width() / 2, self.height() / 2  # screen centre
         light = (0.3, -0.5, 0.8)  # light direction
         faces = []  # (depth, polygon, colour)
-        for tris, colour, off in self.bodies:  # each body
+        for body_no, (tris, colour, off) in enumerate(self.bodies):  # each body
             for t in tris:  # each triangle
                 v = [tuple(t[k][i] + off[i] - centre[i] for i in range(3)) for k in range(3)]  # centred vertices
                 ax, ay, az = (v[1][i] - v[0][i] for i in range(3))  # edge 1
@@ -64,8 +64,13 @@ class MeshView(QWidget):  # software-rendered shaded view
                 length = math.sqrt(sum(c * c for c in n)) or 1.0  # normal length
                 shade = 0.35 + 0.65 * abs(sum(n[i] * light[i] for i in range(3)) / length)  # flat shading, two-sided
                 s = [self._project(p, cx, cy, scale) for p in v]  # projected corners
-                faces.append((sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), colour.darker(int(100 / max(shade, 0.05)))))  # keep face
-        faces.sort(key=lambda f: -f[0])  # far faces first
+                faces.append((body_no, sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), colour.darker(int(100 / max(shade, 0.05)))))  # keep face
+        body_depth = {}  # mean depth of each body
+        for f in faces:  # each face
+            body_depth.setdefault(f[0], []).append(f[1])  # collect depths
+        body_depth = {k: sum(v) / len(v) for k, v in body_depth.items()}  # average per body
+        faces.sort(key=lambda f: (-body_depth[f[0]], -f[1]))  # far bodies first, then far faces (big faces of one body no longer cover a body in front of it)
+        faces = [f[1:] for f in faces]  # drop the body number
         painter.setRenderHint(QPainter.Antialiasing, False)  # faster
         for _depth, poly, colour in faces:  # draw back to front
             painter.setPen(colour)  # edge in the same colour (no gaps)
