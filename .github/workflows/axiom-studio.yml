@@ -52,6 +52,26 @@ jobs:
         if: runner.os == 'Linux'
         # Install them
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 liburdfdom-tools
+      # Arm GCC and GDB (for the firmware build and debug tests)
+      - uses: carlosperate/arm-none-eabi-gcc-action@v1
+        # Toolchain version
+        with:
+          # Latest Arm GNU Toolchain release
+          release: latest
+      # KiCad and QEMU on Windows, so kicad-cli and the virtual board are tested for real
+      - name: Windows engines
+        # Only on Windows
+        if: runner.os == 'Windows'
+        # Install with Chocolatey and put QEMU on PATH
+        run: |
+          choco install -y --no-progress kicad qemu
+          echo "C:\Program Files\qemu" >> $env:GITHUB_PATH
+      # QEMU on Linux for the virtual board tests
+      - name: Linux engines
+        # Only on Linux
+        if: runner.os == 'Linux'
+        # Install QEMU
+        run: sudo apt-get install -y qemu-system-arm
       # Install the app and test tools
       - name: Install
         # Inside the app folder
