@@ -88,6 +88,12 @@ class OpenOcd:  # runs openocd for flashing or as a GDB server
         return self.exe  # path
 
     def _run(self, args: list[str], action: str, timeout: int) -> str:  # run one OpenOCD command line and explain failures
+        from . import fake_openocd  # pretend OpenOCD for tests and the no-hardware demo
+        if args[0] == fake_openocd.FAKE_EXE:  # the fake runs in-process
+            code, log = fake_openocd.run_inprocess(args[1:])  # same log text as the real program
+            if code != 0:  # failed
+                raise OpenOcdError(action, log)  # explained
+            return log  # log
         try:  # it may hang on a bad probe
             proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)  # run it
         except subprocess.TimeoutExpired as exc:  # hung

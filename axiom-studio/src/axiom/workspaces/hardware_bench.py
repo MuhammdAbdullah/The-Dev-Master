@@ -5,7 +5,6 @@ Every panel also works with no hardware through the fake probe and fake board, a
 
 from __future__ import annotations  # allow modern type hints
 
-import sys  # python executable for the fake OpenOCD
 import time  # timer deltas
 from pathlib import Path  # file paths
 
@@ -19,7 +18,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from ..engines import hil, live_watch, motor_bench, probe, ros_bridge, svd  # hardware engines
 from ..engines.elf_symbols import ram_symbols, read_symbols  # ELF variables
-from ..engines.fake_openocd import FakeTclServer  # pretend OpenOCD
+from ..engines.fake_openocd import FAKE_EXE, FakeTclServer  # pretend OpenOCD
 from ..engines.live_pins import read_pin_states  # pin levels
 from ..engines.motor_drive import MotorParams  # motor model for HIL
 from ..engines.openocd import OpenOcd, OpenOcdConfig, OpenOcdError, TclClient  # OpenOCD
@@ -27,7 +26,7 @@ from ..engines.serial_monitor import LINE_ENDINGS, SerialMonitor, list_port_deta
 from .analysis_plots import LinePlot  # simple plot
 
 FAKE_PORT = "Fake board (no hardware)"  # port list entry for the pretend board
-FAKE_OPENOCD = [sys.executable, "-m", "axiom.engines.fake_openocd"]  # launcher for the pretend OpenOCD
+FAKE_OPENOCD = FAKE_EXE  # pretend OpenOCD, run in-process (works from source and in the installed app)
 
 
 def _table(headers: list[str]) -> QTableWidget:  # helper: empty table with headers

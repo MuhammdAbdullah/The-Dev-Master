@@ -12,7 +12,8 @@ from axiom.engines.elf_symbols import Symbol, ram_symbols, read_symbols  # ELF r
 from axiom.engines.motor_drive import MotorParams  # motor model
 from axiom.engines.openocd import OpenOcd, OpenOcdConfig, OpenOcdError, TclClient  # OpenOCD wrapper
 
-FAKE = [sys.executable, "-m", "axiom.engines.fake_openocd"]  # launcher for the pretend OpenOCD
+FAKE = fake_openocd.FAKE_EXE  # pretend OpenOCD, in-process
+FAKE_SUBPROCESS = [sys.executable, fake_openocd.__file__]  # the same fake as a real separate program (checks the subprocess path)
 
 
 # ---- probes and OpenOCD advice ------------------------------------------------------
@@ -43,6 +44,15 @@ def test_fake_openocd_flash_and_check_succeed(monkeypatch, tmp_path):  # happy p
     assert "cortex_m" in ocd.check()  # target listed
     args = ocd.config.check_args("openocd")  # real command line
     assert "adapter serial 066DFF123" in args and "reset_config srst_only srst_nogate connect_assert_srst" in args  # probe chosen, under reset
+
+
+def test_fake_openocd_as_separate_program(monkeypatch, tmp_path):  # the subprocess path that real OpenOCD uses
+    monkeypatch.setenv("AXIOM_FAKE_PROBE", "no_target")  # wiring fault
+    with pytest.raises(OpenOcdError) as err:  # must fail
+        OpenOcd(OpenOcdConfig("STM32F411CEU6"), FAKE_SUBPROCESS).check()  # run as a program
+    assert err.value.diagnosis.code == "no_target"  # explained from stderr
+    monkeypatch.setenv("AXIOM_FAKE_PROBE", "ok")  # working
+    assert "Verified OK" in OpenOcd(OpenOcdConfig("STM32F411CEU6"), FAKE_SUBPROCESS).flash(tmp_path / "fw.elf")  # verified
 
 
 def test_unknown_log_still_gives_last_line():  # unrecognised failure falls back honestly
