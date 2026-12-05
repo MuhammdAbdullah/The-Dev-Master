@@ -55,8 +55,29 @@ TouchGFX Designer is free but closed source from ST, so it is not included. Thes
 | [Touchscreen-GUI/RmlUi](Touchscreen-GUI/RmlUi) | RmlUi | UI library that builds screens from RML (HTML-like) and RCSS markup | https://github.com/mikke89/RmlUi | `92f01434` | MIT |
 | [Touchscreen-GUI/Slint](Touchscreen-GUI/Slint) | Slint | Declarative UI language (`.slint` markup) with live preview, runs on MCUs | https://github.com/slint-ui/slint | `55ede287` | GPLv3, royalty-free or commercial (see LICENSE.md) |
 
+## Engineering simulation (FEM, multibody motion, Modelica/FMI)
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Engineering-Simulation/Elmer](Engineering-Simulation/Elmer) | Elmer FEM | Multiphysics finite element analysis (structural, thermal, electromagnetic, fluid) | https://github.com/ElmerCSC/elmerfem | `ebbf9d3f` | GPL-2.0 (ElmerSolver library LGPL-2.1, see LICENSE.md) |
+| [Engineering-Simulation/Project-Chrono](Engineering-Simulation/Project-Chrono) | Project Chrono | Multibody dynamics, vehicles, robots and granular motion | https://github.com/projectchrono/chrono | `23cbd7e1` | BSD-3-Clause |
+| [Engineering-Simulation/MuJoCo](Engineering-Simulation/MuJoCo) | MuJoCo | Fast physics engine for robots and mechanisms | https://github.com/google-deepmind/mujoco | `e9660758` | Apache-2.0 |
+| [Engineering-Simulation/OpenModelica](Engineering-Simulation/OpenModelica) | OpenModelica | Modelica modelling and simulation; exports and imports FMUs | https://github.com/OpenModelica/OpenModelica | `60b22707` | OSMC Public License (GPL-3.0 mode, see OSMC-License.txt) |
+| [Engineering-Simulation/OMSimulator](Engineering-Simulation/OMSimulator) | OMSimulator | FMI co-simulation and system simulation of FMUs | https://github.com/OpenModelica/OMSimulator | `6bdf9d08` | OSMC Public License (see OSMC-License.txt) |
+
+## Industrial automation (PLC runtime, OPC UA, Modbus, CAM)
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Industrial-Automation/OpenPLC-Runtime](Industrial-Automation/OpenPLC-Runtime) | OpenPLC Runtime (v3) | Runs PLC programs made in OpenPLC Editor on a PC, Raspberry Pi or board | https://github.com/thiagoralves/OpenPLC_v3 | `b5d41356` | GPL-3.0 |
+| [Industrial-Automation/open62541](Industrial-Automation/open62541) | open62541 | OPC UA client and server library | https://github.com/open62541/open62541 | `e57cf689` | MPL-2.0 |
+| [Industrial-Automation/libmodbus](Industrial-Automation/libmodbus) | libmodbus | Modbus RTU and TCP library | https://github.com/stephane/libmodbus | `a9b025d1` | LGPL-2.1-or-later |
+| [Industrial-Automation/pycam](Industrial-Automation/pycam) | PyCAM | Generates G-code toolpaths from 3D models (CAM) | https://github.com/SebKuzminsky/pycam | `55e3129f` | GPL-3.0 |
+
 ## Notes
 
+- CalculiX (FEM) is not included: its official site (http://www.dhondt.de) could not be reached when this snapshot was made, and it has no official git repository. Download it from http://www.calculix.de.
+- FreeCAD already includes CAM (G-code) in its CAM/Path workbench, inside the FreeCAD folder.
 - LVGL is pinned to 9.4.0 because later releases moved the XML loader out of the open-source library into LVGL Pro. LVGL's visual Editor (LVGL Pro) is not fully open source, so it is not included; EEZ Studio and Qt Designer are the open-source visual designers here.
 - GNU binutils (assembler and linker, needed with GCC) could not be downloaded when this snapshot was made. Get it from https://www.gnu.org/software/binutils/ or use the prebuilt Arm GNU Toolchain from https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads.
 - Microchip's own XC8, XC16 and XC32 compilers and MPLAB X are closed source, so SDCC (PIC) and GCC stand in for them.
