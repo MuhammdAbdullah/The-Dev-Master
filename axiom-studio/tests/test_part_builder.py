@@ -1,8 +1,6 @@
 """Part builder tests (tested without a Windows GUI, offscreen Qt only)."""  # module purpose
 
 import pytest  # test framework
-from PySide6.QtCore import QMarginsF, QPointF  # PDF layout
-from PySide6.QtGui import QFont, QPageSize, QPainter, QPdfWriter  # make a test datasheet
 
 from axiom.core.project import Project  # projects
 from axiom.core.settings import ApiKeyStore, Settings  # settings
@@ -13,20 +11,26 @@ from axiom.workspaces.part_builder import Workspace  # workspace
 from axiom.workspaces.registry import by_id  # specs
 
 
-def make_datasheet(path, pages):  # write a small text PDF, one list of lines per page
-    w = QPdfWriter(str(path))  # PDF file
-    w.setPageSize(QPageSize(QPageSize.A4))  # A4
-    w.setPageMargins(QMarginsF(10, 10, 10, 10))  # margins
-    p = QPainter(w)  # draw
-    f = QFont("DejaVu Sans")  # plain font (fonts with ligatures turn "x" and "-" into private glyphs)
-    f.setPixelSize(60)  # readable at 1200 dpi
-    p.setFont(f)  # use it
-    for i, lines in enumerate(pages):  # each page
-        if i:  # not the first
-            w.newPage()  # next page
-        for n, line in enumerate(lines):  # each line
-            p.drawText(QPointF(100, 200 + n * 90), line)  # one text line
-    p.end()  # finish
+def make_datasheet(path, pages):  # write a small text PDF by hand (base-14 Helvetica, no fonts needed on the test machine)
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", ""]  # catalog; page tree filled in below
+    kids = []  # page object numbers
+    for lines in pages:  # each page
+        ops = "BT /F1 12 Tf 14 TL 50 800 Td " + " ".join("(" + l.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj T*" for l in lines) + " ET"  # text operators
+        objs.append(f"<< /Length {len(ops)} >>\nstream\n{ops}\nendstream")  # content stream
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {len(objs)} 0 R /Resources << /Font << /F1 FONT 0 R >> >> >>")  # page
+        kids.append(len(objs))  # its number
+    objs.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")  # font
+    font = len(objs)  # font object number
+    objs = [o.replace("FONT", str(font)) for o in objs]  # link pages to the font
+    objs[1] = "<< /Type /Pages /Kids [" + " ".join(f"{k} 0 R" for k in kids) + f"] /Count {len(kids)} >>"  # page tree
+    out, offsets = b"%PDF-1.4\n", []  # header and object offsets
+    for i, o in enumerate(objs, start=1):  # each object
+        offsets.append(len(out))  # where it starts
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode("latin-1")  # write it
+    xref = len(out)  # cross-reference position
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{n:010d} 00000 n \n".encode() for n in offsets)  # table
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()  # trailer
+    path.write_bytes(out)  # save
     return path  # file
 
 
@@ -56,7 +60,7 @@ def test_footprints_are_valid_and_pads_do_not_overlap(pn, pads):  # geometry san
     assert sexpr.head(sym) == "kicad_symbol_lib"  # right file type
 
 
-def test_datasheet_reading(qtbot, tmp_path):  # values come with their page (qtbot gives the Qt app fonts need)
+def test_datasheet_reading(tmp_path):  # values come with their page
     pdf = make_datasheet(tmp_path / "ds.pdf", [  # two pages
         ["ACME AX100 accelerometer", "Supply voltage 1.8 V to 3.6 V", "I2C interface, device address 0x1D"],  # page 1
         ["Package: QFN-16, 3 x 3 x 0.9 mm, 0.5 mm pitch", "Pin description", "1 VDD Power supply", "2 SCL Input clock",  # page 2
