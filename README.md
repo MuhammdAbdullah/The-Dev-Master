@@ -103,8 +103,21 @@ TouchGFX Designer is free but closed source from ST, so it is not included. Thes
 | [Signal-Integrity-EMC/FastHenry2](Signal-Integrity-EMC/FastHenry2) | FastHenry2 | Inductance and resistance extraction of conductors and traces | https://github.com/ediloren/FastHenry2 | `363e43ed` | MIT-style (see README.mit) |
 | [Signal-Integrity-EMC/FasterCap](Signal-Integrity-EMC/FasterCap) | FasterCap | Capacitance extraction of conductors and traces | https://github.com/ediloren/FasterCap | `b42179a8` | LGPL-2.1 |
 
+## Robotics (ROS 2 Jazzy + Gazebo Harmonic)
+
+A full open-source path from electronics to a simulated robot: design the PCB in **KiCad** and export it as STEP, build the robot in **FreeCAD**, export it to URDF with **freecad.cross**, then simulate it in **Gazebo** with **ROS 2**, control it with **ros2_control** and plan motion with **MoveIt 2**.
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Robotics/ROS2-Jazzy](Robotics/ROS2-Jazzy) | ROS 2 Jazzy Jalisco (LTS) | All 108 core repositories from the official `ros2.repos` manifest (rclcpp, rclpy, rcl, ros2cli, rviz, tf2, urdf, robot_state_publisher, launch, DDS middleware and more), each in `<org>/<repo>` | https://github.com/ros2/ros2 (branch jazzy, `ros2.repos`) | `jazzy` branch of each repo, 5 Dec 2026 | Mostly Apache-2.0 or BSD-3-Clause; each package states its license in `package.xml` |
+| [Robotics/Gazebo-Harmonic](Robotics/Gazebo-Harmonic) | Gazebo Harmonic | Robot simulator: gz-sim, gz-physics, gz-rendering, gz-sensors, gz-transport, gz-gui and the other gz libraries, SDFormat, and `ros_gz` (the ROS 2 bridge) | https://github.com/gazebosim | Harmonic branches (gz-sim8, sdf14 etc.), ros_gz jazzy | Apache-2.0 |
+| [Robotics/MoveIt2](Robotics/MoveIt2) | MoveIt 2 | Motion planning, kinematics and collision checking for robot arms | https://github.com/moveit/moveit2 (branch jazzy) | `daf89d30` | BSD-3-Clause |
+| [Robotics/ros2_control](Robotics/ros2_control) | ros2_control, ros2_controllers, gz_ros2_control | Hardware interfaces and controllers; gz_ros2_control runs them inside Gazebo | https://github.com/ros-controls (branch jazzy) | jazzy | Apache-2.0 |
+| [Robotics/Robot-Description](Robotics/Robot-Description) | xacro, urdf_tutorial, joint_state_publisher, freecad.cross | Write and check URDF robot models; freecad.cross exports FreeCAD assemblies to URDF | https://github.com/ros/xacro, https://github.com/ros/urdf_tutorial, https://github.com/ros/joint_state_publisher, https://github.com/galou/freecad.cross | ros2 / main branches | BSD-3-Clause; freecad.cross LGPL-2.1 |
+
 ## Notes
 
+- Some ROS 2 repositories have no top-level LICENSE file upstream; their license is declared per package in each `package.xml`.
 - CalculiX (FEM) is not included: its official site (http://www.dhondt.de) could not be reached when this snapshot was made, and it has no official git repository. Download it from http://www.calculix.de.
 - FreeCAD already includes CAM (G-code) in its CAM/Path workbench, inside the FreeCAD folder.
 - LVGL is pinned to 9.4.0 because later releases moved the XML loader out of the open-source library into LVGL Pro. LVGL's visual Editor (LVGL Pro) is not fully open source, so it is not included; EEZ Studio and Qt Designer are the open-source visual designers here.
