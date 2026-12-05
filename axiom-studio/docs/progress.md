@@ -12,6 +12,10 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - AI assistant panel (Ctrl J): preview (+ / ~ / ▲ and limits), Apply, one undo step, refuses hardware actions. Official Anthropic SDK, user's own key.
 - Project hub: brief, readiness table, engine status, Robot buggy RB-1 template.
 
+### Circuit simulation and virtual instruments
+- Circuit simulation (tested headless with ngspice 42): LTspice-style page with waveform pane over the netlist, examples (RC, RLC, Sallen-Key, rectifier, FC-1 0-10 V input filter, RB-1 motor driver PWM loop, noise). Analyses: operating point, DC sweep, AC, transient, noise, transfer function, sensitivity, poles/zeros. ngspice runs in a separate engine host process (JSON-RPC over stdio) so a crash cannot close the app; in-process library and batch mode also work. Probes: click a net for V(net), a part for I(part), typed expressions such as db(V(out)/V(in)). Two cursors with deltas, wheel zoom, Bode panes, measurements (Vpp, mean, RMS, frequency, duty, rise/fall, overshoot), filter report (type, -3 dB points, Q, roll-off, phase), .step-style parameter runs, Monte Carlo, comparison with the previous run. Every run is saved in runs/ and shows engine, fidelity and limits.
+- Virtual instruments (tested headless): one bench sharing the circuit with Circuit simulation; drag a net or part onto a probe field. Multimeter (DC/AC V, DC/AC A, Ω with sources switched off, continuity, diode, optional 10 MΩ loading), current clamp (DC, AC, inrush), 4-channel oscilloscope (edge trigger, auto/normal/single, AC/DC coupling, math channel, measurements, FFT in code), function generator (sine, square, triangle, ramp, sweep, DC, 50 Ω), two-channel power supply with constant-voltage/constant-current switching, 16-channel logic analyser (sigrok decoders through sigrok-cli including CAN, built-in UART/I2C/SPI fallback), insulation tester (250/500/1000 V) and multifunction tester for machine panels (PE continuity, insulation, voltage, residual voltage, function checks) on a panel model. Every reading shows engine, fidelity and what is not modelled, plus the fixed "not a certificate" line.
+
 ### Robot buggy vertical
 - **Circuit and PCB (KiCad):** reads and writes `.kicad_sch` / `.kicad_pcb` (KiCad 6-9 formats), imports symbols and net labels into the model, writes value/footprint changes and signal renames back into the schematic, creates new KiCad projects, 2D board view, pin map. ERC, DRC, Gerber/drill and STEP export through `kicad-cli` (code and error handling tested; **kicad-cli itself not installed in the cloud, so real ERC/DRC runs are untested**).
 - **Firmware and MCU:** starter STM32 project with `pins.h` generated from the schematic pin map, build with Arm GCC (tested for real), **real GDB debugging on a virtual STM32 (QEMU): breakpoints, step into/over/return, call stack, live expressions, registers (tested for real)**. OpenOCD flash/verify and GDB server for ST-LINK, CMSIS-DAP, J-Link: command lines and Tcl protocol tested; **flashing a real board is untested (no hardware here)**.
@@ -27,6 +31,10 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - micro-ROS node template (cmd_vel in, wheel ticks out) is written; it builds only once the micro-ROS static library is added, which is not done yet.
 - Device Bridge: top-bar switch list; the main board MCU can be switched virtual/real and the Firmware target follows (tested). Other parts join as their workspaces arrive.
 - Co-simulation Run button: not built.
+
+## Not working yet (circuit simulation and instruments)
+- Circuit simulation: Xyce backend is written but not tested (Xyce is not installed in the cloud). Qucs-S is not used. Importing a KiCad schematic as a SPICE netlist needs kicad-cli and has not been tested. Probing is from the net/part list, not yet by clicking the schematic drawing. AC device currents are only saved by the batch backend.
+- Virtual instruments: readings come from ngspice only; Renode, Hopsan and OpenPLC sources are not linked yet. Instrument measurements run on the UI thread (short pause on long transients). The panel testers use a built-in demo panel model, not yet the wiring workspace. Current limit of the supply is checked at the operating point only.
 - No Windows installer yet; run from source.
 
 ## Other workspaces
