@@ -92,3 +92,17 @@ def test_hub_template_loads_buggy(window):  # RB-1 template fills the model in o
     assert any(p.pin == "PA8" or p.pin == "PA6" for p in m.pins)  # pins assigned
     assert "base_link" in m.robot_links  # robot present
     assert window.signals_list.count() > 10  # Signals dock refreshed
+
+
+def test_pcb_workspace_imports_and_draws(window, tmp_path):  # PCB screen imports KiCad files and draws the board
+    from pathlib import Path  # paths
+    fix = Path(__file__).parent / "fixtures"  # fixtures
+    window.open_workspace("pcb")  # open Circuit and PCB
+    page = window.pages["pcb"]  # its page
+    page.import_sch(str(fix / "led.kicad_sch"))  # import schematic
+    page.import_pcb(str(fix / "buggy.kicad_pcb"))  # import board
+    assert page.sch_table.rowCount() == 2  # R1 and R2 listed
+    assert "R1" in page.board.items_by_ref  # R1 drawn
+    assert (window.ctx.project.folder / "pcb" / "led.kicad_sch").exists()  # copied into the project
+    page.run_erc()  # no kicad-cli here: clear error in Problems, no crash
+    assert window.problems.count() >= 1  # problem reported
