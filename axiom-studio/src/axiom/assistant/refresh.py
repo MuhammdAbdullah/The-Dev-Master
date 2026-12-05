@@ -26,7 +26,7 @@ def _firmware(page: Any) -> None:  # Firmware: file list and the open file
 
 def _analysis(page: Any) -> None:  # Analysis: study list from analysis/studies.json
     from ..engines import studies  # study records
-    loaded = studies.load_studies(page.store_path)  # saved studies
+    loaded = studies.load_studies(page.store_path) or [studies.default_study("static")]  # saved studies, or the example the page starts with
     page._restore(json.dumps([s.to_dict() for s in loaded]), max(0, min(page.current, len(loaded) - 1)))  # same path the page's own undo uses
 
 
@@ -66,3 +66,14 @@ def refresh_page(workspace_id: str, page: Any, report: Callable[[str], None] | N
         if report:  # tell the user where to look
             report(f"Reopen {workspace_id} to see the assistant's change ({exc})")  # plain note
         return False  # not refreshed
+
+
+def flush_page(workspace_id: str, page: Any) -> None:  # write what a page holds in memory to disk before the assistant reads files
+    try:  # never block a request on this
+        if workspace_id == "firmware":  # open source file in the editor
+            page.save_file()  # save it
+        elif workspace_id == "analysis":  # studies list (the page keeps an unsaved example on first visit)
+            from ..engines import studies  # study records
+            studies.save_studies(page.studies, page.store_path)  # save them
+    except Exception:  # page problem
+        pass  # the assistant reads the files as they are

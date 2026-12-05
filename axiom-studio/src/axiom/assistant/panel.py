@@ -18,9 +18,6 @@ from .provider import AssistantProvider, OfflineProvider, client_from_settings  
 from .tools import REGISTRY  # suggestion chips
 from .usage import PRICE_NOTE, UsageTracker  # cost tracking
 
-FLUSH_METHODS = {"firmware": "save_file"}  # page methods that write unsaved editor text to disk before the assistant reads files
-
-
 class _Relay(QObject):  # carries results from the worker thread to the UI thread
     done = Signal(object)  # AgentResult
     failed = Signal(str)  # error text
@@ -145,13 +142,9 @@ class AssistantPanel(QFrame):  # the chat panel
         return self._agent  # agent
 
     def _flush_pages(self) -> None:  # write unsaved editor text to disk so tools read what the user sees
+        from .refresh import flush_page  # per-workspace save
         for wid, page in self.pages().items():  # open pages
-            method = getattr(page, FLUSH_METHODS.get(wid, ""), None)  # save method, if any
-            if callable(method):  # has one
-                try:  # never block a request on this
-                    method()  # save
-                except Exception:  # page problem
-                    pass  # ignore
+            flush_page(wid, page)  # save what it holds
 
     def _send_or_stop(self) -> None:  # Send button doubles as Stop while busy
         if self.busy:  # running
