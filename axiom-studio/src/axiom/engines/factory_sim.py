@@ -12,6 +12,7 @@ import math  # arm angles
 from dataclasses import asdict, dataclass, field  # records
 from typing import Any  # generic values
 
+MASS_KG = {"plastic": 0.5, "metal": 2.0}  # box mass by kind, for the scale (placeholder values)
 FIDELITY = "Low"  # fidelity label shown with every result
 LIMITS = "2D kinematic model: no tipping, friction or bounce; ideal sensors; motor and cylinder speeds are constant."  # stated limits
 
@@ -43,21 +44,36 @@ class Part:  # anything placed in the scene
 
 
 @dataclass  # straight belt conveyor
-class Conveyor(Part):  # moves boxes along +x (or -x reversed)
-    length: float = 4.0  # belt length (m), from x to x + length
-    width: float = 0.5  # belt width (m), centred on y
+class Conveyor(Part):  # moves boxes along +x or +y (reversible), with an optional motor ramp
+    length: float = 4.0  # belt length (m), from the start point along the axis
+    width: float = 0.5  # belt width (m), centred on the axis line
     speed: float = 0.3  # full speed (m/s)
     run_tag: str = ""  # BOOL tag that runs the motor (empty = always on)
     speed_tag: str = ""  # INT tag 0..1000 = 0..100 % of full speed (empty = full speed)
     end_stop: bool = False  # a stop plate at the far end holds boxes there
+    axis: str = "x"  # "x": belt runs from (x, y) towards +x; "y": towards +y
+    reverse_tag: str = ""  # BOOL tag: run backwards (motor reversing contactor)
+    accel: float = 0.0  # seconds from stop to full speed (0 = instant, like the old model)
+    speed_fb_tag: str = ""  # INT tag written: actual belt speed 0..1000 (drive feedback)
+    v: float = 0.0  # actual belt speed (m/s, signed), state
 
     kind = "conveyor"  # type name
 
     def inputs(self) -> dict[str, str]:  # tags read
-        return {k: v for k, v in (("run", self.run_tag), ("speed", self.speed_tag)) if v}  # set ones
+        return {k: v for k, v in (("run", self.run_tag), ("speed", self.speed_tag), ("reverse", self.reverse_tag)) if v}  # set ones
+
+    def outputs(self) -> dict[str, str]:  # tags written
+        return {"speed_fb": self.speed_fb_tag} if self.speed_fb_tag else {}  # optional feedback
+
+    def along(self, x: float, y: float) -> tuple[float, float]:  # (distance along the belt, offset across it)
+        return (x - self.x, y - self.y) if self.axis == "x" else (y - self.y, x - self.x)  # belt coordinates
+
+    def point(self, s: float, d: float = 0.0) -> tuple[float, float]:  # belt coordinates -> scene x, y
+        return (self.x + s, self.y + d) if self.axis == "x" else (self.x + d, self.y + s)  # scene point
 
     def on_belt(self, b: Box) -> bool:  # is the box centre on this belt
-        return self.x <= b.x <= self.x + self.length and abs(b.y - self.y) <= self.width / 2  # inside the rectangle
+        s, d = self.along(b.x, b.y)  # belt coordinates
+        return 0 <= s <= self.length and abs(d) <= self.width / 2  # inside the rectangle
 
 
 @dataclass  # box source
@@ -160,7 +176,147 @@ class Button(Part):  # writes its state to a tag; clicked in the scene or the HM
         return {"q": self.tag} if self.tag else {}  # one output
 
 
-@dataclass  # two-link pick-and-place arm seen from above
+@dataclass  # capacitive proximity sensor
+class CapacitiveSensor(ProximitySensor):  # like the inductive sensor, but sees every material
+    reach: float = 0.15  # shorter sensing distance (m)
+    metal_only: bool = False  # sees plastic and metal
+
+    kind = "capacitive"  # type name
+
+
+@dataclass  # analog distance sensor (ultrasonic or laser time-of-flight)
+class DistanceSensor(Part):  # measures the distance to the first box along its beam
+    heading: float = -90.0  # beam direction in degrees (0 = +x, 90 = +y)
+    range_max: float = 1.0  # full-scale range (m); nothing seen reads full scale
+    tag: str = ""  # INT tag written: 0..1000 = 0..range_max
+    noise: float = 0.0  # +/- error as a fraction of full scale (0 = ideal)
+
+    kind = "distance"  # type name
+
+    def outputs(self) -> dict[str, str]:  # tags written
+        return {"value": self.tag} if self.tag else {}  # one analog output
+
+    def measure(self, boxes: list[Box]) -> float:  # distance to the nearest box along the beam (m)
+        dx, dy = math.cos(math.radians(self.heading)), math.sin(math.radians(self.heading))  # beam direction
+        best = self.range_max  # nothing seen
+        for b in boxes:  # each box (axis-aligned square)
+            if b.state not in ("free", "held"):  # gone
+                continue  # skip
+            lo, hi = 0.0, self.range_max  # slab method: ray against the square
+            for o, d, c in ((self.x, dx, b.x), (self.y, dy, b.y)):  # x slab, then y slab
+                if abs(d) < 1e-12:  # beam parallel to this slab
+                    if abs(o - c) > b.size / 2:  # outside it
+                        lo, hi = 1.0, 0.0  # no hit
+                    continue  # next slab
+                t1, t2 = (c - b.size / 2 - o) / d, (c + b.size / 2 - o) / d  # entry and exit
+                lo, hi = max(lo, min(t1, t2)), min(hi, max(t1, t2))  # overlap
+            if lo <= hi and lo < best:  # hit, nearer than before
+                best = lo  # remember
+        return best  # metres
+
+
+@dataclass  # vision / colour sensor looking down at the belt
+class VisionSensor(Part):  # reports the kind of box under it as a number
+    reach: float = 0.15  # field of view radius (m)
+    tag: str = ""  # INT tag written: 0 nothing, 1 plastic, 2 metal
+    codes: str = "plastic=1,metal=2"  # kind -> code table
+
+    kind = "vision"  # type name
+
+    def outputs(self) -> dict[str, str]:  # tags written
+        return {"code": self.tag} if self.tag else {}  # one output
+
+    def code_for(self, kind: str) -> int:  # code of a box kind
+        for item in self.codes.split(","):  # each pair
+            k, _, v = item.partition("=")  # kind and number
+            if k.strip() == kind:  # match
+                return int(v)  # code
+        return 9  # unknown kind
+
+
+@dataclass  # weighing platform under a belt
+class Scale(Part):  # load cell: total mass of boxes on the platform
+    w: float = 0.4  # size along x (m)
+    h: float = 0.5  # size along y (m)
+    tag: str = ""  # INT tag written: grams
+
+    kind = "scale"  # type name
+
+    def outputs(self) -> dict[str, str]:  # tags written
+        return {"grams": self.tag} if self.tag else {}  # one output
+
+
+@dataclass  # incremental encoder on a conveyor's drive roller
+class Encoder(Part):  # counts belt travel
+    conveyor: str = ""  # name of the conveyor it measures
+    ppm: float = 1000.0  # pulses per metre of belt travel
+    tag: str = ""  # INT tag written: counter, wraps like a 16-bit PLC counter
+    count: float = 0.0  # pulses so far, state
+
+    kind = "encoder"  # type name
+
+    def outputs(self) -> dict[str, str]:  # tags written
+        return {"count": self.tag} if self.tag else {}  # one output
+
+
+@dataclass  # pop-up stopper blade in a belt
+class Stopper(Part):  # holds boxes at x (or y on a y-belt) while it is up
+    up_tag: str = ""  # BOOL tag: blade up (empty = always up)
+    normally_up: bool = True  # spring-up blade: up when the tag is FALSE, down when TRUE
+    up: bool = True  # blade state
+
+    kind = "stopper"  # type name
+
+    def inputs(self) -> dict[str, str]:  # tags read
+        return {"up": self.up_tag} if self.up_tag else {}  # one input
+
+
+@dataclass  # servo or stepper linear axis with a gripper (one axis of a gantry)
+class LinearAxis(Part):  # carriage moves along the axis to a target position with a trapezoid profile
+    axis: str = "x"  # direction of travel from (x, y)
+    stroke: float = 1.5  # travel (m)
+    vmax: float = 0.5  # top speed (m/s)
+    acc: float = 1.0  # acceleration and deceleration (m/s2)
+    enable_tag: str = ""  # BOOL tag: drive enabled (empty = always)
+    target_tag: str = ""  # INT tag read: target position in mm
+    pos_tag: str = ""  # INT tag written: actual position in mm
+    in_pos_tag: str = ""  # BOOL tag written: at the target and stopped
+    grip_tag: str = ""  # BOOL tag read: close the gripper on the carriage
+    pos: float = 0.0  # actual position (m), state
+    vel: float = 0.0  # actual speed (m/s), state
+    holding: int = -1  # box id held (-1 none), state
+
+    kind = "linear_axis"  # type name
+
+    def inputs(self) -> dict[str, str]:  # tags read
+        return {k: v for k, v in (("enable", self.enable_tag), ("target", self.target_tag), ("grip", self.grip_tag)) if v}  # set ones
+
+    def outputs(self) -> dict[str, str]:  # tags written
+        return {k: v for k, v in (("pos", self.pos_tag), ("in_pos", self.in_pos_tag)) if v}  # set ones
+
+    def carriage(self) -> tuple[float, float]:  # carriage centre in the scene
+        return (self.x + self.pos, self.y) if self.axis == "x" else (self.x, self.y + self.pos)  # point
+
+    def move(self, target: float, dt: float) -> None:  # one step of a trapezoid move (time-optimal, no jerk limit)
+        target = max(0.0, min(self.stroke, target))  # inside the stroke
+        err = target - self.pos  # distance to go
+        if abs(err) < 1e-6 and abs(self.vel) < 1e-6:  # arrived
+            self.pos, self.vel = target, 0.0  # snap
+            return  # done
+        stop_dist = self.vel * self.vel / (2 * self.acc) if self.acc > 0 else 0.0  # braking distance
+        want = math.copysign(self.vmax, err)  # cruise towards the target
+        if abs(err) <= stop_dist + 1e-9 and self.vel * err > 0:  # time to brake
+            want = 0.0  # slow down
+        dv = self.acc * dt  # speed change this step
+        self.vel = min(want, self.vel + dv) if want > self.vel else max(want, self.vel - dv)  # ramp
+        step = self.vel * dt  # travel
+        if (err > 0 and step >= err) or (err < 0 and step <= err):  # would overshoot
+            self.pos, self.vel = target, 0.0  # land on the target
+        else:  # still moving
+            self.pos += step  # travel
+
+
+@dataclass  # SCARA-type pick-and-place arm (two revolute joints and a vertical quill)
 class RobotArm(Part):  # picks a box at pick, places it at place
     pick_x: float = 0.0  # pick point x (m)
     pick_y: float = 0.0  # pick point y (m)
@@ -168,17 +324,34 @@ class RobotArm(Part):  # picks a box at pick, places it at place
     place_y: float = 0.0  # place point y (m)
     link1: float = 0.6  # upper arm length (m)
     link2: float = 0.5  # forearm length (m)
-    move_time: float = 1.2  # seconds per move
-    grip_time: float = 0.3  # seconds to grip or release
+    move_time: float = 1.2  # minimum seconds per move
+    grip_time: float = 0.3  # seconds to lower, grip or release, and lift
     start_tag: str = ""  # BOOL tag: rising edge starts a cycle
     busy_tag: str = ""  # BOOL tag written while moving
     done_tag: str = ""  # BOOL tag pulsed TRUE at the end of a cycle until start is released
-    phase: str = "home"  # home, to_pick, grip, to_place, release, to_home, done
+    fault_tag: str = ""  # BOOL tag written: target out of reach or past a joint limit
+    motion: str = "joint"  # "joint": both joints move together (curved tool path); "linear": straight tool path
+    elbow: str = "right"  # which of the two inverse-kinematics solutions to use
+    q1_limit: float = 170.0  # shoulder limit +/- degrees
+    q2_limit: float = 165.0  # elbow limit +/- degrees
+    joint_speed: float = 180.0  # top joint speed (degrees per second)
+    height: float = 1.0  # height of the arm above the floor (m), for the 3D view
+    stroke_z: float = 0.15  # vertical quill stroke (m)
+    phase: str = "home"  # home, to_pick, grip, to_place, release, to_home, done, fault
     t: float = 0.0  # time in the current phase
     holding: int = -1  # box id held (-1 none)
     tool_x: float = 0.0  # tool position x (m)
     tool_y: float = 0.0  # tool position y (m)
+    tool_z: float = 0.0  # quill extension downwards (m), 0 = up
+    q1: float = math.pi / 2  # shoulder angle (rad), state
+    q2: float = 0.0  # elbow angle (rad), state
+    fault: str = ""  # fault text, state
     _last_start: bool = False  # edge memory
+    _q0: tuple = (0.0, 0.0)  # joint angles at the start of a move
+    _q_goal: tuple = (0.0, 0.0)  # joint angles at the end of a move
+    _p0: tuple = (0.0, 0.0)  # tool point at the start of a move
+    _p_goal: tuple = (0.0, 0.0)  # tool point at the end of a move
+    _dur: float = 1.0  # duration of the current move
 
     kind = "robot_arm"  # type name
 
@@ -186,23 +359,80 @@ class RobotArm(Part):  # picks a box at pick, places it at place
         return {"start": self.start_tag} if self.start_tag else {}  # start
 
     def outputs(self) -> dict[str, str]:  # tags written
-        return {k: v for k, v in (("busy", self.busy_tag), ("done", self.done_tag)) if v}  # status
+        return {k: v for k, v in (("busy", self.busy_tag), ("done", self.done_tag), ("fault", self.fault_tag)) if v}  # status
 
     def home(self) -> tuple[float, float]:  # tool home position (arm folded, pointing up)
         return self.x, self.y + 0.3  # near the base
 
-    def joint_angles(self) -> tuple[float, float] | None:  # inverse kinematics for drawing (radians)
-        dx, dy = self.tool_x - self.x, self.tool_y - self.y  # target from the base
+    def fk(self, q1: float, q2: float) -> tuple[float, float]:  # forward kinematics: joint angles -> tool point
+        ex, ey = self.x + self.link1 * math.cos(q1), self.y + self.link1 * math.sin(q1)  # elbow point
+        return ex + self.link2 * math.cos(q1 + q2), ey + self.link2 * math.sin(q1 + q2)  # tool point
+
+    def ik(self, x: float, y: float) -> tuple[float, float] | None:  # inverse kinematics within the joint limits
+        dx, dy = x - self.x, y - self.y  # target from the base
         d = math.hypot(dx, dy)  # distance
-        if d > self.link1 + self.link2 or d < abs(self.link1 - self.link2):  # out of reach
+        if d > self.link1 + self.link2 + 1e-9 or d < abs(self.link1 - self.link2) - 1e-9:  # out of reach
             return None  # unreachable
         c2 = (d * d - self.link1 ** 2 - self.link2 ** 2) / (2 * self.link1 * self.link2)  # cosine of the elbow
-        q2 = math.acos(max(-1.0, min(1.0, c2)))  # elbow angle
+        q2 = math.acos(max(-1.0, min(1.0, c2)))  # elbow angle (one solution)
+        if self.elbow == "right":  # the mirrored solution
+            q2 = -q2  # other elbow side
         q1 = math.atan2(dy, dx) - math.atan2(self.link2 * math.sin(q2), self.link1 + self.link2 * math.cos(q2))  # shoulder angle
+        q1 = math.atan2(math.sin(q1), math.cos(q1))  # wrap into -pi..pi
+        if abs(math.degrees(q1)) > self.q1_limit + 1e-9 or abs(math.degrees(q2)) > self.q2_limit + 1e-9:  # past a joint limit
+            return None  # not allowed
         return q1, q2  # angles
 
+    def joint_angles(self) -> tuple[float, float] | None:  # current joint angles for drawing (radians)
+        return self.q1, self.q2  # state
 
-PART_TYPES: dict[str, type[Part]] = {c.kind: c for c in (Conveyor, Emitter, PhotoEye, ProximitySensor, Pusher, Bin, LightTower, Button, RobotArm)}  # by type name
+    def elbow_point(self) -> tuple[float, float]:  # elbow position for drawing
+        return self.x + self.link1 * math.cos(self.q1), self.y + self.link1 * math.sin(self.q1)  # point
+
+    def begin_move(self, goal: tuple[float, float]) -> bool:  # plan a move to a tool point; False when unreachable
+        q = self.ik(*goal)  # joint target
+        if q is None:  # cannot get there
+            self.phase, self.t = "fault", 0.0  # stop the arm
+            self.fault = f"{self.name}: point ({goal[0]:.2f}, {goal[1]:.2f}) m is out of reach or past a joint limit"  # reason
+            return False  # refused
+        self._q0, self._q_goal = (self.q1, self.q2), q  # joint start and goal
+        self._p0, self._p_goal = (self.tool_x, self.tool_y), goal  # tool start and goal
+        if self.motion == "linear":  # every point on a straight path must be reachable
+            for k in range(1, 20):  # sample the path
+                f = k / 20  # fraction
+                if self.ik(self._p0[0] + (goal[0] - self._p0[0]) * f, self._p0[1] + (goal[1] - self._p0[1]) * f) is None:  # bad point
+                    self.phase, self.t = "fault", 0.0  # stop
+                    self.fault = f"{self.name}: straight path leaves the work envelope"  # reason
+                    return False  # refused
+        dq = max(abs(math.degrees(q[0] - self.q1)), abs(math.degrees(q[1] - self.q2)))  # largest joint travel
+        self._dur = max(self.move_time, dq / self.joint_speed * 1.5)  # smooth profile peaks at 1.5x average speed
+        return True  # planned
+
+    def follow(self) -> bool:  # advance the current move by the phase time; True when it is finished
+        f = min(1.0, self.t / self._dur) if self._dur > 0 else 1.0  # progress
+        s = f * f * (3 - 2 * f)  # smooth start and stop
+        if self.motion == "linear":  # straight tool path, joints from inverse kinematics
+            self.tool_x = self._p0[0] + (self._p_goal[0] - self._p0[0]) * s  # x
+            self.tool_y = self._p0[1] + (self._p_goal[1] - self._p0[1]) * s  # y
+            q = self.ik(self.tool_x, self.tool_y)  # joints
+            if q is not None:  # always, the path was checked
+                self.q1, self.q2 = q  # store
+        else:  # joint interpolation, tool point from forward kinematics
+            self.q1 = self._q0[0] + (self._q_goal[0] - self._q0[0]) * s  # shoulder
+            self.q2 = self._q0[1] + (self._q_goal[1] - self._q0[1]) * s  # elbow
+            self.tool_x, self.tool_y = self.fk(self.q1, self.q2)  # tool point
+        return f >= 1.0  # finished?
+
+    def go_home(self) -> None:  # park at home (reset)
+        self.phase, self.t, self.holding, self.fault, self.tool_z = "home", 0.0, -1, "", 0.0  # state
+        q = self.ik(*self.home())  # home joints
+        if q is not None:  # reachable
+            self.q1, self.q2 = q  # joints
+        self.tool_x, self.tool_y = self.fk(self.q1, self.q2)  # tool
+
+
+RUN_STATE = ("pos", "vel", "v", "phase", "t", "holding", "tool_x", "tool_y", "tool_z", "q1", "q2", "fault", "count", "up")  # fields that are simulation state, not layout
+PART_TYPES: dict[str, type[Part]] = {c.kind: c for c in (Conveyor, Emitter, PhotoEye, ProximitySensor, CapacitiveSensor, DistanceSensor, VisionSensor, Scale, Encoder, Stopper, Pusher, Bin, LightTower, Button, RobotArm, LinearAxis)}  # by type name
 
 
 class Scene:  # the whole cell
@@ -253,8 +483,15 @@ class Scene:  # the whole cell
             if isinstance(p, Pusher):  # cylinder
                 p.pos = 0.0  # retracted
             if isinstance(p, RobotArm):  # arm
-                p.phase, p.t, p.holding = "home", 0.0, -1  # home
-                p.tool_x, p.tool_y = p.home()  # tool at home
+                p.go_home()  # parked, fault cleared
+            if isinstance(p, Conveyor):  # belt motor
+                p.v = 0.0  # stopped
+            if isinstance(p, Encoder):  # counter
+                p.count = 0.0  # zero
+            if isinstance(p, LinearAxis):  # servo axis
+                p.pos, p.vel, p.holding = 0.0, 0.0, -1  # at home, empty
+            if isinstance(p, Stopper):  # blade
+                p.up = p.normally_up  # rest position
             if isinstance(p, Button) and not p.latching:  # momentary button
                 p.pressed = False  # released
         self._write_sensors()  # outputs match the empty scene
@@ -267,10 +504,12 @@ class Scene:  # the whole cell
         self.time += dt  # clock
         self._emitters(dt)  # new boxes
         self._pushers(dt)  # cylinder plates
+        self._stoppers()  # pop-up blades
         self._conveyors(dt)  # belts
         self._arms(dt)  # robot
+        self._axes(dt)  # servo axes
         self._settle()  # bins and falls
-        self._write_sensors()  # sensor outputs
+        self._write_sensors(dt)  # sensor outputs
 
     def _emitters(self, dt: float) -> None:  # create boxes
         for e in self.of(Emitter):  # each emitter
@@ -305,55 +544,98 @@ class Scene:  # the whole cell
                 elif p.direction > 0 and near < face and b.y > p.y:  # plate passed the edge (pushing +y)
                     b.y = face + b.size / 2  # pushed
 
+    def _stoppers(self) -> None:  # blade up or down from its tag
+        for st in self.of(Stopper):  # each stopper
+            cmd = bool(self._tag(st.up_tag)) if st.up_tag else False  # valve energised?
+            st.up = (not cmd) if st.normally_up else cmd  # spring-up or spring-down blade
+
     def _conveyors(self, dt: float) -> None:  # move boxes on belts, queueing behind each other
+        stoppers = self.of(Stopper)  # blades
         for c in self.of(Conveyor):  # each belt
             on = bool(self._tag(c.run_tag, False)) if c.run_tag else True  # motor on?
             pct = (self._tag(c.speed_tag, 1000) / 1000.0) if c.speed_tag else 1.0  # speed fraction
-            v = c.speed * max(0.0, min(1.0, pct)) if on else 0.0  # belt speed
-            if v == 0:  # stopped
+            rev = bool(self._tag(c.reverse_tag, False)) if c.reverse_tag else False  # reversing?
+            want = c.speed * max(0.0, min(1.0, pct)) * (-1 if rev else 1) if on else 0.0  # commanded belt speed
+            if c.accel > 0:  # motor ramp (drive acceleration time)
+                dv = c.speed / c.accel * dt  # change this step
+                c.v = min(want, c.v + dv) if want > c.v else max(want, c.v - dv)  # ramp towards it
+            else:  # instant
+                c.v = want  # follow at once
+            if c.v == 0:  # stopped
                 continue  # nothing moves
-            riders = sorted((b for b in self.boxes if b.state == "free" and c.on_belt(b)), key=lambda b: -b.x)  # front box first
-            front_limit = c.x + c.length - (riders[0].size / 2 if riders else 0) if c.end_stop else math.inf  # end stop
+            fwd = c.v > 0  # direction
+            riders = sorted((b for b in self.boxes if b.state == "free" and c.on_belt(b)), key=lambda b: -c.along(b.x, b.y)[0] if fwd else c.along(b.x, b.y)[0])  # front box first
+            blades = []  # blade positions along this belt that face the boxes
+            for st in stoppers:  # each stopper
+                if not st.up:  # blade down
+                    continue  # boxes pass
+                s_st, d_st = c.along(st.x, st.y)  # blade in belt coordinates
+                if 0 <= s_st <= c.length and abs(d_st) <= c.width / 2:  # it sits in this belt
+                    blades.append(s_st)  # remember
+            end = c.length if fwd else 0.0  # far end in the travel direction
             for b in riders:  # each box, front first
-                nx = min(b.x + v * dt, front_limit)  # move, but not past the box ahead or the stop
-                b.x = max(b.x, nx)  # never backwards
-                front_limit = b.x - b.size  # the next box queues behind this one
+                s0, d0 = c.along(b.x, b.y)  # box in belt coordinates
+                half = b.size / 2  # half size
+                limit = math.inf if fwd else -math.inf  # no limit yet
+                if c.end_stop:  # stop plate at the end
+                    limit = end - half if fwd else end + half  # front face at the plate
+                for bl in blades:  # blades ahead of the box
+                    if fwd and bl >= s0 + half - 1e-9:  # ahead going forwards
+                        limit = min(limit, bl - half)  # stop in front of it
+                    elif not fwd and bl <= s0 - half + 1e-9:  # ahead going backwards
+                        limit = max(limit, bl + half)  # stop in front of it
+                for other in riders:  # the box ahead
+                    if other is b:  # itself
+                        continue  # skip
+                    so = c.along(other.x, other.y)[0]  # its position
+                    if fwd and so > s0:  # ahead going forwards
+                        limit = min(limit, so - (other.size + b.size) / 2)  # queue behind it
+                    elif not fwd and so < s0:  # ahead going backwards
+                        limit = max(limit, so + (other.size + b.size) / 2)  # queue behind it
+                ns = min(s0 + c.v * dt, limit) if fwd else max(s0 + c.v * dt, limit)  # move, but not past the limit
+                ns = max(s0, ns) if fwd else min(s0, ns)  # never backwards
+                b.x, b.y = c.point(ns, d0)  # back to scene coordinates
 
-    def _arms(self, dt: float) -> None:  # pick-and-place state machine
+    def _arms(self, dt: float) -> None:  # pick-and-place state machine with joint-space kinematics
         for a in self.of(RobotArm):  # each arm
             start = bool(self._tag(a.start_tag))  # start input
             rising = start and not a._last_start  # edge
             a._last_start = start  # remember
             a.t += dt  # time in phase
-            hx, hy = a.home()  # home point
             if a.phase == "home":  # waiting
-                a.tool_x, a.tool_y = hx, hy  # parked
-                if rising:  # go
+                if rising and a.begin_move((a.pick_x, a.pick_y)):  # go (faults if unreachable)
                     a.phase, a.t = "to_pick", 0.0  # move to pick
             elif a.phase == "to_pick":  # moving to the pick point
-                self._lerp(a, (hx, hy), (a.pick_x, a.pick_y))  # tool path
-                if a.t >= a.move_time:  # arrived
-                    a.phase, a.t = "grip", 0.0  # grip
-            elif a.phase == "grip":  # closing the gripper
-                if a.t >= a.grip_time:  # gripped
+                if a.follow():  # arrived
+                    a.phase, a.t = "grip", 0.0  # lower, grip, lift
+            elif a.phase == "grip":  # quill down, close the gripper, quill up
+                a.tool_z = a.stroke_z * math.sin(math.pi * min(1.0, a.t / a.grip_time)) if a.grip_time > 0 else 0.0  # down and up
+                if a.t >= a.grip_time / 2 and a.holding < 0:  # at the bottom: grip
                     box = min((b for b in self.boxes if b.state == "free"), key=lambda b: math.hypot(b.x - a.pick_x, b.y - a.pick_y), default=None)  # nearest box
                     if box is not None and math.hypot(box.x - a.pick_x, box.y - a.pick_y) < 0.2:  # close enough
                         box.state, a.holding = "held", box.id  # picked
-                    a.phase, a.t = "to_place", 0.0  # move (empty-handed if nothing was there)
+                    else:  # nothing there
+                        a.holding = -2  # gripped air (do not try again this cycle)
+                if a.t >= a.grip_time:  # lifted
+                    a.tool_z = 0.0  # up
+                    if a.holding == -2:  # empty-handed
+                        a.holding = -1  # nothing held
+                    a.phase, a.t = ("to_place", 0.0) if a.begin_move((a.place_x, a.place_y)) else ("fault", 0.0)  # move to place
             elif a.phase == "to_place":  # carrying
-                self._lerp(a, (a.pick_x, a.pick_y), (a.place_x, a.place_y))  # tool path
-                if a.t >= a.move_time:  # arrived
+                if a.follow():  # arrived
                     a.phase, a.t = "release", 0.0  # release
-            elif a.phase == "release":  # opening the gripper
-                if a.t >= a.grip_time:  # released
+            elif a.phase == "release":  # quill down, open the gripper, quill up
+                a.tool_z = a.stroke_z * math.sin(math.pi * min(1.0, a.t / a.grip_time)) if a.grip_time > 0 else 0.0  # down and up
+                if a.t >= a.grip_time / 2 and a.holding >= 0:  # at the bottom: let go
                     for b in self.boxes:  # the held box
                         if b.id == a.holding:  # found
                             b.state = "free"  # dropped at the place point
                     a.holding = -1  # empty
-                    a.phase, a.t = "to_home", 0.0  # go home
+                if a.t >= a.grip_time:  # lifted
+                    a.tool_z = 0.0  # up
+                    a.phase, a.t = ("to_home", 0.0) if a.begin_move(a.home()) else ("fault", 0.0)  # go home
             elif a.phase == "to_home":  # returning
-                self._lerp(a, (a.place_x, a.place_y), (hx, hy))  # tool path
-                if a.t >= a.move_time:  # home
+                if a.follow():  # home
                     a.phase, a.t = "done", 0.0  # signal done
             elif a.phase == "done":  # done until start is released
                 if not start:  # handshake complete
@@ -362,10 +644,27 @@ class Scene:  # the whole cell
                 if b.id == a.holding:  # held
                     b.x, b.y = a.tool_x, a.tool_y  # follow
 
-    def _lerp(self, a: RobotArm, p0: tuple[float, float], p1: tuple[float, float]) -> None:  # straight tool path
-        f = min(1.0, a.t / a.move_time) if a.move_time > 0 else 1.0  # progress
-        f = f * f * (3 - 2 * f)  # smooth start and stop
-        a.tool_x, a.tool_y = p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f  # position
+    def _axes(self, dt: float) -> None:  # servo axes move to their targets and carry boxes in the gripper
+        for ax in self.of(LinearAxis):  # each axis
+            enabled = bool(self._tag(ax.enable_tag, False)) if ax.enable_tag else True  # drive on?
+            if enabled:  # position control
+                ax.move(float(self._tag(ax.target_tag, 0)) / 1000.0 if ax.target_tag else ax.pos, dt)  # mm -> m
+            else:  # drive off: coast to a stop at once (simplified)
+                ax.vel = 0.0  # stopped
+            cx, cy = ax.carriage()  # carriage point
+            grip = bool(self._tag(ax.grip_tag, False)) if ax.grip_tag else False  # gripper command
+            if grip and ax.holding < 0:  # close on the nearest box under the carriage
+                box = min((b for b in self.boxes if b.state == "free"), key=lambda b: math.hypot(b.x - cx, b.y - cy), default=None)  # nearest
+                if box is not None and math.hypot(box.x - cx, box.y - cy) < 0.15:  # under the gripper
+                    box.state, ax.holding = "held", box.id  # picked
+            elif not grip and ax.holding >= 0:  # open
+                for b in self.boxes:  # the held box
+                    if b.id == ax.holding:  # found
+                        b.state = "free"  # released here
+                ax.holding = -1  # empty
+            for b in self.boxes:  # carried box follows the carriage
+                if b.id == ax.holding:  # held
+                    b.x, b.y = cx, cy  # follow
 
     def _settle(self) -> None:  # bins collect, unsupported boxes fall
         conveyors = self.of(Conveyor)  # belts
@@ -388,9 +687,34 @@ class Scene:  # the whole cell
     def _near_emitter(self, b: Box) -> bool:  # boxes appear on top of the emitter
         return any(abs(b.x - e.x) < 0.15 and abs(b.y - e.y) < 0.15 for e in self.of(Emitter))  # close to one
 
-    def _write_sensors(self) -> None:  # sensor and status outputs into tags
+    def _write_sensors(self, dt: float = 0.0) -> None:  # sensor and status outputs into tags
         for p in self.parts.values():  # each part
-            if isinstance(p, PhotoEye) and p.tag:  # photo-eye
+            if isinstance(p, Conveyor) and p.speed_fb_tag:  # drive speed feedback
+                self.tags[p.speed_fb_tag] = int(round(abs(p.v) / p.speed * 1000)) if p.speed else 0  # 0..1000
+            elif isinstance(p, DistanceSensor) and p.tag:  # analog distance
+                d = p.measure(self.boxes)  # metres
+                if p.noise:  # optional measurement error (repeatable pseudo-noise from the clock)
+                    d += p.noise * p.range_max * math.sin(self.time * 917.0)  # small error
+                self.tags[p.tag] = int(round(max(0.0, min(1.0, d / p.range_max)) * 1000))  # scaled 0..1000
+            elif isinstance(p, VisionSensor) and p.tag:  # box kind as a number
+                seen = [b for b in self.boxes if b.state == "free" and math.hypot(b.x - p.x, b.y - p.y) <= p.reach]  # boxes in view
+                self.tags[p.tag] = p.code_for(seen[0].kind) if seen else 0  # code
+            elif isinstance(p, Scale) and p.tag:  # load cell
+                on = [b for b in self.boxes if b.state == "free" and abs(b.x - p.x) <= p.w / 2 and abs(b.y - p.y) <= p.h / 2]  # boxes on the plate
+                self.tags[p.tag] = int(round(sum(MASS_KG.get(b.kind, 1.0) for b in on) * 1000))  # grams
+            elif isinstance(p, Encoder):  # belt travel counter
+                belt = self.parts.get(p.conveyor)  # its conveyor
+                if isinstance(belt, Conveyor):  # found
+                    p.count += belt.v * dt * p.ppm  # pulses (signed)
+                if p.tag:  # written
+                    self.tags[p.tag] = ((int(p.count) + 32768) % 65536) - 32768  # 16-bit wrap like an INT counter
+            elif isinstance(p, LinearAxis):  # servo feedback
+                if p.pos_tag:  # position
+                    self.tags[p.pos_tag] = int(round(p.pos * 1000))  # mm
+                if p.in_pos_tag:  # in position
+                    tgt = max(0.0, min(p.stroke, float(self._tag(p.target_tag, 0)) / 1000.0)) if p.target_tag else p.pos  # target
+                    self.tags[p.in_pos_tag] = abs(p.pos - tgt) < 0.001 and abs(p.vel) < 1e-6  # settled
+            elif isinstance(p, PhotoEye) and p.tag:  # photo-eye
                 blocked = any(b.state != "done" and abs(b.x - p.x) <= b.size / 2 and abs(b.y - p.y) <= p.span / 2 for b in self.boxes)  # beam broken
                 self.tags[p.tag] = (not blocked) if p.invert else blocked  # output
             elif isinstance(p, ProximitySensor) and p.tag:  # proximity
@@ -409,12 +733,14 @@ class Scene:  # the whole cell
                     self.tags[p.busy_tag] = p.phase not in ("home", "done")  # moving
                 if p.done_tag:  # done
                     self.tags[p.done_tag] = p.phase == "done"  # finished
+                if p.fault_tag:  # fault
+                    self.tags[p.fault_tag] = p.phase == "fault"  # stopped on a reach or limit error
 
     # ---- save, load and export --------------------------------------------
     def to_dict(self) -> dict:  # JSON-ready layout (no run state)
         parts = []  # part records
         for p in self.parts.values():  # each part
-            d = {k: v for k, v in asdict(p).items() if not k.startswith("_") and k not in ("pos", "phase", "t", "holding", "tool_x", "tool_y")}  # layout fields only
+            d = {k: v for k, v in asdict(p).items() if not k.startswith("_") and k not in RUN_STATE}  # layout fields only
             d["kind"] = p.kind  # type name
             parts.append(d)  # store
         return {"format": "axiom-factory", "version": 1, "name": self.name, "parts": parts}  # scene

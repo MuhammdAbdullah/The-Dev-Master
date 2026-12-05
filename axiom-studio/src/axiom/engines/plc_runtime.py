@@ -276,6 +276,116 @@ class PlcRuntime:  # the simulated PLC
 
 
 # ======================================================================
+# Real-time mode: scans paced to the wall clock, with jitter and overrun statistics
+# ======================================================================
+
+
+@dataclass  # timing statistics of a real-time run
+class ScanStats:  # what the real-time pacer measured
+    ticks: int = 0  # scans run
+    late_ticks: int = 0  # scans that started more than one tick late
+    overruns: int = 0  # scans that took longer than the tick itself
+    skipped: int = 0  # ticks dropped because the PC fell too far behind
+    max_late_ms: float = 0.0  # worst start lateness (ms)
+    mean_late_ms: float = 0.0  # average start lateness (ms)
+    max_scan_ms: float = 0.0  # longest scan (ms)
+    wall_s: float = 0.0  # wall-clock seconds covered
+
+    def summary(self) -> str:  # one plain line for the status bar
+        return (f"{self.ticks} scans in {self.wall_s:.1f} s wall time; start jitter mean {self.mean_late_ms:.2f} ms, "  # first part
+                f"max {self.max_late_ms:.2f} ms; overruns {self.overruns}; skipped {self.skipped}. "  # second part
+                "Windows and Python are not a real-time OS: timing is best effort, not deterministic.")  # stated limit
+
+
+class RealTimePacer:  # runs a tick function so that simulated time follows the wall clock
+    """Call pump() often (from a Qt timer or a thread); it runs every tick that is due by now.
+
+    speed 1.0 is real time, 0.5 half speed, 2.0 twice as fast. When the PC falls more than
+    max_catch_up ticks behind, the missed ticks are dropped (counted as skipped) instead of
+    running a burst, like a PLC's cycle-time overrun handling.
+    """  # class purpose
+
+    def __init__(self, tick, tick_ms: int, speed: float = 1.0, max_catch_up: int = 50, clock=time.perf_counter) -> None:  # set up
+        self.tick = tick  # callable() -> bool (False stops)
+        self.tick_ms = max(1, int(tick_ms))  # simulated ms per tick
+        self.speed = speed  # wall-clock speed factor
+        self.max_catch_up = max_catch_up  # burst limit
+        self.clock = clock  # time source (seconds), replaceable in tests
+        self.stats = ScanStats()  # measurements
+        self._t0: float | None = None  # wall time of tick 0
+        self._next = 0  # index of the next tick due
+        self._late_sum = 0.0  # running sum for the mean
+        self.running = True  # False after the tick asked to stop
+
+    def due_time(self, k: int) -> float:  # wall time when tick k should start
+        return self._t0 + k * self.tick_ms / 1000.0 / self.speed  # seconds
+
+    def pump(self) -> int:  # run every tick due by now; returns ticks run
+        now = self.clock()  # wall time
+        if self._t0 is None:  # first call starts the clock
+            self._t0 = now  # tick 0 is now
+        done = 0  # ticks run in this call
+        while self.running and self.due_time(self._next) <= now:  # a tick is due
+            behind = int((now - self.due_time(self._next)) * 1000 * self.speed / self.tick_ms)  # whole ticks behind
+            if behind > self.max_catch_up:  # too far behind: drop ticks
+                self.stats.skipped += behind  # count them
+                self._next += behind  # jump ahead
+                continue  # re-check
+            late_ms = (self.clock() - self.due_time(self._next)) * 1000.0  # start lateness
+            t_start = self.clock()  # scan start
+            ok = self.tick()  # one scan (and scene step)
+            scan_ms = (self.clock() - t_start) * 1000.0  # scan duration
+            st = self.stats  # short name
+            st.ticks += 1  # count
+            self._late_sum += late_ms  # for the mean
+            st.mean_late_ms = self._late_sum / st.ticks  # mean
+            st.max_late_ms = max(st.max_late_ms, late_ms)  # worst
+            st.max_scan_ms = max(st.max_scan_ms, scan_ms)  # longest
+            if late_ms > self.tick_ms / self.speed:  # started more than a tick late
+                st.late_ticks += 1  # count
+            if scan_ms > self.tick_ms / self.speed:  # scan longer than its slot
+                st.overruns += 1  # count
+            self._next += 1  # next tick
+            done += 1  # count
+            if not ok:  # PLC stopped or faulted
+                self.running = False  # stop pacing
+            now = self.clock()  # time moved on during the scan
+        self.stats.wall_s = now - self._t0  # covered time
+        return done  # ticks run
+
+
+class RealTimeRunner:  # runs a pacer on its own thread (PLC workspace without the factory view, OpenPLC-like soft PLC)
+    """Thread that pumps a RealTimePacer about every millisecond; stop() joins it. Use lock around reads from the UI."""  # class purpose
+
+    def __init__(self, tick, tick_ms: int, speed: float = 1.0) -> None:  # set up
+        import threading  # threads
+        self.lock = threading.Lock()  # guards the runtime between the thread and readers
+        self.pacer = RealTimePacer(self._locked(tick), tick_ms, speed)  # pacing
+        self._stop = threading.Event()  # stop flag
+        self._thread = threading.Thread(target=self._loop, name="axiom-plc-realtime", daemon=True)  # worker
+
+    def _locked(self, tick):  # wrap the tick in the lock
+        def run() -> bool:  # one locked tick
+            with self.lock:  # exclusive
+                return tick()  # scan
+        return run  # wrapper
+
+    def _loop(self) -> None:  # worker body
+        while not self._stop.is_set() and self.pacer.running:  # until stopped
+            self.pacer.pump()  # run due ticks
+            time.sleep(0.0005)  # yield; Windows sleeps at least about 1 ms (timer resolution)
+
+    def start(self) -> "RealTimeRunner":  # begin
+        self._thread.start()  # run
+        return self  # chain
+
+    def stop(self) -> ScanStats:  # end and return the statistics
+        self._stop.set()  # ask to stop
+        self._thread.join(timeout=2.0)  # wait
+        return self.pacer.stats  # measurements
+
+
+# ======================================================================
 # MatIEC compiler (IEC 61131-3 -> C), used for OpenPLC and board targets
 # ======================================================================
 
