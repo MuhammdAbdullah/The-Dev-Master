@@ -1,0 +1,17 @@
+/***********************************************************************************************************************
+*  OpenStudio(R), Copyright (c) Alliance for Energy Innovation, LLC.
+*  See also https://openstudio.net/license
+***********************************************************************************************************************/
+
+#ifndef PythonConfig_Included
+#define PythonConfig_Included
+
+#include <string>
+
+namespace openstudio {
+
+constexpr auto pythonProgramName = "${Python_PROGRAM_NAME}";
+
+} // namespace openstudio
+
+#endif // PythonConfig_Included
