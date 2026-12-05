@@ -12,6 +12,10 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - AI assistant panel (Ctrl J): preview (+ / ~ / ▲ and limits), Apply, one undo step, refuses hardware actions. Official Anthropic SDK, user's own key.
 - Project hub: brief, readiness table, engine status, Robot buggy RB-1 template.
 
+### Circuit simulation and virtual instruments
+- Circuit simulation (tested headless with ngspice 42): LTspice-style page with waveform pane over the netlist, examples (RC, RLC, Sallen-Key, rectifier, FC-1 0-10 V input filter, RB-1 motor driver PWM loop, noise). Analyses: operating point, DC sweep, AC, transient, noise, transfer function, sensitivity, poles/zeros. ngspice runs in a separate engine host process (JSON-RPC over stdio) so a crash cannot close the app; in-process library and batch mode also work. Probes: click a net for V(net), a part for I(part), typed expressions such as db(V(out)/V(in)). Two cursors with deltas, wheel zoom, Bode panes, measurements (Vpp, mean, RMS, frequency, duty, rise/fall, overshoot), filter report (type, -3 dB points, Q, roll-off, phase), .step-style parameter runs, Monte Carlo, comparison with the previous run. Every run is saved in runs/ and shows engine, fidelity and limits.
+- Virtual instruments (tested headless): one bench sharing the circuit with Circuit simulation; drag a net or part onto a probe field. Multimeter (DC/AC V, DC/AC A, Ω with sources switched off, continuity, diode, optional 10 MΩ loading), current clamp (DC, AC, inrush), 4-channel oscilloscope (edge trigger, auto/normal/single, AC/DC coupling, math channel, measurements, FFT in code), function generator (sine, square, triangle, ramp, sweep, DC, 50 Ω), two-channel power supply with constant-voltage/constant-current switching, 16-channel logic analyser (sigrok decoders through sigrok-cli including CAN, built-in UART/I2C/SPI fallback), insulation tester (250/500/1000 V) and multifunction tester for machine panels (PE continuity, insulation, voltage, residual voltage, function checks) on a panel model. Every reading shows engine, fidelity and what is not modelled, plus the fixed "not a certificate" line.
+
 ### Robot buggy vertical
 - **Circuit and PCB (KiCad):** reads and writes `.kicad_sch` / `.kicad_pcb` (KiCad 6-9 formats), imports symbols and net labels into the model, writes value/footprint changes and signal renames back into the schematic, creates new KiCad projects, 2D board view, pin map. ERC, DRC, Gerber/drill and STEP export through `kicad-cli` (code and error handling tested; **kicad-cli itself not installed in the cloud, so real ERC/DRC runs are untested**).
 - **Firmware and MCU:** starter STM32 project with `pins.h` generated from the schematic pin map, build with Arm GCC (tested for real), **real GDB debugging on a virtual STM32 (QEMU): breakpoints, step into/over/return, call stack, live expressions, registers (tested for real)**. OpenOCD flash/verify and GDB server for ST-LINK, CMSIS-DAP, J-Link: command lines and Tcl protocol tested; **flashing a real board is untested (no hardware here)**.
@@ -26,6 +30,13 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - **System links and comms:** link map (solid = shared, dashed = live) and table, Modbus TCP server/client and Modbus RTU frames with CRC on a simulated RS-485 bus (OpenPLC address map), OPC UA server through asyncua (**tested with a real OPC UA client on localhost**; security: none), IO-Link process-data codec and a virtual 8-port master. open62541 and libmodbus are not used yet (pure-Python equivalents instead). Optional packages: `pip install .[plc]`.
 - **FC-1 acceptance (simulation):** template uses Ladder, ST, SFC, IL and FBD; the PLC drives the scene, metal boxes are rejected by the pusher, plastic boxes are delivered by the arm, and the PLC counts match the bin counts (12-box batch, tested). Conveyor motor driver modelled as a Modbus RTU slave (RPM read every 100 ms); touchscreen set point over Modbus TCP (tested). E-stop here is a simulation of the logic only, **not a safety function**.
 
+### Touchscreen, documents and part builder
+- Touchscreen designer: reads and writes LVGL 9.4 XML (screens, globals.xml subjects and images), imports a picture and guesses button areas (each marked amber until you confirm it), edit with undo, Check finds unbound buttons and bad bindings. Simulate runs the XML events (set, increment, screen load, C callbacks logged) and feeds a simple DC motor model. Real motors: a serial line protocol ("M left 40") with a generated board-side C snippet and a STOP ALL button; only the user can connect it. Export writes the XML plus C glue that loads it and sends subject changes to motors.
+- Documents and manufacturing: combined BOM (model parts + board footprints, filter by source, change marks against a saved revision), pick-and-place CSV, generated build instructions, A3 drawings with title block (exploded view with balloons, parts list and explode slider; three-view part drawings with overall dimensions) as PDF, SVG and DXF, assembly bodies as STEP. Every output records what it was built from and turns amber ("out of date") when the project changes.
+- Part builder: part number decoding (STM32 naming rules, a small table of common parts including every RB-1 sensor) and datasheet PDF reading (package, size, pitch, supply range, bus, I2C address, pin table), every value with its source page and a Checked box. Builds a KiCad 8 symbol, an IPC-7351-style footprint (SOIC/TSSOP/HTSSOP/SSOP/MSOP, SOT-23, QFN/DFN/LGA, LQFP/TQFP, DIP, chip passives), a STEP body, an ngspice behaviour stub and an STM32 HAL driver stub (I2C, SPI, ADC or GPIO). Add to project is blocked until every flagged value is checked.
+- Own STEP writer (planar B-rep, AP214). Checked by loading the files in OpenCASCADE through gmsh in the tests: volumes match.
+- Part builder: datasheet reading works on PDFs with a text layer only (no OCR); pin tables are found only when printed as "number name description" rows; generated footprints are simplified, so KiCad's reviewed library footprint is used whenever the part's table names one. SPICE output is a behaviour stub, not a real model. Not yet reachable from the assistant or Ctrl K.
+
 ## Not working yet (this thread)
 - KiCad's own editor is not yet hosted inside the window (phase 2); schematic/PCB editing is done in KiCad files, viewing and syncing in Axiom.
 - FreeCAD's own 3D view and full feature set are not hosted yet; the CAD screen covers the parametric RB-1 chassis only. SolidWorks-class sketching, assemblies and drawings are not built.
@@ -35,7 +46,40 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - micro-ROS node template (cmd_vel in, wheel ticks out) is written; it builds only once the micro-ROS static library is added, which is not done yet.
 - Device Bridge: top-bar switch list; the main board MCU can be switched virtual/real and the Firmware target follows (tested). Other parts join as their workspaces arrive.
 - Co-simulation Run button: not built.
+
+## Not working yet (circuit simulation and instruments)
+- Circuit simulation: Xyce backend is written but not tested (Xyce is not installed in the cloud). Qucs-S is not used. Importing a KiCad schematic as a SPICE netlist needs kicad-cli and has not been tested. Probing is from the net/part list, not yet by clicking the schematic drawing. AC device currents are only saved by the batch backend.
+- Virtual instruments: readings come from ngspice only; Renode, Hopsan and OpenPLC sources are not linked yet. Instrument measurements run on the UI thread (short pause on long transients). The panel testers use a built-in demo panel model, not yet the wiring workspace. Current limit of the supply is checked at the operating point only.
 - No Windows installer yet; run from source.
 
+### Touchscreen, documents and part builder (limits)
+- Touchscreen preview is drawn by Axiom from the XML, not by LVGL: fonts, themes, flex layout and animations are approximate. LVGL's own renderer (PC simulator) inside the window is not built yet. Real-motor link not tested against a board.
+- Documents: drawings use bounding boxes from the model, not real CAD geometry (needs FreeCAD TechDraw); no XLSX yet (CSV only); Gerber and board STEP need kicad-cli, which is not installed in the cloud tests (reported as skipped). Wiring and terminal lists, firmware release pack and the test report are not built yet.
+- Part builder: datasheet reading works on PDFs with a text layer only (no OCR); pin tables are found only when printed as "number name description" rows; generated footprints are simplified, so KiCad's reviewed library footprint is used whenever the part's table names one. SPICE output is a behaviour stub, not a real model. Not yet reachable from the assistant or Ctrl K.
+
 ## Other workspaces
-Being built in parallel on their own branches (circuit simulation and instruments; electrical drawing and fluid power; analysis and SI/EMC; touchscreen, documents and part builder). They show an honest "not built yet" page until merged.
+Being built in parallel on their own branches (analysis and SI/EMC). They show an honest "not built yet" page until merged.
+
+## Electrical drawing and panel (tested headless)
+
+- Wiring model: pages, devices with IEC 81346 style tags, terminals, wires with numbers, signals, sections and colours, cables, terminal strips. Saved as `wiring/wiring.json`.
+- Lists: wire list, terminal list, cable list, bill of materials, PLC I/O list (also as CSV for the PLC workspace).
+- Wire numbering (one number per potential) and rule checks: open terminals, more than 2 wires per screw, contacts without a coil, duplicate tags, duplicate PLC addresses, two signals shorted together, overfull cables, and a rough wire-size check after breakers. Checks are drawing rules only, not a cable sizing study or any certification.
+- QElectroTech `.qet` files: read (0.200 format with terminal UUIDs and old format with numeric ids) and write (embedded simple symbols, conductors, terminal strips, cabinet layout page in QElectroTech's own 1 mm = 1 unit convention). Tested against QElectroTech's example files; not yet opened in QElectroTech itself. Wires between pages are kept in Axiom and carried by their signal name, because QElectroTech conductors cannot cross pages.
+- Links: PCB connectors (J/P/X/CN parts) become wiring devices; sync adds parts, signals and PCB and PLC links to the System Model as one undo step; renaming a signal anywhere renames the wires.
+- Panel layout: auto layout on DIN rails between wire ducts, door devices, fit and depth checks, rough cabinet heat estimate (stated limits, not IEC TR 60890), 2D view, simple 3D box view that turns, SVG and OBJ export, STEP through FreeCADCmd when installed (not run here).
+- Workspace: page navigator, sheet, Lists, Checks, Panel 2D, Panel 3D tabs, inspector to edit devices, add devices and wires, live value overlay hook for co-simulation.
+
+Not yet: drawing real IEC symbols (devices are boxes with terminals), dragging devices and wires with the mouse on the sheet, cross-page reference arrows in the .qet output, PDF printing, STEP models of real devices in the 3D view.
+
+## Fluid power (tested headless)
+
+- Brief reader: "50 t press, 300 mm stroke, 8 s cycle, two-hand start" style text to numbers.
+- Hydraulic press sizing with every formula shown: bore and rod (ISO 3320 sizes), pressure, relief, pump flow and displacement, motor kW, valve size, tank, pipe diameters, expected cycle. Stated limits on every result.
+- Hopsan `.hmf` model of the press (pump, relief, check valve, 4/3 valve, cylinder, ram) written and read; reads Hopsan's own example models. Runs through `hopsancli` when installed; **not run here** (Hopsan not installed in the cloud), so that path is untested.
+- Axiom quick solver (Low fidelity, stated limits): one press cycle with pressure, position, force; meets the 50 t / 8 s brief in tests; valve can be driven by an outside controller (for PLC co-simulation later).
+- Pneumatic cylinder sizing (ISO bores, air use) and quick simulation.
+- Press to Electrical: solenoids, pressure sensor, limit switches, two-hand buttons, E-stop monitoring contact, PLC I/O, motor circuit, terminals; shared signals and PLC links in the System Model. Two-hand and E-stop are logic only; the real safety functions need certified devices and a qualified person.
+- Workspace: Brief and sizing, Circuit, Simulate (plot), Pneumatics tabs; every run is kept with engine, fidelity and limits.
+
+Not yet: ISO 1219 symbols and editing the circuit by drawing, OpenModelica, a real Hopsan run, PLC co-simulation (waits for the PLC workspace).

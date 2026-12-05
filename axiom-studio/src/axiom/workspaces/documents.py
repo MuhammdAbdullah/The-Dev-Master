@@ -1,0 +1,271 @@
+"""Documents and manufacturing: combined BOM, build instructions, drawings, exploded views and exports, linked to the model."""  # module purpose
+
+from __future__ import annotations  # allow modern type hints
+
+import datetime  # revision names
+from pathlib import Path  # file paths
+
+from PySide6.QtCore import QByteArray, Qt  # core Qt types
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap  # drawing
+from PySide6.QtSvg import QSvgRenderer  # SVG preview
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,  # widgets, part 1
+                               QScrollArea, QSlider, QTableWidget, QTableWidgetItem, QTabWidget,  # widgets, part 2
+                               QTreeWidgetItem, QVBoxLayout, QWidget)  # widgets, part 3
+
+from ..engines import manufacturing as mf  # documents engine
+from ..engines.kicad import KiCadCli, PcbInfo, read_pcb  # board data and kicad-cli
+from ..ui.workspace_base import WorkspaceWidget  # common skeleton
+
+OUT_FOLDER = "outputs"  # project subfolder for generated documents
+OUTPUTS = (  # output id, title, what it depends on
+    ("bom_csv", "Combined BOM (CSV)", "model + board"),  # BOM
+    ("pnp_csv", "Pick-and-place (CSV)", "board"),  # placement
+    ("build_md", "Build instructions", "model + board"),  # steps
+    ("drawings_pdf", "Drawings (PDF)", "model + board"),  # PDF pack
+    ("assembly_dxf", "Exploded assembly (DXF)", "model + board"),  # DXF
+    ("assembly_step", "Assembly bodies (STEP)", "model + board"),  # STEP
+    ("gerber", "Fabrication pack (Gerber X2 + drill)", "board, needs kicad-cli"),  # Gerbers
+    ("board_step", "Board 3D (STEP)", "board, needs kicad-cli"),  # board STEP
+)  # end outputs
+
+
+class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
+    """Drawing/BOM manager layout: outputs left, BOM / steps / drawings tabs centre, details right."""  # class purpose
+
+    def build(self) -> None:  # fill the skeleton
+        self.pcb: PcbInfo | None = None  # board data, if the project has a board
+        self.lines: list[mf.BomLine] = []  # current BOM
+        self.items: list[mf.AssemblyItem] = []  # assembly bodies
+        self.ledger = mf.OutputLedger(self.ctx.project.path(OUT_FOLDER) / "ledger.json")  # what each output was built from
+        bar = QHBoxLayout()  # toolbar
+        self.btn_refresh = QPushButton("Update from project")  # rebuild everything shown
+        self.source = QComboBox()  # BOM filter
+        self.source.addItems(["All sources", *mf.SOURCES])  # filter values
+        self.btn_rev = QPushButton("Save BOM revision")  # snapshot for change marks
+        self.btn_all = QPushButton("Export all")  # every output
+        for w in (self.btn_refresh, self.source, self.btn_rev, self.btn_all):  # order
+            bar.addWidget(w)  # add it
+        bar.addStretch(1)  # push left
+        self.canvas_layout.addLayout(bar)  # toolbar on top
+        self.tabs = QTabWidget()  # BOM, steps, drawings
+        self.canvas_layout.addWidget(self.tabs, 1)  # fill the space
+        self.table = QTableWidget(0, 8)  # BOM table
+        self.table.setHorizontalHeaderLabels(["Item", "Qty", "Designators", "Value", "Footprint", "MPN", "Source", "Changed"])  # headers
+        self.tabs.addTab(self.table, "Combined BOM")  # tab 1
+        self.steps = QPlainTextEdit()  # build instructions
+        self.steps.setReadOnly(True)  # generated text
+        self.tabs.addTab(self.steps, "Build instructions")  # tab 2
+        drawings = QWidget()  # drawings tab
+        drawings_box = QVBoxLayout(drawings)  # its layout
+        row = QHBoxLayout()  # sheet picker and explode slider
+        self.sheet_pick = QComboBox()  # which sheet
+        self.explode = QSlider(Qt.Horizontal)  # explode amount
+        self.explode.setRange(0, 30)  # 0..3.0
+        self.explode.setValue(10)  # 1.0
+        self.explode_label = QLabel("Explode 1.0")  # value
+        for w in (QLabel("Sheet"), self.sheet_pick, QLabel("Explode"), self.explode, self.explode_label):  # order
+            row.addWidget(w)  # add it
+        drawings_box.addLayout(row)  # controls
+        self.preview = QLabel()  # rendered sheet
+        self.preview.setAlignment(Qt.AlignCenter)  # centre
+        scroll = self.scroll = QScrollArea()  # scrolls big sheets
+        scroll.setWidget(self.preview)  # put the picture in
+        scroll.setWidgetResizable(True)  # follow size
+        drawings_box.addWidget(scroll, 1)  # fill
+        self.tabs.addTab(drawings, "Drawings")  # tab 3
+        self.limits = QLabel(f"BOM: {mf.LIMITS_BOM}\nDrawings: {mf.LIMITS_DRAWING}")  # honest limits
+        self.limits.setWordWrap(True)  # wrap
+        self.limits.setStyleSheet("color:#9aa;font-size:11px;")  # quiet
+        self.canvas_layout.addWidget(self.limits)  # bottom
+        self.detail = QLabel("Select an output on the left.")  # inspector text
+        self.detail.setWordWrap(True)  # wrap
+        self.inspector_layout.addWidget(self.detail)  # inspector
+        self.btn_export_one = QPushButton("Export selected")  # one output
+        self.inspector_layout.addWidget(self.btn_export_one)  # inspector
+        self.btn_refresh.clicked.connect(self.refresh)  # wire
+        self.source.currentTextChanged.connect(lambda _t: self._fill_table())  # filter
+        self.btn_rev.clicked.connect(self.save_revision)  # wire
+        self.btn_all.clicked.connect(self.export_all)  # wire
+        self.btn_export_one.clicked.connect(self._export_selected)  # wire
+        self.sheet_pick.currentIndexChanged.connect(lambda _i: self._render_sheet())  # wire
+        self.explode.valueChanged.connect(self._on_explode)  # wire
+        self.tree.itemClicked.connect(self._on_output_click)  # wire
+        self.ctx.project.model.changed.connect(self._on_model_changed)  # linked: model changes turn outputs amber
+        self.refresh()  # first fill
+
+    # ---- data --------------------------------------------------------------------------
+    def _board_path(self) -> Path | None:  # the project's .kicad_pcb, if any
+        rel = self.ctx.project.model.files.get("kicad_pcb")  # recorded by the PCB workspace
+        if rel and self.ctx.project.path(rel).exists():  # recorded and present
+            return self.ctx.project.path(rel)  # use it
+        found = sorted(self.ctx.project.path("pcb").glob("*.kicad_pcb"))  # look in pcb/
+        return found[0] if found else None  # first one or none
+
+    def _sources(self) -> list[Path]:  # engine files the outputs depend on
+        b = self._board_path()  # board
+        return [b] if b else []  # list
+
+    def fingerprint(self) -> str:  # current state of everything the outputs use
+        return mf.fingerprint(self.ctx.project.model, self._sources())  # hash
+
+    def refresh(self) -> None:  # rebuild BOM, steps, drawings and output states from the project
+        b = self._board_path()  # board file
+        try:  # a broken board file is reported, not fatal
+            self.pcb = read_pcb(b) if b else None  # read it
+        except Exception as exc:  # parse error
+            self.pcb = None  # no board data
+            self.ctx.report("Error", f"Could not read {b.name}: {exc}", self.spec.id)  # Problems dock
+        rev_name, previous = mf.latest_revision(self.ctx.project.path(OUT_FOLDER) / "revisions")  # last snapshot
+        self.lines = mf.build_bom(self.ctx.project.model, self.pcb)  # BOM
+        if previous:  # compare with it
+            mf.mark_changes(self.lines, previous)  # mark new and changed lines
+        self.rev_name = rev_name  # remember for the header
+        self.items = mf.assembly_from_model(self.ctx.project.model, self.pcb)  # bodies
+        self._fill_table()  # BOM tab
+        self.steps.setPlainText(mf.build_steps_markdown(self.ctx.project.model.name, mf.build_steps(self.ctx.project.model, self.lines, self.pcb)))  # steps tab
+        self.sheet_pick.blockSignals(True)  # avoid re-render per item
+        self.sheet_pick.clear()  # rebuild the sheet list
+        self.sheet_pick.addItem("Exploded assembly")  # always available
+        for it in self.items:  # one manufacturing drawing per body
+            self.sheet_pick.addItem(f"Part: {it.name}")  # sheet entry
+        self.sheet_pick.blockSignals(False)  # back on
+        self._render_sheet()  # drawings tab
+        self._fill_outputs()  # output states
+
+    def _fill_table(self) -> None:  # BOM rows, filtered by source
+        flt = self.source.currentText()  # filter
+        rows = [l for l in self.lines if flt == "All sources" or l.source == flt]  # visible lines
+        self.table.setRowCount(len(rows))  # size
+        for r, l in enumerate(rows):  # each row
+            vals = [str(l.item), str(l.qty), " ".join(l.designators), l.value, l.footprint, l.mpn, l.source,  # cells, part 1
+                    {"new": "▲ new", "changed": "~ changed"}.get(l.changed, "")]  # change mark: shape plus word, never colour alone
+            for c, v in enumerate(vals):  # each cell
+                cell = QTableWidgetItem(v)  # cell
+                if l.changed:  # changed since the last revision
+                    cell.setBackground(QColor("#5a4512"))  # amber tint (the word says it too)
+                self.table.setItem(r, c, cell)  # put it
+        self.table.resizeColumnsToContents()  # fit
+
+    def sheets(self) -> list[mf.Sheet]:  # every drawing sheet
+        name = self.ctx.project.model.name  # project name
+        out = [mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)]  # exploded view first
+        for i, it in enumerate(self.items, start=1):  # one drawing per body
+            out.append(mf.part_drawing(name, it.name, it.size, f"MFG-{i:03d}"))  # three-view drawing
+        return out  # sheets
+
+    def _render_sheet(self) -> None:  # draw the chosen sheet in the preview
+        idx = max(0, self.sheet_pick.currentIndex())  # chosen sheet
+        name = self.ctx.project.model.name  # project name
+        if idx == 0:  # exploded view
+            sheet = mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # build it
+        else:  # a part drawing
+            it = self.items[idx - 1]  # the body
+            sheet = mf.part_drawing(name, it.name, it.size, f"MFG-{idx:03d}")  # build it
+        renderer = QSvgRenderer(QByteArray(mf.sheet_svg(sheet).encode()))  # SVG renderer
+        width = max(600, self.scroll.viewport().width() - 4)  # fit the visible width
+        img = QImage(width, int(width * sheet.height / sheet.width), QImage.Format_RGB32)  # same shape as the sheet
+        img.fill(QColor("white"))  # paper
+        p = QPainter(img)  # draw
+        renderer.render(p)  # render
+        p.end()  # done
+        self.preview.setPixmap(QPixmap.fromImage(img))  # show
+        self.current_sheet = sheet  # remember for tests
+
+    def resizeEvent(self, event) -> None:  # keep the sheet fitted to the window
+        super().resizeEvent(event)  # Qt handling
+        if self.tabs.currentIndex() == 2:  # drawings tab visible
+            self._render_sheet()  # redraw at the new size
+
+    def _on_explode(self, v: int) -> None:  # explode slider moved
+        self.explode_label.setText(f"Explode {v / 10:.1f}")  # show the value
+        if self.sheet_pick.currentIndex() <= 0:  # exploded view shown
+            self._render_sheet()  # redraw
+
+    # ---- outputs -----------------------------------------------------------------------
+    def output_state(self, output: str) -> str:  # "up to date", "out of date" or "not made"
+        if output not in self.ledger.entries:  # never generated
+            return "not made"  # say so
+        return "out of date" if self.ledger.stale(output, self.fingerprint()) else "up to date"  # compare fingerprints
+
+    def _fill_outputs(self) -> None:  # left tree with every output and its state
+        self.tree.clear()  # rebuild
+        marks = {"up to date": "✓", "out of date": "▲", "not made": "○"}  # shape plus word
+        for oid, title, dep in OUTPUTS:  # each output
+            state = self.output_state(oid)  # its state
+            item = QTreeWidgetItem([f"{marks[state]} {title}: {state}"])  # row
+            item.setData(0, Qt.UserRole, oid)  # remember id
+            if state == "out of date":  # amber when its source changed
+                item.setForeground(0, QColor("#F5A524"))  # amber text (the word says it too)
+            self.tree.addTopLevelItem(item)  # add
+
+    def _on_model_changed(self, *_args) -> None:  # project changed somewhere else
+        self._fill_outputs()  # outputs it touches turn amber
+
+    def _on_output_click(self, item: QTreeWidgetItem) -> None:  # show details of one output
+        oid = item.data(0, Qt.UserRole)  # output id
+        entry = next(o for o in OUTPUTS if o[0] == oid)  # its row
+        files = self.ledger.entries.get(oid, {}).get("files", [])  # last files
+        self.selected_output = oid  # remember
+        self.detail.setText(f"{entry[1]}\nDepends on: {entry[2]}\nState: {self.output_state(oid)}\nFiles: " + (", ".join(files) or "none yet"))  # details
+
+    def _export_selected(self) -> None:  # export the output chosen on the left
+        oid = getattr(self, "selected_output", "")  # chosen id
+        if oid:  # something chosen
+            self.export(oid)  # export it
+
+    def export(self, oid: str) -> list[Path]:  # make one output; returns the files written
+        out = self.ctx.project.path(OUT_FOLDER)  # target folder
+        out.mkdir(parents=True, exist_ok=True)  # make it
+        name = self.ctx.project.model.name.replace(" ", "_") or "project"  # file name stem
+        fp = self.fingerprint()  # state used
+        files: list[Path] = []  # written files
+        try:  # report failures, do not crash
+            if oid == "bom_csv":  # BOM
+                f = out / f"{name}_BOM.csv"  # file
+                f.write_text(mf.bom_csv(self.lines), encoding="utf-8")  # write
+                files.append(f)  # keep
+            elif oid == "pnp_csv":  # placement
+                if not self.pcb:  # no board
+                    raise RuntimeError("No board file in this project yet")  # honest
+                f = out / f"{name}_pick_and_place.csv"  # file
+                f.write_text(mf.pick_and_place_csv(self.pcb), encoding="utf-8")  # write
+                files.append(f)  # keep
+            elif oid == "build_md":  # steps
+                f = out / f"{name}_build_instructions.md"  # file
+                f.write_text(self.steps.toPlainText(), encoding="utf-8")  # write
+                files.append(f)  # keep
+            elif oid == "drawings_pdf":  # PDF pack
+                files.append(mf.sheet_pdf(self.sheets(), out / f"{name}_drawings.pdf"))  # write
+            elif oid == "assembly_dxf":  # DXF
+                f = out / f"{name}_exploded.dxf"  # file
+                f.write_text(mf.sheet_dxf(mf.exploded_sheet(self.ctx.project.model.name, self.items, self.lines, self.explode.value() / 10)), encoding="utf-8")  # write
+                files.append(f)  # keep
+            elif oid == "assembly_step":  # STEP bodies
+                files.append(mf.exploded_step(out / f"{name}_assembly.step", self.ctx.project.model.name, self.items, 0.0))  # assembled position
+            elif oid in ("gerber", "board_step"):  # needs kicad-cli
+                cli, board = KiCadCli(), self._board_path()  # tool and board
+                if not board:  # no board
+                    raise RuntimeError("No board file in this project yet")  # honest
+                if not cli.available:  # not installed here
+                    raise RuntimeError("kicad-cli was not found (it ships with the Windows installer). Skipped.")  # honest
+                files.append(cli.gerbers(board, out / "fab") if oid == "gerber" else cli.step(board, out / f"{name}_board.step"))  # run it
+        except Exception as exc:  # any failure
+            self.ctx.report("Warning", f"{oid}: {exc}", self.spec.id)  # Problems dock
+            return []  # nothing written
+        rel = [str(f.relative_to(self.ctx.project.folder)) for f in files]  # project-relative names
+        self.ledger.record(oid, fp, rel)  # remember what it was built from
+        self.ctx.log(f"Documents: wrote {', '.join(rel)}")  # console
+        self._fill_outputs()  # states
+        return files  # written
+
+    def export_all(self) -> dict[str, list[Path]]:  # every output that can be made here
+        return {oid: self.export(oid) for oid, _t, _d in OUTPUTS}  # each one
+
+    def save_revision(self) -> None:  # snapshot the BOM so later changes are marked
+        name = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")  # revision name
+        mf.save_revision(self.ctx.project.path(OUT_FOLDER) / "revisions", name, self.lines)  # write it
+        self.ctx.log(f"Documents: BOM revision {name} saved")  # console
+        self.refresh()  # clear change marks
+
+    def familiar_shortcuts(self) -> dict[str, str]:  # drawing/BOM manager style keys
+        return {"F5": "Update from project", "Ctrl+E": "Export all"}  # layout conventions only
