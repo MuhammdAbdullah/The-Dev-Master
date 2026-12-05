@@ -4,9 +4,38 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 
 ## On real Windows (GitHub Windows runner, no screen)
 
-- Passed there: project model, undo, navigation, assistant previews, KiCad import/export with real `kicad-cli` ERC, Arm GCC firmware builds, the electrical, fluid, PLC, factory, comms, touchscreen, documents and analysis tests, and the headless UI test of every workspace.
-- Failed there and being fixed: the QEMU virtual-board debug tests (QEMU starts but its debug port does not open in time); ngspice simulation and instrument tests (ngspice.dll could not find its own libomp DLL, fix pushed); sigrok-cli decoding (exits with no message, more detail added); the datasheet PDF test (test font missing on Windows, fix pushed).
-- Installer: built in CI with ngspice, Arm GCC/GDB, OpenOCD, QEMU and sigrok-cli bundled, and the packaged app is started headless to open every workspace (smoke test). Nobody has clicked through the installer on a real PC yet. See INSTALL.md.
+- 147 of 152 tests pass on Windows, including ngspice simulation and instruments (after the DLL path fix), real `kicad-cli` ERC, Arm GCC builds, PLC, factory, electrical, fluid, analysis, touchscreen and documents, and the headless UI test of every workspace.
+- Known Windows issues, marked as expected failures with the reason (they still run and will show when fixed):
+  - Virtual STM32 (QEMU): QEMU starts but its GDB port never opens on the runner. Works on Linux. Being investigated (now trying `-display none`).
+  - sigrok-cli 0.7.2 for Windows exits with "DLL not found" on the runner. The built-in UART, I2C and SPI decoders work without it.
+  - The datasheet test makes its PDF with Qt off-screen, which writes text as outlines on Windows. The datasheet reader itself is not affected.
+- Installer: built in CI (about 520 MB) with ngspice 47, Arm GNU Toolchain 15.3 (GCC and GDB), OpenOCD 0.12 (xPack), QEMU and sigrok-cli. The packaged app passed its smoke test (opens every workspace and finds the bundled engines). Published as the `axiom-studio-latest` pre-release. Nobody has clicked through the installer on a real PC yet. See INSTALL.md.
+
+## How close each workspace looks to the tool it follows
+
+Layout, workflow and shortcuts only; no logos, icons or names are copied. "Close" means the main regions are where a user of that tool expects them.
+
+| Workspace | Follows | Status |
+|---|---|---|
+| Mechanical CAD | SolidWorks | Close: command ribbon with tabs, feature tree with planes and filter, grey 3D view with triad and shadow, view toolbar, Model tab, status bar, task pane. Most tools greyed out and tagged Planned (see docs/cad_todo.md). |
+| Circuit simulation | LTspice | Partly: plot over netlist, probes, analyses panel. No drawn schematic editor yet (netlist text). |
+| Firmware and MCU | STM32CubeIDE | Partly: toolbar, editor, Variables, Live expressions, Registers, Breakpoints, Call stack and Serial tabs. Editor is plain text without syntax colouring. |
+| PLC programming | TIA Portal | Partly: ladder networks and tag table. No project tree of devices or hardware config view. |
+| Circuit and PCB | Altium / OrCAD | Needs work: parts and nets are tables; board is a simple outline view. No schematic canvas or PCB editor inside Axiom yet (KiCad editors still to be hosted). |
+| Touchscreen designer | TouchGFX Designer | Partly: screen canvas, widget tree and properties. |
+| Electrical drawing and panel | EPLAN / QElectroTech | Needs work: pages and lists; devices drawn as boxes, no IEC symbols. |
+| Fluid power | Automation Studio / FluidSIM | Needs work: sizing table and plot; no ISO 1219 circuit drawing. |
+| Factory scene | Factory I/O | Partly: 2D scene with parts palette and tag list; no 3D scene. |
+| Analysis | SolidWorks Simulation / Ansys | Partly: study tree, properties, result map. |
+| Signal integrity and EMC | HyperLynx | Partly: net table and quick checks. |
+| Virtual instruments | Bench instruments | Close: scope, multimeter, clamp, generator, supply, logic analyser, insulation tester tabs. |
+| Robotics | RViz / Gazebo | Partly: link tree and 3D scene; no Gazebo view inside Axiom. |
+| Documents and manufacturing | PDM / drawing managers | Partly: BOM, build steps, drawing sheets. |
+| Part builder | Library managers | Partly: values to confirm, pins, footprint preview. |
+| System links and comms | — | Axiom's own design. |
+| Project hub | — | Axiom's own design. |
+
+Shortcut keys per workspace are being built on the `axiom-shortcuts` branch.
 
 ## Works (tested headless)
 
