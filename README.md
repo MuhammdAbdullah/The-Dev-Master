@@ -74,6 +74,13 @@ TouchGFX Designer is free but closed source from ST, so it is not included. Thes
 | [Industrial-Automation/libmodbus](Industrial-Automation/libmodbus) | libmodbus | Modbus RTU and TCP library | https://github.com/stephane/libmodbus | `a9b025d1` | LGPL-2.1-or-later |
 | [Industrial-Automation/pycam](Industrial-Automation/pycam) | PyCAM | Generates G-code toolpaths from 3D models (CAM) | https://github.com/SebKuzminsky/pycam | `55e3129f` | GPL-3.0 |
 
+## Buildings and BIM
+
+| Folder | Program | Use | Upstream source | Snapshot | License |
+|---|---|---|---|---|---|
+| [Buildings-BIM/IfcOpenShell-Bonsai](Buildings-BIM/IfcOpenShell-Bonsai) | IfcOpenShell and Bonsai | IFC/BIM toolkit; Bonsai (in `src/bonsai`) is the full BIM authoring add-on for Blender | https://github.com/IfcOpenShell/IfcOpenShell | `31241cbc` | IfcOpenShell: LGPL-3.0-or-later; Bonsai: GPL-3.0-or-later |
+| [Buildings-BIM/OpenStudio](Buildings-BIM/OpenStudio) | OpenStudio | Building energy modelling SDK built on EnergyPlus | https://github.com/NREL/OpenStudio | `0b4649a9` | BSD-3-Clause style (see LICENSE.md) |
+
 ## Notes
 
 - CalculiX (FEM) is not included: its official site (http://www.dhondt.de) could not be reached when this snapshot was made, and it has no official git repository. Download it from http://www.calculix.de.
