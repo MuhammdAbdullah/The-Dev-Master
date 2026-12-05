@@ -468,7 +468,7 @@ class PanelModel:  # the parts of a machine panel the testers need
                    [Conductor("L1", 250e6), Conductor("L2", 300e6), Conductor("L3", 280e6), Conductor("N", 500e6), Conductor("24V", 1e9)],  # conductors
                    [BondingPath("Main PE bar", 0.5, 10.0), BondingPath("Door strap", 0.6, 6.0), BondingPath("Conveyor frame", 8.0, 2.5),  # bonding
                     BondingPath("Motor M1 frame", 12.0, 2.5)],  # bonding
-                   dc_link_capacitance=470e-6, discharge_resistance=47e3,  # VFD DC link with bleeder
+                   dc_link_capacitance=470e-6, discharge_resistance=3.3e3,  # VFD DC link with bleeder
                    measured_voltages={"L1-L2": 401.0, "L2-L3": 399.0, "L3-L1": 400.0, "L1-N": 231.0},  # nominal readings
                    functions=[FunctionCheck("E-stop drops main contactor K1", "K1 off", "K1 off"),  # function checks
                               FunctionCheck("Guard door open stops conveyor", "conveyor stopped", "conveyor stopped")])  # function checks

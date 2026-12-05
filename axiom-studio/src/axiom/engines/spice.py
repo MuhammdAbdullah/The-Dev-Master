@@ -566,14 +566,14 @@ class NgspiceShared:  # ngspice loaded in this process through ctypes (used insi
         if self._exited:  # library asked to quit earlier
             raise SimulationError("ngspice stopped; restarting the engine is needed.")  # caller restarts the host
         start = time.perf_counter()  # timer
-        self._out.clear()  # fresh log
         self.lib.ngSpice_Command(b"destroy all")  # drop old results
         self.lib.ngSpice_Command(b"remcirc")  # drop the old circuit
+        self._out.clear()  # fresh log (without the clean-up messages)
         lines = [l for l in netlist.split("\n") if l.strip()] or ["* empty"]  # non-empty lines
         arr = (ctypes.c_char_p * (len(lines) + 1))(*[l.encode() for l in lines], None)  # char* array ending in NULL
         status = self.lib.ngSpice_Circ(arr)  # load the circuit
         log = "".join(l + "\n" for l in self._out)  # engine output so far
-        if status != 0 or re.search(r"stderr Error|Error on line|circuit not parsed", log, re.IGNORECASE):  # rejected
+        if status != 0 or re.search(r"stderr Error|Error on line|circuit not parsed|not a valid .* ignored!", log, re.IGNORECASE):  # rejected (an ignored line silently changes the circuit)
             raise SimulationError("ngspice could not read the circuit. See the Console for the line it rejected.", log)  # honest error
         self.lib.ngSpice_Command(b"run")  # run every analysis (in this thread)
         log = "".join(l + "\n" for l in self._out)  # full output
@@ -723,6 +723,8 @@ def _run_cli(cmd: list[str], netlist: str, workdir: Path, engine: str, backend: 
     log = (proc.stdout or "") + (proc.stderr or "")  # engine output
     if not raw.exists() or raw.stat().st_size == 0:  # no results written
         raise SimulationError(f"{engine} produced no results (exit code {proc.returncode}). See the Console.", log)  # honest error
+    if re.search(r"not a valid .* ignored!|Error on line", log, re.IGNORECASE):  # engine skipped a circuit line
+        raise SimulationError(f"{engine} rejected a circuit line. See the Console for the line.", log)  # honest error
     plots = parse_raw(raw.read_bytes())  # read the raw file
     shutil.rmtree(tmp, ignore_errors=True)  # tidy up
     if not plots:  # empty
