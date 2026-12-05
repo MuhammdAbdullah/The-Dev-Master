@@ -267,5 +267,3 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         self.ctx.log(f"Documents: BOM revision {name} saved")  # console
         self.refresh()  # clear change marks
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # drawing/BOM manager style keys
-        return {"F5": "Update from project", "Ctrl+E": "Export all"}  # layout conventions only

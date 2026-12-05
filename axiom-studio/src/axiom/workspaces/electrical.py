@@ -460,5 +460,3 @@ class Workspace(WorkspaceWidget):  # the Electrical drawing and panel workspace
                     self.refresh()  # redraw
                     break  # done
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Familiar preset (layout and keys only)
-        return {"Insert device": "Ctrl+Shift+D", "Number wires": "Ctrl+Shift+N", "Next page": "PgDown", "Previous page": "PgUp", "Check": "Ctrl+Shift+C"}  # common panel-CAD keys

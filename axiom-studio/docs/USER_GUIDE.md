@@ -16,7 +16,7 @@ The installer includes ngspice, the Arm GCC compiler and GDB debugger, OpenOCD, 
 
 ## 2. First steps
 
-1. **Settings** (gear at the bottom of the left strip, or Ctrl+,). Check the **Engines** list to see what was found. Pick your mode: **Pro** (dense, keyboard first), **Field** (larger controls) or **Learn** (for students). Pick light or dark theme.
+1. **Settings** (gear at the bottom of the left strip, or Ctrl+,). Check the **Engines** list to see what was found. Pick your mode: **Pro** (dense, keyboard first), **Field** (larger controls) or **Learn** (for students). Pick light or dark theme. By default each workspace uses a theme close to the tool it follows (for example light grey for CAD, dark for PCB); Settings can switch that off for one theme everywhere.
 2. **AI key (optional).** Paste your own Anthropic API key in Settings to use the assistant. It is kept in Windows Credential Manager, never in project files. Set a monthly cost limit there too.
 3. **New project** (Ctrl+N) makes a project folder. **Open** (Ctrl+O) and **Save** (Ctrl+S) work as usual.
 4. **Move around.** The slim strip on the left shows the hub, the workspace you are in, related workspaces and recent ones. **All** shows every workspace. You can also press Ctrl+Tab (switcher, type to filter), Ctrl+1 to Ctrl+9 (first nine workspaces), Ctrl+M (map of how workspaces connect), Ctrl+K (search), Alt+Left and Alt+Right (back and forward).

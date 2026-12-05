@@ -16,7 +16,7 @@ from ..core.model import Link, Part, Signal  # shared model records
 from ..engines import factory_sim as fs  # factory scene
 from ..engines import modbus  # Modbus
 from ..engines.plc_project import PLC_FILE, PlcProject, PouSource, Tag, Task  # PLC project
-from ..engines.plc_runtime import PlcRuntime  # simulator
+from ..engines.plc_runtime import PlcRuntime, RealTimePacer  # simulator and real-time pacing
 
 SCENE_FILE = "factory/scene.axiom.json"  # where the scene lives in the project folder
 
@@ -34,6 +34,9 @@ FC1_TAGS = [  # the FC-1 tag table
     ("Arm_Busy", "BOOL", "%IX1.1", "Robot arm moving", ""),  # arm busy
     ("Arm_Done", "BOOL", "%IX1.2", "Robot arm finished a cycle", ""),  # arm done
     ("MOTOR_RPM", "INT", "%IW0", "Conveyor motor speed from the driver (Modbus RTU)", ""),  # feedback
+    ("CV1_Count", "INT", "%IW1", "Belt encoder on CV1, 100 pulses per metre (wraps at 32767)", ""),  # encoder
+    ("Vision_Code", "INT", "%IW2", "Vision sensor at the infeed: 0 none, 1 plastic, 2 metal", ""),  # vision
+    ("Box_Grams", "INT", "%IW3", "Scale under the end stop: grams on the plate", ""),  # scale
     ("MOTOR_EN", "BOOL", "%QX0.0", "Conveyor motor enable to driver X2 (24 V)", ""),  # enable
     ("Feeder_On", "BOOL", "%QX0.1", "Box feeder enable", ""),  # feeder
     ("PU_Extend", "BOOL", "%QX0.2", "Pusher valve solenoid", ""),  # valve
@@ -123,6 +126,9 @@ def build_fc1_scene() -> fs.Scene:  # the FC-1 cell layout (metres; placeholder 
     s.add(fs.Pusher("PU1", 3.0, 0.35, stroke=0.9, plate=0.3, direction=-1, speed=0.6, extend_tag="PU_Extend", extended_tag="PU_Ext", retracted_tag="PU_Ret"))  # pusher
     s.add(fs.Bin("Reject", 3.0, -0.75, w=0.6, h=1.0))  # reject bin beside the belt
     s.add(fs.PhotoEye("PE_End", 4.9, 0.0, tag="PE_End"))  # end eye
+    s.add(fs.Encoder("ENC1", 0.1, -0.3, conveyor="CV1", ppm=100.0, tag="CV1_Count"))  # belt encoder
+    s.add(fs.VisionSensor("CAM1", 1.4, 0.0, tag="Vision_Code"))  # vision sensor at the infeed
+    s.add(fs.Scale("SC1", 4.85, 0.0, w=0.3, h=0.5, tag="Box_Grams"))  # scale under the end stop
     s.add(fs.RobotArm("Arm", 5.4, 0.6, pick_x=4.9, pick_y=0.0, place_x=6.2, place_y=0.6, start_tag="Arm_Start", busy_tag="Arm_Busy", done_tag="Arm_Done"))  # arm
     s.add(fs.Bin("Out", 6.2, 0.6, w=0.6, h=0.6))  # good parts bin
     s.add(fs.LightTower("Stack", 0.0, 1.0, red_tag="Lamp_Red", amber_tag="Lamp_Amber", green_tag="Lamp_Green"))  # stack light
@@ -242,6 +248,8 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.opcua = None  # OPC UA server
         self.listeners: list = []  # callables() when files reload
         self.animating = False  # True while the factory view drives the simulated clock
+        self.pacer: RealTimePacer | None = None  # wall-clock pacing of the co-simulation (None = not paced)
+        self.speed = 1.0  # 1.0 real time, 0.5 slower, 2.0 faster, 0 = as fast as possible
         self.reload()  # read files
 
     def reload(self) -> None:  # read the PLC and scene files
@@ -268,11 +276,27 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.driver = MotorDriverModel()  # driver on RS-485
         extra = [self.driver, self._comms_tick]  # per-tick extras
         self.cosim = fs.CoSim(self.scene, self.runtime, extra)  # link
+        self.pacer = RealTimePacer(self.cosim.tick, self.runtime.base_ms, self.speed or 1.0) if self.speed else None  # real-time pacing
         return result  # success
+
+    def advance(self, wall_s: float) -> int:  # move the co-simulation on: paced to the wall clock, or wall_s of simulated time when not paced
+        if self.cosim is None:  # not running
+            return 0  # nothing
+        if self.pacer is not None:  # real-time mode
+            return self.pacer.pump()  # every tick due by now
+        before = self.runtime.scans  # scans so far
+        self.cosim.run(max(wall_s, 0.5))  # fast mode: at least half a simulated second per frame
+        return self.runtime.scans - before  # scans run
+
+    def set_speed(self, speed: float) -> None:  # change the pacing while running (0 = fast)
+        self.speed = speed  # remember
+        if self.cosim is not None:  # running: new pacer from now
+            self.pacer = RealTimePacer(self.cosim.tick, self.runtime.base_ms, speed) if speed else None  # restart pacing
 
     def stop_cosim(self) -> None:  # stop everything
         self.runtime.stop()  # PLC to STOP
         self.cosim = None  # unlink
+        self.pacer = None  # no pacing
 
     def _comms_tick(self, cosim: fs.CoSim, dt: float) -> None:  # keep comms servers in step with the PLC
         if self.modbus_bridge is not None:  # HMI link on

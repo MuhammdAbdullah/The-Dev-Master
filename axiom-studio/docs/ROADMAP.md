@@ -19,11 +19,11 @@ These block real-world testing. Nothing on this list can be done from the cloud.
 | 7 | **FC-1 details**: conveyor length, robot arm type, PLC for the real test | Template accuracy | Step 9 |
 | 8 | **Your graphics card and CPU** (32 GB RAM noted; "3090 8 GB" needs checking, a real RTX 3090 has 24 GB) | Performance targets | Step 10 |
 | 9 | **Which fieldbuses** after Modbus, OPC UA and IO-Link (EtherCAT, PROFINET, CANopen?) | Scope of System links | Later |
-| 10 | **Merge the open pull requests** #6, #7, #8, #9 when you are happy (or tell us to) | They are tested on their branches but not in the main build | Step 1 |
+| 10 | **Review the docs pull request** #10 | Keeps these pages in the main build | — |
 
 ## Order of work
 
-1. **Merge the finished branches.** PRs #6 (hardware bench), #7 (factory 3D, OpenPLC download, board PLC, Hardware Link), #8 (assistant tools), #9 (shortcuts) into `axiom-studio`; re-run Linux and Windows CI; rebuild the installer.
+1. **Check the merged build.** PRs #6 to #9 and per-workspace themes are now in `axiom-studio`; confirm Linux and Windows CI pass and the installer rebuilds.
 2. **Windows on a real screen.** Fix what you report from step "Try the installer". Fix the QEMU debug port and sigrok-cli DLL on Windows. Test the 16 GB memory cap (Job Object) on Windows.
 3. **Real board.** First flash and debug over USB with your probe; live watch, pins and serial monitor on the real board; then motor test with your motors and drivers.
 4. **One installer, nothing else to install.** Bundle KiCad, FreeCAD, CalculiX, Elmer, OpenFOAM, SU2, openEMS, FastHenry2, Hopsan, MatIEC, OpenPLC runtime, Renode, SDCC, Xyce and ROS 2 / Gazebo / MoveIt 2 (thread `axiom-packaging`), and get each one running inside Axiom (thread `axiom-solvers`).
@@ -38,7 +38,7 @@ These block real-world testing. Nothing on this list can be done from the cloud.
    - PLC: device tree and hardware configuration view.
 8. **Co-simulation Run button.** One clock for SPICE, virtual MCU, PLC, fluid, factory and HMI; Device Bridge for every part, one at a time.
 9. **Acceptance projects end to end.** RB-1: real board, ROS 2 and Gazebo running from Axiom, Nav2 to a goal, line following. FC-1: real PLC, real motor driver, MoveIt 2 arm, operator touchscreen.
-10. **Polish.** Per-workspace themes (asked for, not built), Learn mode lessons, Field mode large controls, performance on your PC, remaining Documents outputs (XLSX, wiring pack, firmware release, test report), Part builder OCR, Renode and Gazebo models.
+10. **Polish.** Learn mode lessons, Field mode large controls, performance on your PC, remaining Documents outputs (XLSX, wiring pack, firmware release, test report), Part builder OCR, Renode and Gazebo models.
 
 ## Items carried from each workspace
 
@@ -53,7 +53,7 @@ These block real-world testing. Nothing on this list can be done from the cloud.
 | Electrical | IEC symbols, mouse drawing, PDF, real device 3D models |
 | PLC | Real PLC; device tree; retentive memory; IL backward jumps; SFC macro steps |
 | Fluid power | Hopsan run; ISO 1219 drawing; PLC co-simulation |
-| Factory scene | Merge 3D view (PR #7); FreeCAD macro run |
+| Factory scene | Real 3D models instead of stand-ins; FreeCAD macro run |
 | System links | open62541 and libmodbus; OPC UA security; more fieldbuses |
 | Mechanical CAD | 35 planned tools (see `cad_todo.md`); FreeCAD hosting |
 | Analysis | Elmer and SU2 runs; face picking in 3D; assemblies and contact; modal, buckling, fatigue |

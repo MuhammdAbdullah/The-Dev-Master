@@ -11,12 +11,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,  # widgets
 from ..core.settings import mask_key  # safe key display
 from ..engines.discovery import discover_engines  # which engines are installed
 from .context import AppContext  # shared state
+from .shortcuts_ui import ShortcutEditor  # keyboard shortcut editor
 
 
 class SettingsPage(QWidget):  # the Settings screen
     """Edits AppContext.settings; emits applied() after saving."""  # class purpose
 
     applied = QtSignal()  # tells the main window to re-theme and refresh
+    shortcuts_changed = QtSignal()  # a key was changed in the shortcut editor
 
     def __init__(self, ctx: AppContext) -> None:  # build the screen
         super().__init__()  # Qt widget setup
@@ -40,6 +42,9 @@ class SettingsPage(QWidget):  # the Settings screen
         self.theme.addItems(["dark", "light"])  # choices
         self.theme.setCurrentText(s.theme)  # current value
         f.addRow("Theme", self.theme)  # row
+        self.workspace_themes = QCheckBox("Familiar colours per workspace (PCB dark, CAD light grey, PLC light...); off uses the theme above everywhere")  # per-workspace themes
+        self.workspace_themes.setChecked(getattr(s, "workspace_themes", True))  # current value
+        f.addRow("Workspace themes", self.workspace_themes)  # row
         self.mode = QComboBox()  # user mode picker
         self.mode.addItems(["pro", "field", "learn"])  # engineer, electrician, student
         self.mode.setCurrentText(s.mode)  # current value
@@ -110,6 +115,9 @@ class SettingsPage(QWidget):  # the Settings screen
             f.addRow(info.title, QLabel(info.path or "not found"))  # name and path
         layout.addWidget(eng)  # add group
 
+        self.shortcut_editor = ShortcutEditor(ctx.shortcuts, self.shortcuts_changed.emit)  # per-workspace keys, clash check, cheat sheet
+        layout.addWidget(self.shortcut_editor)  # add group
+
         save = QPushButton("Save settings")  # main action
         save.setObjectName("Primary")  # primary style
         save.clicked.connect(self.save)  # wire it
@@ -132,6 +140,7 @@ class SettingsPage(QWidget):  # the Settings screen
     def save(self) -> None:  # copy fields into settings and write them
         s = self.ctx.settings  # short name
         s.theme = self.theme.currentText()  # theme
+        s.workspace_themes = self.workspace_themes.isChecked()  # per-workspace themes
         s.mode = self.mode.currentText()  # mode
         s.layout_preset = self.preset.currentText()  # preset
         s.reduce_motion = self.reduce_motion.isChecked()  # motion
@@ -141,6 +150,7 @@ class SettingsPage(QWidget):  # the Settings screen
         s.ai_monthly_limit_usd = self.limit.value()  # limit
         s.ram_limit_gb = self.ram.value()  # RAM cap
         s.solver_ram_gb = min(self.solver_ram.value(), self.ram.value())  # solver share cannot exceed the cap
+        s.shortcut_overrides = self.ctx.shortcuts.overrides()  # changed keys only
         s.save()  # write settings.json (no key inside)
         self.ctx.log("Settings saved")  # console note
         self.applied.emit()  # tell the main window

@@ -1,11 +1,11 @@
-# Runs Axiom Studio's tests on a real Windows machine (and Linux) for every push that touches axiom-studio/
+# Runs Axiom Studio's tests on a real Windows machine (and Linux) for pull requests and pushes to the axiom-studio branch
 name: Axiom Studio tests
 # When to run
 on:
   # Pushes to the Axiom Studio branches
   push:
-    # Only these branches
-    branches: [axiom-studio, "axiom-*"]
+    # Only the main build branch (feature branches are tested by their pull request, which keeps e-mails down)
+    branches: [axiom-studio]
     # Only when the app changes
     paths: ["axiom-studio/**", ".github/workflows/axiom-studio.yml"]
   # Pull requests into the Axiom Studio branch
@@ -14,6 +14,14 @@ on:
     branches: [axiom-studio, main]
     # Only when the app changes
     paths: ["axiom-studio/**"]
+  # Run by hand from the Actions tab (also builds the installer)
+  workflow_dispatch:
+# One run per branch or pull request at a time: a newer push cancels the older run
+concurrency:
+  # Group by workflow and ref
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Cancel the superseded run
+  cancel-in-progress: true
 # Read-only token is enough
 permissions:
   # Read the repository
@@ -111,6 +119,8 @@ jobs:
         run: python -m pytest -q -rs
   # Windows installer with bundled engines (built even if a test fails, so there is always a download; the test results say what works)
   package:
+    # Only for pushes to axiom-studio or a manual run (not for every pull request)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/axiom-studio')
     # Windows runner
     runs-on: windows-latest
     # Allowed to publish the release on the axiom-studio branch
@@ -190,7 +200,7 @@ jobs:
       # Replace the "axiom-studio-latest" pre-release with this build (axiom-studio branch only)
       - name: Publish release
         # Only for pushes to the main build branch
-        if: github.event_name == 'push' && github.ref == 'refs/heads/axiom-studio'
+        if: github.ref == 'refs/heads/axiom-studio'
         # gh uses the job token
         env:
           # Write access from the job permissions
