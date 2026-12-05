@@ -177,3 +177,24 @@ def test_cad_ribbon_marks_planned_tools_and_roadmap(window):  # unfinished CAD t
     assert page.roadmap.topLevelItemCount() >= 5  # roadmap groups shown
     doc = Path(__file__).resolve().parents[1] / "docs" / "cad_todo.md"  # checklist file
     assert doc.read_text(encoding="utf-8") == rm.to_markdown()  # file matches the panel
+
+
+def test_cad_sketch_dimension_and_extrude(window):  # Sketch tab -> rectangle -> smart dimension -> extrude -> new body and tree rows
+    window.open_workspace("cad")  # Mechanical CAD
+    page = window.pages["cad"]  # its page
+    page.tool_buttons["Sketch"].click()  # new sketch
+    assert page.view_stack.currentIndex() == 1  # sketch canvas shown
+    page.tool_buttons["Rectangle"].click()  # rectangle tool
+    page.sketch_view.click_mm(0, 0)  # first corner
+    rect = page.sketch_view.click_mm(30, 20)  # opposite corner
+    assert rect and rect.kind == "rect"  # rectangle made
+    page.dim_value.setValue(50)  # smart dimension: width 50
+    page.apply_dimension()  # apply
+    assert abs(rect.c) == 50  # width driven
+    bodies = len(page.view.bodies)  # bodies before
+    page.depth.setValue(8)  # depth
+    page.extrude_sketch()  # extrude
+    assert page.view_stack.currentIndex() == 0 and len(page.view.bodies) == bodies + 1  # back to 3D with a new body
+    rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree rows
+    assert any(r.startswith("Extrude 1 (8 mm)") for r in rows)  # feature listed
+    assert page.run_command("fillet") == "planned" and page.run_command("Exit sketch") == "ran"  # command search

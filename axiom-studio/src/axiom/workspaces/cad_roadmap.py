@@ -15,45 +15,72 @@ class RoadmapItem:  # one capability
     note: str  # what exactly works or what is missing
 
 
-ROADMAP: list[RoadmapItem] = [  # in the order shown
-    RoadmapItem("Part modelling", "Parametric part from dimensions", PARTIAL, "Only the RB-1 chassis with a fixed set of parameters; Rebuild works."),  # chassis
-    RoadmapItem("Part modelling", "Extrude and extruded cut from your own sketch", PLANNED, "Needs the sketcher first (FreeCAD PartDesign Pad and Pocket)."),  # extrude
-    RoadmapItem("Part modelling", "Revolve, sweep, loft", PLANNED, "FreeCAD PartDesign Revolution, AdditivePipe, AdditiveLoft."),  # revolve
-    RoadmapItem("Part modelling", "Hole tool (tapped, counterbore, countersink)", PLANNED, "FreeCAD PartDesign Hole; board holes in the chassis are plain drilled holes today."),  # hole
-    RoadmapItem("Part modelling", "Fillet and chamfer", PLANNED, "FreeCAD PartDesign Fillet and Chamfer."),  # fillet
-    RoadmapItem("Part modelling", "Linear and circular patterns, mirror", PLANNED, "FreeCAD PartDesign patterns."),  # patterns
-    RoadmapItem("Part modelling", "Shell, rib, draft", PLANNED, "FreeCAD PartDesign Thickness, Rib (via Pad), Draft."),  # shell
-    RoadmapItem("Part modelling", "Reference planes, axes and points", PLANNED, "Default planes and origin are listed in the tree but cannot be selected or added to yet."),  # reference geometry
-    RoadmapItem("Part modelling", "Feature tree editing (rollback, reorder, suppress)", PLANNED, "The tree lists the chassis features; it cannot edit them yet."),  # tree editing
-    RoadmapItem("Part modelling", "Equations and global variables", PARTIAL, "Chassis parameters act as variables; no equations between them yet."),  # equations
-    RoadmapItem("Part modelling", "Materials and mass properties", DONE, "Material picker, volume, mass, centre of mass and inertia from OpenCASCADE."),  # mass
-    RoadmapItem("Part modelling", "Configurations (variants of one part)", PLANNED, "Not started."),  # configurations
-    RoadmapItem("Part modelling", "Sheet metal", PLANNED, "FreeCAD SheetMetal workbench (bends, flat pattern)."),  # sheet metal
-    RoadmapItem("Part modelling", "Weldments and structural members", PLANNED, "FreeCAD frame tools."),  # weldments
-    RoadmapItem("Part modelling", "Surfaces", PLANNED, "Not started."),  # surfaces
-    RoadmapItem("Sketch", "2D sketcher (line, rectangle, circle, arc, spline)", PLANNED, "FreeCAD Sketcher hosted inside Axiom."),  # sketcher
-    RoadmapItem("Sketch", "Dimensions and constraints (relations)", PLANNED, "FreeCAD Sketcher solver."),  # constraints
-    RoadmapItem("Sketch", "Trim, extend, offset, mirror entities", PLANNED, "FreeCAD Sketcher tools."),  # sketch tools
-    RoadmapItem("Assembly", "Place the PCB on the chassis", PARTIAL, "Board outline on 8 mm standoffs; no components on the board in 3D yet."),  # pcb
-    RoadmapItem("Assembly", "Check PCB mounting holes against the board", DONE, "Warns when the hole pitch does not fit the board outline."),  # holes
-    RoadmapItem("Assembly", "Insert components", PLANNED, "Only the chassis and the PCB exist today."),  # insert
-    RoadmapItem("Assembly", "Mates (coincident, concentric, distance, angle)", PLANNED, "FreeCAD Assembly workbench solver."),  # mates
-    RoadmapItem("Assembly", "Interference and clearance check", PLANNED, "OpenCASCADE boolean common."),  # interference
-    RoadmapItem("Assembly", "Motion study", PLANNED, "Robot motion is in the Robotics workspace (Gazebo); no CAD motion study yet."),  # motion
-    RoadmapItem("Evaluate", "Measure distances and angles", PLANNED, "Needs face and edge picking in the 3D view."),  # measure
-    RoadmapItem("Evaluate", "Section view", PLANNED, "Needs a clipping plane in the 3D view."),  # section
-    RoadmapItem("Evaluate", "Send mass properties to the robot model", DONE, "Updates base_link mass, centre of mass, inertia and mesh."),  # robot
-    RoadmapItem("Evaluate", "Stress and thermal study of the part", PARTIAL, "Analysis workspace runs CalculiX on simple shapes, not on this part yet."),  # simulation
-    RoadmapItem("Drawing", "Standard three views with overall dimensions", PARTIAL, "Documents and manufacturing workspace; drawn from bounding boxes."),  # three views
-    RoadmapItem("Drawing", "Real edges, hidden lines, section and detail views", PLANNED, "FreeCAD TechDraw."),  # techdraw
-    RoadmapItem("Drawing", "Model dimensions, tolerances and GD&T", PLANNED, "FreeCAD TechDraw dimensions."),  # dims
-    RoadmapItem("Drawing", "Exploded view with balloons and parts list", PARTIAL, "Bodies are drawn as boxes."),  # exploded
-    RoadmapItem("Drawing", "Export PDF, DXF and SVG", DONE, "From the Documents and manufacturing workspace."),  # export
-    RoadmapItem("View and files", "Shaded 3D view with orbit, zoom, standard views", DONE, "Axiom's own simple viewer."),  # view
-    RoadmapItem("View and files", "Pick faces and edges, hide and show bodies, appearances", PLANNED, "Comes with hosting FreeCAD's 3D view."),  # picking
-    RoadmapItem("View and files", "STEP and STL export", DONE, "Written by OpenCASCADE."),  # export
-    RoadmapItem("View and files", "Open STEP files from other tools", PARTIAL, "Read for mass properties; not shown or editable as features."),  # import
-    RoadmapItem("View and files", "Design library and toolbox (fasteners, bearings)", PLANNED, "Not started."),  # library
+ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people use them
+    RoadmapItem('Sketch', 'Line, rectangle, circle', PARTIAL, 'Axiom sketcher on the Top plane with grid and end-point snapping; other planes and FreeCAD Sketcher hosting later.'),  # line, rectangle, circle
+    RoadmapItem('Sketch', 'Smart dimension', PARTIAL, 'Select an entity and type its size; sizes are shown on every entity. Not yet stored as driving constraints.'),  # smart dimension
+    RoadmapItem('Sketch', 'Relations (horizontal, vertical, coincident, equal, tangent)', PLANNED, "Needs a constraint solver (FreeCAD's planegcs)."),  # relations
+    RoadmapItem('Sketch', 'Arc and spline', PLANNED, ''),  # arc and spline
+    RoadmapItem('Sketch', 'Trim, extend, offset, mirror entities', PLANNED, ''),  # trim, extend, offset, mirror entities
+    RoadmapItem('Part modelling', 'Parametric part from dimensions', PARTIAL, 'Only the RB-1 chassis with a fixed set of parameters; Rebuild works.'),  # parametric part from dimensions
+    RoadmapItem('Part modelling', 'Extrude and extruded cut from your own sketch', PARTIAL, 'Extrude works as a new body from closed outlines; extruded cut and merging with other bodies are planned.'),  # extrude and extruded cut from your own sketch
+    RoadmapItem('Part modelling', 'Fillet and chamfer', PLANNED, 'OpenCASCADE fillet and chamfer.'),  # fillet and chamfer
+    RoadmapItem('Part modelling', 'Hole tool (tapped, counterbore, countersink)', PLANNED, 'Board holes in the chassis are plain drilled holes today.'),  # hole tool
+    RoadmapItem('Part modelling', 'Linear and circular patterns, mirror', PLANNED, ''),  # linear and circular patterns, mirror
+    RoadmapItem('Part modelling', 'Revolve, sweep, loft', PLANNED, ''),  # revolve, sweep, loft
+    RoadmapItem('Part modelling', 'Shell, rib, draft', PLANNED, ''),  # shell, rib, draft
+    RoadmapItem('Part modelling', 'Reference planes, axes and points', PLANNED, 'Default planes and origin are listed in the tree but cannot be picked yet.'),  # reference planes, axes and points
+    RoadmapItem('Part modelling', 'Materials and mass properties', DONE, 'Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.'),  # materials and mass properties
+    RoadmapItem('Part modelling', 'Equations and global variables', PARTIAL, 'Chassis parameters act as variables; no equations between them yet.'),  # equations and global variables
+    RoadmapItem('Part modelling', 'Configurations (variants of one part)', PLANNED, ''),  # configurations
+    RoadmapItem('Interface', 'Command ribbon, feature tree, task pane, status bar', DONE, 'Familiar layout; unfinished tools greyed out and tagged Planned.'),  # command ribbon, feature tree, task pane, status bar
+    RoadmapItem('Interface', 'Command search box', DONE, 'Type a command name in the ribbon search; planned commands say so.'),  # command search box
+    RoadmapItem('Interface', 'Right-click shortcut menu in the 3D view', PARTIAL, 'Views, display style and fit work; other entries planned.'),  # right-click shortcut menu in the 3d view
+    RoadmapItem('Interface', 'Mouse-gesture wheel', PLANNED, 'Right-drag gesture menu.'),  # mouse-gesture wheel
+    RoadmapItem('Interface', 'Rollback bar', PLANNED, 'Drag to edit earlier features.'),  # rollback bar
+    RoadmapItem('Interface', 'Rebuild errors list', PARTIAL, 'Rebuild errors go to the Problems tab; no per-feature list yet.'),  # rebuild errors list
+    RoadmapItem('Interface', 'Version history with compare', PLANNED, 'Project history folder exists; no CAD compare view yet.'),  # version history with compare
+    RoadmapItem('View', 'Shaded 3D view with orbit, zoom, standard views', DONE, "Axiom's own simple viewer."),  # shaded 3d view with orbit, zoom, standard views
+    RoadmapItem('View', 'Display styles (shaded, wireframe)', DONE, 'Shaded with edges and hidden-lines-removed are planned.'),  # display styles
+    RoadmapItem('View', 'Section view', PLANNED, 'Needs a clipping plane in the 3D view.'),  # section view
+    RoadmapItem('View', 'Perspective and orthographic', PARTIAL, 'Orthographic only.'),  # perspective and orthographic
+    RoadmapItem('View', 'Camera and lighting presets', PLANNED, ''),  # camera and lighting presets
+    RoadmapItem('View', 'Pick faces and edges, hide and show bodies', PLANNED, ''),  # pick faces and edges, hide and show bodies
+    RoadmapItem('Assembly', 'Place the PCB on the chassis', PARTIAL, 'Board outline on 8 mm standoffs; components not shown in 3D yet.'),  # place the pcb on the chassis
+    RoadmapItem('Assembly', 'Check PCB mounting holes against the board', DONE, 'Warns when the hole pitch does not fit the board.'),  # check pcb mounting holes against the board
+    RoadmapItem('Assembly', 'Insert components', PLANNED, ''),  # insert components
+    RoadmapItem('Assembly', 'Mates (coincident, concentric, distance, angle)', PLANNED, 'FreeCAD Assembly solver.'),  # mates
+    RoadmapItem('Assembly', 'Exploded view', PARTIAL, 'Exploded drawing with an explode slider; no step-by-step explode editor yet.'),  # exploded view
+    RoadmapItem('Assembly', 'Interference and clearance check', PLANNED, ''),  # interference and clearance check
+    RoadmapItem('Assembly', 'Fasteners library (screws, nuts, standoffs)', PLANNED, ''),  # fasteners library
+    RoadmapItem('Assembly', 'Motion study timeline', PLANNED, 'Robot motion runs in the Robotics workspace (Gazebo).'),  # motion study timeline
+    RoadmapItem('Drawing', 'Standard three views', PARTIAL, 'Drawn from bounding boxes.'),  # standard three views
+    RoadmapItem('Drawing', 'Dimensions', PARTIAL, 'Overall sizes only.'),  # dimensions
+    RoadmapItem('Drawing', 'Title block and sheet formats (ISO, ANSI)', PARTIAL, 'ISO-style A3 frame and title block; ANSI formats planned.'),  # title block and sheet formats
+    RoadmapItem('Drawing', 'Balloons and BOM table', PARTIAL, 'On the exploded view.'),  # balloons and bom table
+    RoadmapItem('Drawing', 'Section and detail views', PLANNED, 'FreeCAD TechDraw.'),  # section and detail views
+    RoadmapItem('Drawing', 'GD&T symbols and tolerances', PLANNED, ''),  # gd&t symbols and tolerances
+    RoadmapItem('Drawing', 'Export PDF, DXF and SVG', DONE, 'From Documents and manufacturing.'),  # export pdf, dxf and svg
+    RoadmapItem('Evaluate', 'Mass properties', DONE, ''),  # mass properties
+    RoadmapItem('Evaluate', 'Measure distances and angles', PLANNED, 'Needs picking in the 3D view.'),  # measure distances and angles
+    RoadmapItem('Evaluate', 'Interference detection', PLANNED, ''),  # interference detection
+    RoadmapItem('Evaluate', 'Curvature display', PLANNED, ''),  # curvature display
+    RoadmapItem('Side panels', 'Roadmap', DONE, 'This list.'),  # roadmap
+    RoadmapItem('Side panels', 'File explorer (project CAD files)', DONE, "Lists the project's cad folder."),  # file explorer
+    RoadmapItem('Side panels', 'Design library', PLANNED, ''),  # design library
+    RoadmapItem('Side panels', 'Appearances', PLANNED, ''),  # appearances
+    RoadmapItem('Side panels', 'Custom properties', PLANNED, ''),  # custom properties
+    RoadmapItem('Side panels', 'Simulation advisor', PLANNED, ''),  # simulation advisor
+    RoadmapItem('Axiom links', 'Send mass properties to the robot (URDF link)', DONE, 'Updates base_link mass, inertia and mesh.'),  # send mass properties to the robot
+    RoadmapItem('Axiom links', 'Send to Analysis', PARTIAL, 'Opens Analysis; studies run on simple shapes, not this part yet.'),  # send to analysis
+    RoadmapItem('Axiom links', 'Send to Documents (drawings, BOM)', DONE, 'Opens the drawing sheets.'),  # send to documents
+    RoadmapItem('Axiom links', 'PCB enclosure fit', PARTIAL, 'Checks mounting holes against the board outline.'),  # pcb enclosure fit
+    RoadmapItem('Specialist tools', 'Sheet metal', PLANNED, 'FreeCAD SheetMetal workbench.'),  # sheet metal
+    RoadmapItem('Specialist tools', 'Weldments and structural members', PLANNED, ''),  # weldments and structural members
+    RoadmapItem('Specialist tools', 'Surfaces', PLANNED, ''),  # surfaces
+    RoadmapItem('Specialist tools', 'Mold tools', PLANNED, ''),  # mold tools
+    RoadmapItem('Specialist tools', 'Direct editing (move face, delete face)', PLANNED, ''),  # direct editing
+    RoadmapItem('Files', 'STEP and STL export', DONE, 'Written by OpenCASCADE.'),  # step and stl export
+    RoadmapItem('Files', 'Open STEP files from other tools', PARTIAL, 'Read for mass properties; not shown or editable as features.'),  # open step files from other tools
 ]  # end of roadmap
 
 LABEL = {DONE: "Works", PARTIAL: "Partly", PLANNED: "Planned"}  # words shown to the user
@@ -62,7 +89,7 @@ MARK = {DONE: "[x]", PARTIAL: "[~]", PLANNED: "[ ]"}  # markdown checkbox per st
 
 def to_markdown() -> str:  # the checklist file docs/cad_todo.md
     lines = ["# Mechanical CAD: to-do list", "",  # title
-             "Compared with a full parametric CAD tool such as SolidWorks. Generated from `src/axiom/workspaces/cad_roadmap.py`, which also drives the Roadmap panel in the CAD workspace. `[x]` works, `[~]` partly works, `[ ]` planned.", ""]  # intro
+             "Compared with a full parametric CAD tool such as SolidWorks. Groups and items are ordered by how often people use them. Generated from `src/axiom/workspaces/cad_roadmap.py`, which also drives the Roadmap panel in the CAD workspace. `[x]` works, `[~]` partly works, `[ ]` planned.", ""]  # intro
     area = ""  # current group
     for item in ROADMAP:  # each capability
         if item.area != area:  # new group
