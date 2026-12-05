@@ -1,0 +1,392 @@
+"""The Axiom Studio main window: menus, grouped rail, top bar, workspaces, bottom dock and assistant corner."""  # module purpose
+
+from __future__ import annotations  # allow modern type hints
+
+import importlib  # load workspace modules lazily
+
+from PySide6.QtCore import Qt  # flags
+from PySide6.QtGui import QAction, QKeySequence, QShortcut  # menu actions and shortcuts
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,  # widgets
+                               QInputDialog, QLabel, QLineEdit, QListWidget,  # more widgets
+                               QMainWindow, QMessageBox, QPlainTextEdit,  # more widgets
+                               QPushButton, QSplitter, QStackedWidget,  # more widgets
+                               QTabWidget, QToolButton, QVBoxLayout, QWidget)  # more widgets
+
+from .. import __version__  # version for the About box
+from ..assistant.provider import AssistantContext  # what the assistant sees
+from ..core.navigation import Location, NavigationHistory, SelectionItem  # back/forward
+from ..core.project import Project  # projects
+from ..workspaces.registry import GROUPS, WORKSPACES, by_id, shortcut_for  # workspace list
+from .assistant_panel import AssistantPanel  # assistant
+from .context import AppContext  # shared state
+from .settings_page import SettingsPage  # settings screen
+from .switcher import WorkspaceMap, WorkspaceSwitcher  # switcher and map
+from .theme import stylesheet  # colours
+from .workspace_base import PlaceholderWorkspace, WorkspaceWidget  # workspace skeleton
+
+SETTINGS_ID = "settings"  # pseudo-workspace id for the Settings screen
+
+
+class Rail(QFrame):  # the grouped workspace rail on the left
+    """One button per workspace, grouped with headings; the active one gets a coloured side bar."""  # class purpose
+
+    def __init__(self, on_pick) -> None:  # on_pick(workspace_id) is called on click
+        super().__init__()  # Qt frame setup
+        self.setObjectName("Rail")  # rail style
+        self.setFixedWidth(240)  # rail width
+        self.buttons: dict[str, QPushButton] = {}  # buttons by workspace id
+        layout = QVBoxLayout(self)  # vertical layout
+        layout.setContentsMargins(0, 8, 0, 8)  # small top/bottom margin
+        layout.setSpacing(0)  # buttons touch
+        for group in GROUPS:  # each group in order
+            heading = QLabel(group.upper())  # group heading
+            heading.setObjectName("RailGroup")  # heading style
+            heading.setContentsMargins(12, 0, 0, 0)  # indent
+            layout.addWidget(heading)  # add heading
+            for spec in (w for w in WORKSPACES if w.group == group):  # workspaces in the group
+                btn = QPushButton(f"{spec.icon}   {spec.title}")  # icon glyph and title
+                btn.setObjectName("RailButton")  # rail button style
+                btn.setToolTip(f"{spec.title} ({shortcut_for(spec.id) or 'Ctrl Tab'})")  # shortcut hint
+                btn.clicked.connect(lambda _=False, i=spec.id: on_pick(i))  # switch on click
+                self.buttons[spec.id] = btn  # remember it
+                layout.addWidget(btn)  # add it
+        layout.addStretch(1)  # push settings to the bottom
+        gear = QPushButton("⚙   Settings")  # settings entry
+        gear.setObjectName("RailButton")  # same style
+        gear.clicked.connect(lambda: on_pick(SETTINGS_ID))  # open settings
+        self.buttons[SETTINGS_ID] = gear  # remember it
+        layout.addWidget(gear)  # add it
+
+    def set_active(self, workspace_id: str) -> None:  # highlight the active workspace
+        for wid, btn in self.buttons.items():  # each button
+            hue = by_id(wid).hue if wid != SETTINGS_ID else "#A9B1BF"  # its colour
+            active = wid == workspace_id  # is it the active one
+            btn.setStyleSheet(f"border-left: 3px solid {hue}; font-weight: 600;" if active else "")  # coloured side bar
+
+
+class MainWindow(QMainWindow):  # the one window of Axiom Studio
+    """Owns navigation; workspaces are created the first time they are opened."""  # class purpose
+
+    def __init__(self, ctx: AppContext) -> None:  # build the window
+        super().__init__()  # Qt window setup
+        self.ctx = ctx  # shared state
+        self.resize(1440, 900)  # starting size
+        self.setMinimumSize(1024, 640)  # panels collapse below 1280 but keep working
+        self.nav = NavigationHistory("hub")  # start at the project hub
+        self.pages: dict[str, QWidget] = {}  # created workspace widgets by id
+        self.confirm_close = True  # ask about unsaved changes on close (tests turn this off)
+        self._build_menus()  # File .. Help
+        central = QWidget()  # window body
+        self.setCentralWidget(central)  # install it
+        body = QHBoxLayout(central)  # rail | main column
+        body.setContentsMargins(0, 0, 0, 0)  # no margin
+        body.setSpacing(0)  # no gap
+        self.rail = Rail(self.open_workspace)  # grouped rail
+        body.addWidget(self.rail)  # left
+        column = QVBoxLayout()  # top bar, strip, content
+        column.setSpacing(0)  # no gaps
+        body.addLayout(column, 1)  # takes the rest
+        column.addWidget(self._build_top_bar())  # top bar
+        self.strip = QFrame()  # workspace colour strip under the top bar
+        self.strip.setFixedHeight(3)  # thin line
+        column.addWidget(self.strip)  # add it
+        self.split = QSplitter(Qt.Vertical)  # content above, dock below
+        column.addWidget(self.split, 1)  # fill
+        self.stack = QStackedWidget()  # one page per workspace
+        self.split.addWidget(self.stack)  # top part
+        self.split.addWidget(self._build_dock())  # bottom dock
+        self.split.setSizes([700, 180])  # starting heights
+        self.assistant = AssistantPanel(ctx, self.assistant_context)  # assistant panel
+        self.assistant.setParent(central)  # float over the body
+        self.assistant.hide()  # closed until asked
+        self.assistant_btn = QToolButton(central)  # round button bottom right
+        self.assistant_btn.setObjectName("AssistantButton")  # round style
+        self.assistant_btn.setText("AI")  # label
+        self.assistant_btn.setFixedSize(48, 48)  # round 48 px button
+        self.assistant_btn.setToolTip("Assistant (Ctrl J)")  # hint
+        self.assistant_btn.clicked.connect(self.toggle_assistant)  # toggle panel
+        self._build_shortcuts()  # keyboard shortcuts
+        ctx.open_in.connect(self.open_workspace)  # "Open in…" from any workspace
+        ctx.log_line.connect(self.console.appendPlainText)  # console output
+        ctx.problem.connect(lambda sev, text, ws: self.problems.addItem(f"{sev}: {text} ({ws})"))  # problems list
+        ctx.project.undo.changed.connect(self._refresh_edit_actions)  # keep Undo/Redo enabled state right
+        self.nav.changed.connect(self._show_location)  # move when history changes
+        self.apply_theme()  # colours
+        self._show_location(self.nav.current)  # show the hub
+        ctx.log(f"Axiom Studio {__version__} started")  # first console line
+
+    # ---- building blocks ---------------------------------------------------
+    def _build_menus(self) -> None:  # File, Edit, View, Run, Tools, Help
+        mb = self.menuBar()  # Windows-style menu bar
+        file_menu = mb.addMenu("&File")  # File menu
+        self._add(file_menu, "New project…", "Ctrl+N", self.new_project)  # new
+        self._add(file_menu, "Open project…", "Ctrl+O", self.open_project)  # open
+        self._add(file_menu, "Save", "Ctrl+S", self.save_project)  # save
+        file_menu.addSeparator()  # divider
+        self._add(file_menu, "Exit", "Alt+F4", self.close)  # exit
+        edit = mb.addMenu("&Edit")  # Edit menu
+        self.undo_action = self._add(edit, "Undo", "Ctrl+Z", self.undo)  # undo
+        self.redo_action = self._add(edit, "Redo", "Ctrl+Y", self.redo)  # redo
+        view = mb.addMenu("&View")  # View menu
+        self._add(view, "Switch workspace…", "Ctrl+Tab", self.show_switcher)  # switcher
+        self._add(view, "Workspace map…", "Ctrl+M", self.show_map)  # map
+        self._add(view, "Back", "Alt+Left", self.go_back)  # back
+        self._add(view, "Forward", "Alt+Right", self.go_forward)  # forward
+        self._add(view, "Toggle light/dark", "", self.toggle_theme)  # theme
+        run = mb.addMenu("&Run")  # Run menu
+        self._add(run, "Run all (co-simulation)", "", self.run_all)  # one Run button
+        tools = mb.addMenu("&Tools")  # Tools menu
+        self._add(tools, "Assistant", "Ctrl+J", self.toggle_assistant)  # assistant
+        self._add(tools, "Settings", "Ctrl+,", lambda: self.open_workspace(SETTINGS_ID))  # settings
+        help_menu = mb.addMenu("&Help")  # Help menu
+        self._add(help_menu, "About Axiom Studio", "", self.about)  # about
+
+    def _add(self, menu, text: str, keys: str, slot) -> QAction:  # helper: one menu action
+        action = QAction(text, self)  # create it
+        if keys:  # has a shortcut
+            action.setShortcut(QKeySequence(keys))  # bind keys
+        action.triggered.connect(slot)  # wire it
+        menu.addAction(action)  # add to menu
+        return action  # return it
+
+    def _build_top_bar(self) -> QWidget:  # back/forward, breadcrumb, search, status, Run
+        bar = QFrame()  # bar frame
+        bar.setObjectName("TopBar")  # bar style
+        bar.setFixedHeight(48)  # bar height
+        row = QHBoxLayout(bar)  # horizontal layout
+        row.setContentsMargins(8, 4, 8, 4)  # small margins
+        self.back_btn = QPushButton("←")  # back
+        self.back_btn.setToolTip("Back (Alt Left)")  # hint
+        self.back_btn.clicked.connect(self.go_back)  # wire
+        self.fwd_btn = QPushButton("→")  # forward
+        self.fwd_btn.setToolTip("Forward (Alt Right)")  # hint
+        self.fwd_btn.clicked.connect(self.go_forward)  # wire
+        self.breadcrumb = QPushButton()  # "Project / Workspace ▾" opens the switcher
+        self.breadcrumb.setObjectName("Breadcrumb")  # breadcrumb style
+        self.breadcrumb.clicked.connect(self.show_switcher)  # wire
+        self.carried = QLabel()  # chip that shows the carried selection
+        self.carried.setObjectName("Mono")  # mono font
+        self.search = QLineEdit()  # Ctrl K search everything
+        self.search.setPlaceholderText("Search everything (Ctrl K)")  # hint
+        self.search.setMaximumWidth(360)  # keep it compact
+        self.search.returnPressed.connect(self.run_search)  # search on Enter
+        self.run_status = QLabel("○ Idle")  # shape plus word, never colour alone
+        self.bridge = QLabel("Device Bridge: all virtual")  # bridge state
+        self.bridge.setObjectName("Muted")  # secondary text
+        run = QPushButton("▶ Run")  # one Run button
+        run.setObjectName("Primary")  # primary style
+        run.clicked.connect(self.run_all)  # wire
+        for w in (self.back_btn, self.fwd_btn, self.breadcrumb, self.carried):  # left side
+            row.addWidget(w)  # add
+        row.addStretch(1)  # spacer
+        for w in (self.search, self.run_status, self.bridge, run):  # right side
+            row.addWidget(w)  # add
+        return bar  # finished bar
+
+    def _build_dock(self) -> QWidget:  # Console, Problems, Signals, Terminal
+        self.dock = QTabWidget()  # tabbed dock
+        self.console = QPlainTextEdit()  # console text
+        self.console.setReadOnly(True)  # read only
+        self.console.setObjectName("Mono")  # mono font
+        self.problems = QListWidget()  # problems list
+        self.signals_list = QListWidget()  # signals list
+        self.terminal = QPlainTextEdit()  # placeholder terminal
+        self.terminal.setPlaceholderText("Terminal: engine output appears here while tools run.")  # hint
+        self.dock.addTab(self.console, "Console")  # tab
+        self.dock.addTab(self.problems, "Problems")  # tab
+        self.dock.addTab(self.signals_list, "Signals")  # tab
+        self.dock.addTab(self.terminal, "Terminal")  # tab
+        self.ctx.project.model.changed.connect(lambda *_: self._refresh_signals())  # keep Signals fresh
+        self._refresh_signals()  # first fill
+        return self.dock  # finished dock
+
+    def _build_shortcuts(self) -> None:  # keys that are not in menus
+        for spec in WORKSPACES:  # Ctrl+1..9 jump to a workspace
+            keys = shortcut_for(spec.id)  # its shortcut, if any
+            if keys:  # only the first nine
+                QShortcut(QKeySequence(keys), self, activated=lambda i=spec.id: self.open_workspace(i))  # bind
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.search.setFocus)  # focus search
+
+    # ---- navigation ---------------------------------------------------------
+    def open_workspace(self, workspace_id: str) -> None:  # go to a workspace, carrying the selection
+        carried = self.ctx.project.selection.primary  # what is selected now
+        self.nav.go(workspace_id, carried)  # record and move (changed signal shows it)
+
+    def go_back(self) -> None:  # Alt Left
+        self.nav.back()  # move back
+
+    def go_forward(self) -> None:  # Alt Right
+        self.nav.forward()  # move forward
+
+    def page_for(self, workspace_id: str) -> QWidget:  # create a workspace page the first time
+        if workspace_id not in self.pages:  # not created yet
+            if workspace_id == SETTINGS_ID:  # settings screen
+                page = SettingsPage(self.ctx)  # build it
+                page.applied.connect(self.apply_theme)  # re-theme on save
+            else:  # a real workspace
+                spec = by_id(workspace_id)  # its description
+                cls = PlaceholderWorkspace  # default page
+                if spec.module:  # has its own module
+                    try:  # a broken workspace must not stop the app
+                        module = importlib.import_module(spec.module)  # load it now (lazy)
+                        cls = getattr(module, "Workspace", PlaceholderWorkspace)  # its Workspace class
+                    except Exception as exc:  # import failed
+                        self.ctx.report("Error", f"Could not load {spec.title}: {exc}", spec.id)  # show in Problems
+                page = cls(spec, self.ctx)  # build it
+            self.pages[workspace_id] = page  # remember it
+            self.stack.addWidget(page)  # add to the stack
+        return self.pages[workspace_id]  # the page
+
+    def _show_location(self, loc: Location) -> None:  # make the window match a history location
+        page = self.page_for(loc.workspace)  # get or create the page
+        self.stack.setCurrentWidget(page)  # show it
+        self.rail.set_active(loc.workspace)  # rail highlight
+        title = "Settings" if loc.workspace == SETTINGS_ID else by_id(loc.workspace).title  # workspace name
+        hue = "#A9B1BF" if loc.workspace == SETTINGS_ID else by_id(loc.workspace).hue  # workspace colour
+        self.strip.setStyleSheet(f"background: {hue};")  # colour strip
+        self.breadcrumb.setText(f"{self.ctx.project.model.name} / {title} ▾")  # breadcrumb
+        self.setWindowTitle(f"{title} - {self.ctx.project.model.name} - Axiom Studio")  # window title
+        self.carried.setText(f"carried: {loc.carried.label}" if loc.carried else "")  # carried chip
+        self.back_btn.setEnabled(self.nav.can_back())  # back state
+        self.fwd_btn.setEnabled(self.nav.can_forward())  # forward state
+        if isinstance(page, WorkspaceWidget):  # real workspace
+            page.activated(loc.carried)  # let it highlight the carried item
+        self.assistant.refresh_header()  # assistant sees the new workspace
+
+    def current_workspace_id(self) -> str:  # id of the visible workspace
+        return self.nav.current.workspace  # from history
+
+    # ---- dialogs and actions ---------------------------------------------
+    def show_switcher(self) -> None:  # Ctrl Tab
+        dlg = WorkspaceSwitcher(self)  # build it
+        if dlg.exec() and dlg.chosen:  # user picked one
+            self.open_workspace(dlg.chosen)  # go there
+
+    def show_map(self) -> None:  # Ctrl M
+        WorkspaceMap(list(self.ctx.project.model.links.values()), self).exec()  # show links
+
+    def run_search(self) -> None:  # Ctrl K search across parts, signals and workspaces
+        text = self.search.text().strip().lower()  # query
+        m = self.ctx.project.model  # short name
+        for part in m.parts.values():  # parts first
+            if text and text in f"{part.designator} {part.value}".lower():  # match
+                self.ctx.project.selection.set([SelectionItem("part", part.id, part.designator)])  # select it
+                self.ctx.log(f"Found part {part.designator}")  # console note
+                return  # stop at the first match
+        for sig in m.signals.values():  # then signals
+            if text and text in sig.name.lower():  # match
+                self.ctx.project.selection.set([SelectionItem("signal", sig.id, sig.name)])  # select it
+                self.ctx.log(f"Found signal {sig.name}")  # console note
+                return  # stop
+        for spec in WORKSPACES:  # then workspaces
+            if text and text in spec.title.lower():  # match
+                self.open_workspace(spec.id)  # go there
+                return  # stop
+        self.ctx.log(f"Nothing found for '{text}'")  # no match
+
+    def toggle_assistant(self) -> None:  # Ctrl J
+        self.assistant.setVisible(not self.assistant.isVisible())  # show or hide
+        self.assistant.refresh_header()  # up-to-date header
+        self._place_assistant()  # position it
+        if self.assistant.isVisible():  # just opened
+            self.assistant.input.setFocus()  # ready to type
+
+    def assistant_context(self) -> AssistantContext:  # what the assistant may see
+        m = self.ctx.project.model  # short name
+        wid = self.current_workspace_id() if hasattr(self, "nav") else "hub"  # active workspace
+        title = "Settings" if wid == SETTINGS_ID else by_id(wid).title  # its title
+        summary = {"name": m.name, "parts": [f"{p.designator} {p.value}" for p in m.parts.values()][:200], "signals": [s.name for s in m.signals.values()][:200]}  # small summary
+        return AssistantContext(title, [i.label for i in self.ctx.project.selection.items], summary)  # context
+
+    def _place_assistant(self) -> None:  # keep the button and panel in the bottom-right corner
+        body = self.centralWidget()  # window body
+        w, h = body.width(), body.height()  # its size
+        self.assistant_btn.move(w - 68, h - 68)  # button 20 px from the corner
+        self.assistant_btn.raise_()  # keep it on top
+        self.assistant.setFixedHeight(min(560, h - 100))  # panel height
+        self.assistant.move(w - self.assistant.width() - 20, h - self.assistant.height() - 76)  # above the button
+        self.assistant.raise_()  # keep it on top
+
+    def resizeEvent(self, event) -> None:  # window resized
+        super().resizeEvent(event)  # default handling
+        self._place_assistant()  # keep the corner layout
+
+    def showEvent(self, event) -> None:  # window shown
+        super().showEvent(event)  # default handling
+        self._place_assistant()  # place the corner button
+
+    def undo(self) -> None:  # Ctrl Z
+        cmd = self.ctx.project.undo.undo()  # undo one step
+        if cmd:  # something undone
+            self.ctx.log(f"Undo: {cmd.name}")  # console note
+
+    def redo(self) -> None:  # Ctrl Y
+        cmd = self.ctx.project.undo.redo()  # redo one step
+        if cmd:  # something redone
+            self.ctx.log(f"Redo: {cmd.name}")  # console note
+
+    def _refresh_edit_actions(self) -> None:  # enable Undo/Redo only when possible
+        self.undo_action.setEnabled(self.ctx.project.undo.can_undo())  # undo state
+        self.redo_action.setEnabled(self.ctx.project.undo.can_redo())  # redo state
+
+    def _refresh_signals(self) -> None:  # fill the Signals dock tab
+        self.signals_list.clear()  # empty it
+        for sig in sorted(self.ctx.project.model.signals.values(), key=lambda s: s.name):  # sorted by name
+            self.signals_list.addItem(f"{sig.name}  ({sig.kind})")  # one row
+
+    def run_all(self) -> None:  # the one Run button
+        self.run_status.setText("○ Idle")  # nothing to co-simulate yet
+        self.ctx.log("Run: co-simulation is not built yet. Use the Run buttons inside each workspace.")  # honest message
+
+    def new_project(self) -> None:  # File > New project
+        folder = QFileDialog.getExistingDirectory(self, "Choose an empty folder for the new project")  # pick folder
+        if not folder:  # cancelled
+            return  # do nothing
+        name, ok = QInputDialog.getText(self, "Project name", "Name:")  # ask for a name
+        if ok and name:  # confirmed
+            self._switch_project(Project.create(folder, name))  # create and open
+
+    def open_project(self) -> None:  # File > Open project
+        folder = QFileDialog.getExistingDirectory(self, "Open an Axiom Studio project folder")  # pick folder
+        if folder:  # chosen
+            self._switch_project(Project.open(folder))  # open it
+
+    def _switch_project(self, project: Project) -> None:  # replace the open project
+        self.ctx.project = project  # new project
+        for page in list(self.pages.values()):  # drop old pages; they belong to the old project
+            self.stack.removeWidget(page)  # remove from stack
+            page.deleteLater()  # free it
+        self.pages.clear()  # forget them
+        project.model.changed.connect(lambda *_: self._refresh_signals())  # signals dock follows the new model
+        project.undo.changed.connect(self._refresh_edit_actions)  # edit menu follows the new undo stack
+        self.ctx.settings.recent_projects = [str(project.folder)] + [p for p in self.ctx.settings.recent_projects if p != str(project.folder)][:9]  # recent list
+        self.ctx.settings.save()  # remember it
+        self._refresh_signals()  # fill signals
+        self.nav = NavigationHistory("hub")  # fresh history
+        self.nav.changed.connect(self._show_location)  # reconnect
+        self._show_location(self.nav.current)  # show the hub
+        self.ctx.log(f"Opened project {project.model.name}")  # console note
+
+    def save_project(self) -> None:  # Ctrl S
+        path = self.ctx.project.save()  # write model
+        self.ctx.log(f"Saved {path}")  # console note
+
+    def apply_theme(self) -> None:  # apply the current theme to the whole app
+        QApplication.instance().setStyleSheet(stylesheet(self.ctx.settings.theme))  # one style sheet
+
+    def toggle_theme(self) -> None:  # View > Toggle light/dark
+        self.ctx.settings.theme = "light" if self.ctx.settings.theme == "dark" else "dark"  # flip
+        self.apply_theme()  # repaint
+
+    def about(self) -> None:  # Help > About
+        QMessageBox.about(self, "About Axiom Studio", f"Axiom Studio {__version__}\nOpen-source engineering studio (GPL-3.0-or-later).\nResults are engineering estimates, not safety or compliance certification.")  # about text
+
+    def closeEvent(self, event) -> None:  # window closing
+        if self.confirm_close and self.ctx.project.dirty:  # unsaved changes
+            answer = QMessageBox.question(self, "Save changes?", "Save the project before closing?", QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)  # ask
+            if answer == QMessageBox.Cancel:  # user cancelled
+                event.ignore()  # keep the window open
+                return  # stop
+            if answer == QMessageBox.Save:  # user wants to save
+                self.ctx.project.save()  # save
+        event.accept()  # close

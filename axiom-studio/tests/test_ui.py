@@ -1,0 +1,94 @@
+"""Headless tests of the main window (tested without a Windows GUI, offscreen Qt only)."""  # module purpose
+
+import pytest  # test framework
+
+from axiom.assistant.provider import ScriptedProvider  # fake AI provider
+from axiom.core.navigation import SelectionItem  # carried selection
+from axiom.core.project import Project  # projects
+from axiom.core.settings import ApiKeyStore, Settings  # settings
+from axiom.ui.context import AppContext  # shared state
+from axiom.ui.main_window import SETTINGS_ID, MainWindow  # window
+from axiom.workspaces.registry import WORKSPACES  # workspace list
+
+
+@pytest.fixture  # fresh window per test
+def window(qtbot, tmp_path, monkeypatch):  # qtbot comes from pytest-qt
+    monkeypatch.setenv("AXIOM_SETTINGS_DIR", str(tmp_path / "settings"))  # private settings folder
+    project = Project.create(tmp_path / "proj", "Test project")  # new project
+    ctx = AppContext(project, Settings(), ApiKeyStore(use_keyring=False))  # shared state
+    win = MainWindow(ctx)  # build the window
+    win.confirm_close = False  # no "save changes?" dialog when the test closes it
+    qtbot.addWidget(win)  # let pytest-qt clean it up
+    return win  # give it to the test
+
+
+def test_every_workspace_opens(window):  # every rail entry opens a page without errors
+    for spec in WORKSPACES:  # each workspace
+        window.open_workspace(spec.id)  # switch to it
+        assert window.stack.currentWidget() is window.pages[spec.id]  # its page is shown
+        assert spec.title in window.windowTitle()  # title says where we are
+    errors = [window.problems.item(i).text() for i in range(window.problems.count())]  # Problems dock rows
+    assert not [e for e in errors if e.startswith("Error")], errors  # no workspace failed to load
+
+
+def test_back_forward_and_carried_selection(window):  # browser-style history with a carried item
+    window.ctx.project.selection.set([SelectionItem("part", "r1", "R1")])  # select R1
+    window.open_workspace("pcb")  # go to PCB
+    window.open_workspace("cad")  # go to CAD
+    assert "R1" in window.carried.text()  # chip shows the carried item
+    window.go_back()  # Alt Left
+    assert window.current_workspace_id() == "pcb"  # back on PCB
+    window.go_forward()  # Alt Right
+    assert window.current_workspace_id() == "cad"  # forward to CAD
+    assert "Test project / Mechanical CAD" in window.breadcrumb.text()  # breadcrumb
+
+
+def test_settings_screen_saves_without_key_in_file(window, tmp_path):  # settings save and the key stays out of files
+    window.open_workspace(SETTINGS_ID)  # open settings
+    page = window.pages[SETTINGS_ID]  # settings page
+    page.key_input.setText("sk-ant-api03-secretsecretsecret")  # type a fake key
+    page.save_key()  # store it
+    page.theme.setCurrentText("light")  # switch theme
+    page.save()  # save settings
+    text = (tmp_path / "settings" / "settings.json").read_text()  # saved file
+    assert '"theme": "light"' in text  # theme saved
+    assert "secret" not in text  # key not in the file
+    assert "secret" not in window.console.toPlainText()  # key not in the console
+
+
+def test_assistant_preview_apply_undo(window):  # preview first, one undo step
+    panel = window.assistant  # assistant panel
+    panel.provider_override = ScriptedProvider({  # fake answer
+        "message": "Added a status LED.", "title": "Add status LED", "limits": "Resistor value assumes a 2 V red LED at 3.3 V.",  # reply
+        "ops": [  # two changes
+            {"op": "add_part", "args": {"designator": "D1", "value": "LED red"}, "reason": "status light"},  # LED
+            {"op": "add_part", "args": {"designator": "R9", "value": "1k"}, "reason": "current limit"},  # resistor
+        ],  # end ops
+    })  # end answer
+    window.toggle_assistant()  # Ctrl J
+    panel.input.setText("add a status LED")  # type a request
+    panel.ask()  # send it
+    assert window.ctx.project.model.part_by_designator("D1") is None  # nothing changed yet
+    assert panel.preview.count() == 3  # two changes plus the limits line
+    panel.apply()  # press Apply
+    assert window.ctx.project.model.part_by_designator("D1")  # LED added
+    window.undo()  # one Ctrl Z
+    assert window.ctx.project.model.part_by_designator("D1") is None  # LED gone
+    assert window.ctx.project.model.part_by_designator("R9") is None  # resistor gone too
+
+
+def test_assistant_without_key_explains(window):  # no key: plain message, no crash
+    window.toggle_assistant()  # open it
+    window.assistant.input.setText("hello")  # type
+    window.assistant.ask()  # send
+    assert "API key" in window.assistant.log.toPlainText()  # tells the user what to do
+
+
+def test_hub_template_loads_buggy(window):  # RB-1 template fills the model in one undo step
+    hub = window.pages["hub"]  # hub page
+    hub._load_buggy()  # press the template button
+    m = window.ctx.project.model  # short name
+    assert m.part_by_designator("U1").value == "STM32F411CEU6"  # MCU present
+    assert any(p.pin == "PA8" or p.pin == "PA6" for p in m.pins)  # pins assigned
+    assert "base_link" in m.robot_links  # robot present
+    assert window.signals_list.count() > 10  # Signals dock refreshed

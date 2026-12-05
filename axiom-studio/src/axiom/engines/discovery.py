@@ -1,0 +1,60 @@
+"""Find the engine programs Axiom Studio drives (bundled folder first, then PATH, then usual install folders)."""  # module purpose
+
+from __future__ import annotations  # allow modern type hints
+
+import glob  # wildcard paths for versioned install folders
+import os  # environment variables
+import shutil  # which()
+import sys  # platform check
+from dataclasses import dataclass  # simple record
+from pathlib import Path  # file paths
+
+ENGINES = {  # engine id -> (title, executable names, Windows install globs)
+    "kicad-cli": ("KiCad command line", ["kicad-cli"], [r"C:\Program Files\KiCad\*\bin\kicad-cli.exe"]),  # KiCad
+    "openocd": ("OpenOCD", ["openocd"], [r"C:\Program Files\OpenOCD*\bin\openocd.exe", r"C:\openocd*\bin\openocd.exe"]),  # OpenOCD
+    "gdb": ("Arm GDB", ["arm-none-eabi-gdb", "gdb-multiarch"], [r"C:\Program Files*\Arm GNU Toolchain*\*\bin\arm-none-eabi-gdb.exe"]),  # GDB
+    "gcc": ("Arm GCC", ["arm-none-eabi-gcc"], [r"C:\Program Files*\Arm GNU Toolchain*\*\bin\arm-none-eabi-gcc.exe"]),  # compiler
+    "freecad": ("FreeCAD (no GUI)", ["FreeCADCmd", "freecadcmd"], [r"C:\Program Files\FreeCAD*\bin\FreeCADCmd.exe"]),  # FreeCAD
+    "ngspice": ("ngspice", ["ngspice"], [r"C:\Program Files\Spice64\bin\ngspice.exe"]),  # SPICE
+    "renode": ("Renode", ["renode"], [r"C:\Program Files\Renode\bin\Renode.exe"]),  # MCU simulator
+    "ros2": ("ROS 2", ["ros2"], [r"C:\pixi_ws\ros2-windows\Scripts\ros2.exe"]),  # ROS 2
+    "check_urdf": ("URDF checker", ["check_urdf"], []),  # urdfdom tool
+}  # end engine table
+
+
+@dataclass  # plain record
+class EngineInfo:  # what we know about one engine
+    id: str  # engine id
+    title: str  # display name
+    path: str | None  # full path to the program, or None if not found
+
+
+def bundled_root() -> Path:  # folder where the installer puts engines
+    override = os.environ.get("AXIOM_ENGINES_DIR")  # tests and dev builds can override
+    if override:  # override given
+        return Path(override)  # use it
+    return Path(sys.executable).resolve().parent / "engines"  # next to the app's Python
+
+
+def find_engine(engine_id: str, overrides: dict[str, str] | None = None) -> str | None:  # full path or None
+    title, names, win_globs = ENGINES[engine_id]  # table entry
+    if overrides and overrides.get(engine_id) and Path(overrides[engine_id]).exists():  # user set a path in Settings
+        return overrides[engine_id]  # use it
+    for name in names:  # bundled copy first
+        for candidate in bundled_root().glob(f"*/bin/{name}*"):  # engines/<engine>/bin/<name>[.exe]
+            if candidate.is_file():  # real file
+                return str(candidate)  # use it
+    for name in names:  # then PATH
+        found = shutil.which(name)  # search PATH
+        if found:  # found on PATH
+            return found  # use it
+    if sys.platform == "win32":  # then the usual Windows folders
+        for pattern in win_globs:  # each pattern
+            hits = sorted(glob.glob(pattern), reverse=True)  # newest version first
+            if hits:  # found one
+                return hits[0]  # use it
+    return None  # not installed
+
+
+def discover_engines(overrides: dict[str, str] | None = None) -> list[EngineInfo]:  # status of every engine
+    return [EngineInfo(eid, ENGINES[eid][0], find_engine(eid, overrides)) for eid in ENGINES]  # one row per engine

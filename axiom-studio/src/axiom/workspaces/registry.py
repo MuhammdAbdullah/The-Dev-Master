@@ -1,0 +1,64 @@
+"""The list of workspaces, their groups, colours and shortcuts (no Qt needed)."""  # module purpose
+
+from __future__ import annotations  # allow modern type hints
+
+from dataclasses import dataclass, field  # simple records
+
+GROUPS = ("Start", "Electronics", "Automation", "Mechanical", "Verify and build")  # rail groups in order
+
+
+@dataclass(frozen=True)  # immutable record
+class WorkspaceSpec:  # describes one workspace on the rail
+    id: str  # short id used in code and saved state
+    title: str  # name shown to the user
+    group: str  # rail group
+    hue: str  # workspace colour (rail bar, badge, selection only)
+    icon: str  # short glyph shown on the rail (our own, no vendor icons)
+    engines: tuple[str, ...]  # open-source engines behind it
+    feels_like: str = ""  # layout conventions it follows (layout only, never branding)
+    status: str = "planned"  # planned, skeleton, partial, working
+    module: str = ""  # Python module with the workspace widget, empty for the placeholder
+    tags: tuple[str, ...] = field(default_factory=tuple)  # extra words for the switcher filter
+
+
+WORKSPACES: tuple[WorkspaceSpec, ...] = (  # every workspace in rail order
+    WorkspaceSpec("hub", "Project hub", "Start", "#7DD8F5", "⌂", ("Brief assistant", "Templates"), status="skeleton", module="axiom.workspaces.hub"),  # start page
+    WorkspaceSpec("pcb", "Circuit and PCB", "Electronics", "#4CC9F0", "▦", ("KiCad",), "Altium / OrCAD layout", status="partial", module="axiom.workspaces.pcb", tags=("schematic", "board", "kicad")),  # schematic and board
+    WorkspaceSpec("sim", "Circuit simulation", "Electronics", "#4CC9F0", "∿", ("ngspice", "Xyce", "Qucs-S"), "LTspice / Proteus layout", tags=("spice",)),  # SPICE
+    WorkspaceSpec("firmware", "Firmware and MCU", "Electronics", "#A78BFA", "⌘", ("GCC Arm", "SDCC", "OpenOCD", "GDB", "Renode"), "STM32CubeIDE layout", status="partial", module="axiom.workspaces.firmware", tags=("stm32", "debug", "flash")),  # firmware
+    WorkspaceSpec("hmi", "Touchscreen designer", "Electronics", "#F472B6", "▣", ("LVGL 9.4 XML",), "Panel HMI editor layout", tags=("lvgl", "screen")),  # HMI
+    WorkspaceSpec("si", "Signal integrity and EMC", "Electronics", "#E879F9", "≋", ("openEMS", "gerber2ems"), tags=("emc", "impedance")),  # SI/EMC
+    WorkspaceSpec("wiring", "Electrical drawing and panel", "Automation", "#4ADE80", "⚡", ("QElectroTech", "FreeCAD"), "EPLAN-style layout", tags=("panel", "wires")),  # wiring
+    WorkspaceSpec("plc", "PLC programming", "Automation", "#4ADE80", "≡", ("OpenPLC", "Snap7", "libplctag"), "TIA Portal / Studio 5000 layout", tags=("ladder", "iec 61131")),  # PLC
+    WorkspaceSpec("fluid", "Fluid power", "Automation", "#7C9BFF", "◉", ("Hopsan", "OpenModelica"), tags=("hydraulic", "pneumatic")),  # fluid power
+    WorkspaceSpec("factory", "Factory scene", "Automation", "#84CC16", "▤", ("Open Industry Project",), "Factory I/O layout", tags=("conveyor",)),  # factory
+    WorkspaceSpec("links", "System links and comms", "Automation", "#C4B5FD", "⇄", ("libmodbus", "open62541", "i-link"), tags=("modbus", "opc ua", "io-link")),  # links
+    WorkspaceSpec("cad", "Mechanical CAD", "Mechanical", "#F5A524", "◆", ("FreeCAD", "OpenCASCADE", "KiCad StepUp"), "SolidWorks layout", status="partial", module="axiom.workspaces.cad", tags=("3d", "part", "assembly")),  # CAD
+    WorkspaceSpec("analysis", "Analysis", "Mechanical", "#F97316", "△", ("CalculiX", "Elmer", "OpenFOAM", "Gmsh"), "Simulation study-tree layout", tags=("fem", "cfd", "thermal")),  # FEM/CFD
+    WorkspaceSpec("robotics", "Robotics", "Mechanical", "#38BDF8", "⚙", ("ROS 2 Jazzy", "Gazebo Harmonic", "MoveIt 2"), "RViz / Gazebo layout", status="partial", module="axiom.workspaces.robotics", tags=("urdf", "ros")),  # robotics
+    WorkspaceSpec("instruments", "Virtual instruments", "Verify and build", "#FB923C", "◎", ("ngspice", "Renode", "sigrok decoders"), tags=("scope", "multimeter")),  # instruments
+    WorkspaceSpec("docs", "Documents and manufacturing", "Verify and build", "#7DD8F5", "▥", ("KiCad", "FreeCAD TechDraw"), tags=("bom", "drawings")),  # documents
+)  # end of workspace list
+
+
+def by_id(workspace_id: str) -> WorkspaceSpec:  # look up a workspace by id
+    for spec in WORKSPACES:  # check each workspace
+        if spec.id == workspace_id:  # match
+            return spec  # found
+    raise KeyError(workspace_id)  # unknown id
+
+
+def shortcut_for(workspace_id: str) -> str | None:  # Ctrl+1 .. Ctrl+9 for the first nine workspaces
+    ids = [w.id for w in WORKSPACES]  # rail order
+    index = ids.index(workspace_id)  # position on the rail
+    return f"Ctrl+{index + 1}" if index < 9 else None  # only nine number keys
+
+
+def filter_workspaces(text: str) -> list[WorkspaceSpec]:  # used by the Ctrl Tab switcher
+    words = text.lower().split()  # each typed word must match
+    result = []  # matching workspaces
+    for spec in WORKSPACES:  # check each workspace
+        hay = " ".join((spec.title, spec.group, *spec.engines, *spec.tags)).lower()  # searchable text
+        if all(word in hay for word in words):  # every word found
+            result.append(spec)  # keep it
+    return result  # in rail order

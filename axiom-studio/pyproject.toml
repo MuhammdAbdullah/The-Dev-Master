@@ -23,6 +23,8 @@ dependencies = [
   "PySide6-Essentials>=6.7",
   # Stores the AI key in Windows Credential Manager
   "keyring>=24",
+  # Official Anthropic SDK for the Claude assistant (user brings their own key)
+  "anthropic>=2.17",
 ]
 
 # Optional extras
