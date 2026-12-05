@@ -273,5 +273,3 @@ class Workspace(WorkspaceWidget):  # the Part builder workspace
             self.pn.setText(self.part.part_number)  # show the number
             self._refresh()  # show it
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # library manager style keys
-        return {"Ctrl+N": "New part from datasheet", "Ctrl+B": "Build files"}  # layout conventions only

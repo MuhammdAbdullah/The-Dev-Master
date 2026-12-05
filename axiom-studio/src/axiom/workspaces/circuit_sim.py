@@ -6,7 +6,7 @@ import datetime  # run ids
 import math  # number checks
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal  # threads and signals
-from PySide6.QtGui import QFont, QKeySequence, QShortcut  # fonts and keys
+from PySide6.QtGui import QFont  # fonts (keys come from the shortcut registry)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,  # widgets
                                QListWidget, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTabWidget,  # more widgets
                                QTableWidget, QTableWidgetItem, QTreeWidgetItem, QWidget)  # tables and tree rows
@@ -108,8 +108,6 @@ class Workspace(WorkspaceWidget):  # the Circuit simulation page
         self.canvas_layout.addWidget(self.honesty)  # under the plot
         self._build_tree()  # examples, nets, parts, runs
         self._build_inspector()  # analyses, probes, measurements, filter
-        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.run_simulation)  # run shortcut (familiar: Alt+R also)
-        QShortcut(QKeySequence("F5"), self, activated=self.run_simulation)  # run shortcut
         self._refresh_tree()  # fill lists from the netlist
 
     # ------------------------------------------------------------------ layout pieces
@@ -559,8 +557,6 @@ class Workspace(WorkspaceWidget):  # the Circuit simulation page
         self.set_netlist(out.read_text(encoding="utf-8", errors="replace"))  # load it
         self.ctx.log(f"Imported {schematics[0].name} as a SPICE netlist")  # console
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Familiar preset keys
-        return {"Run": "Ctrl+R / F5", "Cursor A": "Left click", "Cursor B": "Right click", "Zoom": "Wheel", "Reset zoom": "Double click"}  # keys
 
     def hideEvent(self, event) -> None:  # page hidden
         super().hideEvent(event)  # Qt default

@@ -11,7 +11,7 @@ import json  # graphical bodies edited as text
 from pathlib import Path  # file paths
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer  # geometry, flags, timer
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut  # drawing and keys
+from PySide6.QtGui import QColor, QFont, QPainter, QPen  # drawing (keys come from the shortcut registry)
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,  # widgets
                                QLineEdit, QListWidget, QPlainTextEdit, QPushButton,  # more widgets
                                QSplitter, QStackedWidget, QTableWidget,  # containers
@@ -294,18 +294,7 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
         self.timer.timeout.connect(self._online_tick)  # refresh values
         self.refresh()  # fill everything
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # TIA / Studio 5000 style keys
-        return {"Ctrl+F7": "Compile", "Insert": "New network", "F2": "Rename tag"}  # shortcuts
 
-    def keyPressEvent(self, ev) -> None:  # workspace keys (only while this page has focus)
-        if ev.key() == Qt.Key_F7 and ev.modifiers() & Qt.ControlModifier:  # Ctrl+F7
-            self.compile()  # compile
-        elif ev.key() == Qt.Key_Insert:  # Ins
-            self.add_network()  # new network
-        elif ev.key() == Qt.Key_F2:  # F2
-            self.rename_tag()  # rename
-        else:  # anything else
-            super().keyPressEvent(ev)  # default
 
     # ---- filling widgets --------------------------------------------------
     @property  # current PLC project

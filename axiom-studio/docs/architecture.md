@@ -99,7 +99,7 @@ WorkspaceSpec(id="pcb", title="Circuit and PCB", group="Electronics",
 ```
 
 * The shell owns the common skeleton: title bar and menus, grouped rail (Start, Electronics, Automation, Mechanical, Verify and build), top bar with back/forward, breadcrumb and switcher, left tree, centre canvas, right inspector, bottom dock, assistant corner.
-* A workspace only supplies its canvas, its left tree content, its inspector and its toolbar actions, plus its "Familiar" shortcut set.
+* A workspace only supplies its canvas, its left tree content, its inspector and its toolbar actions. Its "Familiar" keys live in the central shortcut registry (`core/shortcut_sets.py`, see [shortcuts.md](shortcuts.md)); the shell binds them while the workspace is open.
 * Workspaces are loaded lazily the first time they are opened, so start-up stays fast.
 * Third-party workspaces can be added later through the same registry (Python entry points group `axiom.workspaces`).
 

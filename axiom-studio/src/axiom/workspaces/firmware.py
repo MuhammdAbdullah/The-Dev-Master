@@ -7,7 +7,7 @@ import queue  # stop events from the debugger
 from pathlib import Path  # file paths
 
 from PySide6.QtCore import Qt, QTimer  # flags and polling timer
-from PySide6.QtGui import QFont, QKeySequence, QShortcut  # editor font and shortcuts
+from PySide6.QtGui import QFont  # editor font (keys come from the shortcut registry)
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMessageBox,  # widgets
                                QPlainTextEdit, QPushButton, QTableWidget,  # more widgets
                                QTableWidgetItem, QTabWidget, QTreeWidgetItem)  # more widgets
@@ -78,8 +78,6 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         self.timer = QTimer(self)  # polls the debugger for stop events
         self.timer.setInterval(50)  # every 50 ms
         self.timer.timeout.connect(self._poll)  # handler
-        for keys, slot in (("Ctrl+B", self.build_fw), ("F11", self.start_debug), ("F8", self.resume), ("F5", self.step_into), ("F6", self.step_over), ("F7", self.step_return), ("Ctrl+S", self.save_file)):  # familiar keys
-            QShortcut(QKeySequence(keys), self, activated=slot, context=Qt.WidgetWithChildrenShortcut)  # active while this workspace has focus
         self.tree.itemDoubleClicked.connect(self._open_item)  # open files from the explorer
         self.refresh_tree()  # fill the explorer
 
@@ -88,8 +86,6 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         t.setHorizontalHeaderLabels(headers)  # headers
         return t  # finished
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # STM32CubeIDE-style keys
-        return {"Ctrl+B": "build", "F11": "debug", "F8": "resume", "F5": "step into", "F6": "step over", "F7": "step return"}  # key map
 
     # ---- files ---------------------------------------------------------------
     @property  # read-only helper
