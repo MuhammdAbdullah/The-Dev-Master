@@ -1,0 +1,9 @@
+{
+  "dependencies": [
+    {
+      "name": "hdf5",
+      "features": ["hl"]
+    },
+    "tinyxml"
+  ]
+}
