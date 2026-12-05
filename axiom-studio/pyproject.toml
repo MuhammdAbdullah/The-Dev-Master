@@ -1,0 +1,48 @@
+# Build settings for the Axiom Studio Python package
+[build-system]
+# Use setuptools to build the package
+requires = ["setuptools>=69"]
+# Standard setuptools build backend
+build-backend = "setuptools.build_meta"
+
+# Package metadata
+[project]
+# Package name on disk and in pip
+name = "axiom-studio"
+# Version of this early build
+version = "0.1.0"
+# One-line summary
+description = "Axiom Studio: one desktop app from circuit to CAD to robot"
+# Python version the app targets
+requires-python = ">=3.11"
+# Licence chosen to match the GPL engines it hosts
+license = { text = "GPL-3.0-or-later" }
+# Libraries the app needs at run time
+dependencies = [
+  # Qt 6 for the window and widgets
+  "PySide6-Essentials>=6.7",
+  # Stores the AI key in Windows Credential Manager
+  "keyring>=24",
+]
+
+# Optional extras
+[project.optional-dependencies]
+# Tools for running the tests
+test = ["pytest>=8", "pytest-qt>=4"]
+
+# Command that starts the app
+[project.gui-scripts]
+# Running "axiom-studio" opens the main window
+axiom-studio = "axiom.app:main"
+
+# Where setuptools finds the code
+[tool.setuptools.packages.find]
+# All code lives under src/
+where = ["src"]
+
+# Test runner settings
+[tool.pytest.ini_options]
+# Tests live in the tests folder
+testpaths = ["tests"]
+# Let tests import the package from src without installing
+pythonpath = ["src"]

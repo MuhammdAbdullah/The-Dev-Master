@@ -1,0 +1,12 @@
+# Python byte-code caches
+__pycache__/
+# Compiled Python files
+*.pyc
+# pytest cache folder
+.pytest_cache/
+# Build output
+build/
+# Packaged wheels and installers
+dist/
+# Package metadata created by pip
+*.egg-info/
