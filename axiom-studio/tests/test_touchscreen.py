@@ -108,6 +108,10 @@ def test_workspace_starter_simulate_motors_and_save(ws, tmp_path):  # full flow 
     for _ in range(40):  # 2 s of model time
         ws._tick()  # step
     assert "left: +30 %" in ws.motor_label.text()  # live status
+    ws.screen_canvas.touch_frac = 0.75  # touch three quarters along the right slider
+    ws._on_canvas_click(ws.screen.find("sld_right"))  # drag it
+    assert ws.sim.values["motor_right"] == 50  # -100..100 range at 75 %
+    assert ws.sim.label_text(ws.screen.find("lbl_right")) == "Right 50 %"  # printf-style label
     ws._on_canvas_click(ws.screen.find("stop"))  # STOP button on screen
     assert ws.motors["motor_left"].duty == 0  # stopped
     ws.set_simulating(False)  # back to edit

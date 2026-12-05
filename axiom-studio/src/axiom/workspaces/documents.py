@@ -68,7 +68,7 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         drawings_box.addLayout(row)  # controls
         self.preview = QLabel()  # rendered sheet
         self.preview.setAlignment(Qt.AlignCenter)  # centre
-        scroll = QScrollArea()  # scrolls big sheets
+        scroll = self.scroll = QScrollArea()  # scrolls big sheets
         scroll.setWidget(self.preview)  # put the picture in
         scroll.setWidgetResizable(True)  # follow size
         drawings_box.addWidget(scroll, 1)  # fill
@@ -162,13 +162,19 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             it = self.items[idx - 1]  # the body
             sheet = mf.part_drawing(name, it.name, it.size, f"MFG-{idx:03d}")  # build it
         renderer = QSvgRenderer(QByteArray(mf.sheet_svg(sheet).encode()))  # SVG renderer
-        img = QImage(1188, 840, QImage.Format_RGB32)  # A3 at about 2.8 px/mm
+        width = max(600, self.scroll.viewport().width() - 4)  # fit the visible width
+        img = QImage(width, int(width * sheet.height / sheet.width), QImage.Format_RGB32)  # same shape as the sheet
         img.fill(QColor("white"))  # paper
         p = QPainter(img)  # draw
         renderer.render(p)  # render
         p.end()  # done
         self.preview.setPixmap(QPixmap.fromImage(img))  # show
         self.current_sheet = sheet  # remember for tests
+
+    def resizeEvent(self, event) -> None:  # keep the sheet fitted to the window
+        super().resizeEvent(event)  # Qt handling
+        if self.tabs.currentIndex() == 2:  # drawings tab visible
+            self._render_sheet()  # redraw at the new size
 
     def _on_explode(self, v: int) -> None:  # explode slider moved
         self.explode_label.setText(f"Explode {v / 10:.1f}")  # show the value

@@ -331,7 +331,7 @@ class HmiSimulator:  # runs button presses against subjects, like the device wou
         if subj and subj in self.values:  # bound and known
             fmt = widget.attrs.get("bind_text-fmt", "")  # optional printf-style format (Axiom reads %d and %s)
             val = self.values[subj]  # value
-            return fmt.replace("%d", str(int(float(val)))).replace("%s", str(val)) if fmt else str(val)  # formatted
+            return fmt.replace("%d", str(int(float(val)))).replace("%s", str(val)).replace("%%", "%") if fmt else str(val)  # formatted
         return widget.text  # plain text
 
     def widget_value(self, widget: UiWidget) -> float | None:  # value of a bound slider/bar/arc/switch

@@ -146,6 +146,12 @@ class ScreenCanvas(QWidget):  # draws one LVGL screen and handles touches
     def mousePressEvent(self, event) -> None:  # click: select (edit) or press (simulate)
         w = self.widget_at(event.position())  # what was hit
         self.current = w  # remember it
+        self.touch_frac = None  # where along a slider the touch landed (0..1)
+        if w is not None and w.tag in ("lv_slider", "lv_bar", "lv_arc"):  # value widgets
+            rect = dict((id(a), r) for a, r in self._rects()).get(id(w))  # its rectangle in screen pixels
+            s, ox, _oy = self._scale()  # transform
+            if rect is not None and rect.width() > 0:  # known
+                self.touch_frac = max(0.0, min(1.0, ((event.position().x() - ox) / s - rect.x()) / rect.width()))  # 0..1
         self.selected.emit(w)  # tell the workspace
         if w and self.sim is None:  # start a drag in edit mode
             self._drag = (w, event.position(), w.x, w.y)  # drag state
@@ -594,6 +600,10 @@ class Workspace(WorkspaceWidget):  # the Touchscreen designer workspace
     def _on_canvas_click(self, w: lx.UiWidget | None) -> None:  # canvas click
         if self.sim and w:  # simulate mode: press it
             done = self.sim.press(w)  # run its events
+            frac = getattr(self.screen_canvas, "touch_frac", None)  # touch position on a slider
+            if not done and frac is not None and w.tag == "lv_slider":  # dragging a bound slider
+                lo, hi = float(w.attrs.get("min_value", 0)), float(w.attrs.get("max_value", 100))  # range
+                done = self.sim.drag(w, lo + frac * (hi - lo))  # set the bound subject
             if not done and w.tag in ("lv_switch", "lv_checkbox"):  # toggles flip their bound subject
                 cur = self.sim.widget_value(w)  # current state
                 done = self.sim.drag(w, 0 if cur else 1)  # flip
