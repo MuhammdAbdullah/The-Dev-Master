@@ -1,0 +1,29 @@
+#!/bin/bash
+# Run one Axiom engine tool inside the AxiomStudio WSL distro. Called by engines\wsl\bin\<tool>.cmd on Windows as: /opt/axiom/run <tool> [args...]
+tool="$1"  # the program to run (ros2, gz, simpleFoam, ...)
+shift  # the rest are its arguments
+if [ -f /opt/ros/jazzy/setup.bash ]; then  # ROS 2 installed
+  source /opt/ros/jazzy/setup.bash  # load ROS 2 Jazzy and Gazebo
+fi  # end ROS 2
+for rc in /usr/share/openfoam/etc/bashrc /usr/lib/openfoam/openfoam*/etc/bashrc; do  # possible OpenFOAM environment files
+  if [ -f "$rc" ]; then  # this one exists
+    source "$rc" >/dev/null 2>&1 || true  # load it (OpenFOAM's bashrc can return non-zero harmlessly)
+    break  # one is enough
+  fi  # end exists
+done  # end OpenFOAM
+to_linux() {  # convert one Windows path (C:\x or C:/x) to its /mnt/c/x form, leave anything else alone
+  if [[ "$1" =~ ^[A-Za-z]:[\\/] ]] && command -v wslpath >/dev/null 2>&1; then  # Windows path and running under WSL
+    wslpath -u "$1"  # convert it
+  else  # not a Windows path, or not in WSL (CI container)
+    printf '%s' "$1"  # unchanged
+  fi  # end check
+}  # end to_linux
+args=()  # converted arguments
+for a in "$@"; do  # each argument
+  if [[ "$a" =~ ^([^=]*:?=)([A-Za-z]:[\\/].*)$ ]]; then  # key=C:\path or ROS key:=C:\path
+    args+=("${BASH_REMATCH[1]}$(to_linux "${BASH_REMATCH[2]}")")  # convert the value part
+  else  # plain argument
+    args+=("$(to_linux "$a")")  # convert if it is a path
+  fi  # end argument kind
+done  # end arguments
+exec "$tool" "${args[@]}"  # run the tool with converted arguments (exit code passes back to Windows)

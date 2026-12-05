@@ -9,7 +9,8 @@ Last updated: 5 December 2026 (factory 3D, PLC download, hardware bench, assista
   - Virtual STM32 (QEMU): QEMU starts but its GDB port never opens on the runner. Works on Linux. Being investigated (now trying `-display none`).
   - sigrok-cli 0.7.2 for Windows exits with "DLL not found" on the runner. The built-in UART, I2C and SPI decoders work without it.
   - The datasheet test makes its PDF with Qt off-screen, which writes text as outlines on Windows. The datasheet reader itself is not affected.
-- Installer: built in CI (about 520 MB) with ngspice 47, Arm GNU Toolchain 15.3 (GCC and GDB), OpenOCD 0.12 (xPack), QEMU and sigrok-cli. The packaged app passed its smoke test (opens every workspace and finds the bundled engines). Published as the `axiom-studio-latest` pre-release. Nobody has clicked through the installer on a real PC yet. See INSTALL.md.
+- Installer (first build, about 520 MB): ngspice 47, Arm GNU Toolchain, OpenOCD (xPack), QEMU and sigrok-cli; the packaged app passed its smoke test.
+- One full installer (branch axiom-packaging, being built): every engine inside. Windows: KiCad 9.0.9 with libraries, FreeCAD 1.1.3 (headless, with CalculiX and Gmsh), Hopsan 2.24.4, ngspice 47, xPack Arm GCC and OpenOCD, QEMU, sigrok-cli. WSL 2 distro `AxiomStudio` (Ubuntu 24.04): ROS 2 Jazzy, Gazebo Harmonic, MoveIt 2, ros2_control, OpenFOAM v1912. Every download is checked against a sha256 (pinned, or GitHub's asset digest); THIRD_PARTY_NOTICES.txt is generated; silent install and uninstall (removes the WSL distro too); "Axiom Engine Setup" checks every engine and sets up WSL 2 with a progress bar. The build itself installs silently on the Windows runner, checks the installed engines and uninstalls. **Not yet tried: importing the WSL distro on a real PC (GitHub's Windows runners cannot run WSL 2), and clicking through the installer by hand.** openEMS, Elmer and SU2 are not bundled. See packaging/README.md.
 
 ## How close each workspace looks to the tool it follows
 
@@ -95,7 +96,6 @@ Layout, workflow and shortcuts only; no logos, icons or names are copied. "Close
 ## Not working yet (circuit simulation and instruments)
 - Circuit simulation: Xyce backend is written but not tested (Xyce is not installed in the cloud). Qucs-S is not used. Importing a KiCad schematic as a SPICE netlist needs kicad-cli and has not been tested. Probing is from the net/part list, not yet by clicking the schematic drawing. AC device currents are only saved by the batch backend.
 - Virtual instruments: readings come from ngspice only; Renode, Hopsan and OpenPLC sources are not linked yet. Instrument measurements run on the UI thread (short pause on long transients). The panel testers use a built-in demo panel model, not yet the wiring workspace. Current limit of the supply is checked at the operating point only.
-- No Windows installer yet; run from source.
 
 ### Touchscreen, documents and part builder (limits)
 - Touchscreen preview is drawn by Axiom from the XML, not by LVGL: fonts, themes, flex layout and animations are approximate. LVGL's own renderer (PC simulator) inside the window is not built yet. Real-motor link not tested against a board.
