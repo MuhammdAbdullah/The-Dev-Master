@@ -1,5 +1,7 @@
 # Progress
 
+Summary tables of what is built and tested: [PROJECT_STATUS.md](PROJECT_STATUS.md). What is left: [ROADMAP.md](ROADMAP.md).
+
 Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests without a screen. Nothing has been run on Windows with a real display yet. All five workspace branches are merged; 153 tests pass on Linux (8 skipped for engines not installed there).
 
 ## On real Windows (GitHub Windows runner, no screen)
@@ -85,7 +87,7 @@ Shortcut keys per workspace are being built on the `axiom-shortcuts` branch.
 ## Not working yet (circuit simulation and instruments)
 - Circuit simulation: Xyce backend is written but not tested (Xyce is not installed in the cloud). Qucs-S is not used. Importing a KiCad schematic as a SPICE netlist needs kicad-cli and has not been tested. Probing is from the net/part list, not yet by clicking the schematic drawing. AC device currents are only saved by the batch backend.
 - Virtual instruments: readings come from ngspice only; Renode, Hopsan and OpenPLC sources are not linked yet. Instrument measurements run on the UI thread (short pause on long transients). The panel testers use a built-in demo panel model, not yet the wiring workspace. Current limit of the supply is checked at the operating point only.
-- No Windows installer yet; run from source.
+- Windows installer: now built in CI (see INSTALL.md); this line was out of date.
 
 ### Touchscreen, documents and part builder (limits)
 - Touchscreen preview is drawn by Axiom from the XML, not by LVGL: fonts, themes, flex layout and animations are approximate. LVGL's own renderer (PC simulator) inside the window is not built yet. Real-motor link not tested against a board.
