@@ -1,0 +1,17 @@
+/target
+**/*.rs.bk
+
+# It's a Mac Thing
+**/.DS_Store
+
+.cursor/
+
+# IDE settings
+.vscode/settings.json
+.idea/
+.zed/
+
+.cursor/
+
+# recorded profiles
+*.json.gz
