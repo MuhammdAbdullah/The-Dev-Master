@@ -35,6 +35,8 @@ dependencies = [
 [project.optional-dependencies]
 # Tools for running the tests
 test = ["pytest>=8", "pytest-qt>=4"]
+# Live links to real PLCs and the OPC UA server (Siemens S7, Allen-Bradley, OPC UA)
+plc = ["python-snap7>=2", "pycomm3>=1.2", "asyncua>=1.1"]
 
 # Command that starts the app
 [project.gui-scripts]

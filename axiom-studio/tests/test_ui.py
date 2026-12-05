@@ -120,7 +120,7 @@ def test_firmware_workspace_debugs_virtual_board(window, qtbot):  # build, debug
     assert "pins.h" in [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # pins.h written
     page.start_debug()  # F11 on the virtual board
     try:  # always stop
-        qtbot.waitUntil(lambda: "in main" in page.where.text(), timeout=20000)  # stopped at main
+        qtbot.waitUntil(lambda: "in main" in page.where.text(), timeout=60000)  # stopped at main
         page.watch_input.setCurrentText("loop_count")  # live expression
         page.add_watch()  # add it
         page.step_over()  # F6

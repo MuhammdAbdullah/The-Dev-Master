@@ -1,8 +1,14 @@
 # Progress
 
-Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests on Linux without a screen. Nothing has been run on Windows with a real display yet.
+Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests without a screen. Nothing has been run on Windows with a real display yet. All five workspace branches are merged; 153 tests pass on Linux (8 skipped for engines not installed there).
 
-## Works (tested headless, 40 tests pass)
+## On real Windows (GitHub Windows runner, no screen)
+
+- Passed there: project model, undo, navigation, assistant previews, KiCad import/export with real `kicad-cli` ERC, Arm GCC firmware builds, the electrical, fluid, PLC, factory, comms, touchscreen, documents and analysis tests, and the headless UI test of every workspace.
+- Failed there and being fixed: the QEMU virtual-board debug tests (QEMU starts but its debug port does not open in time); ngspice simulation and instrument tests (ngspice.dll could not find its own libomp DLL, fix pushed); sigrok-cli decoding (exits with no message, more detail added); the datasheet PDF test (test font missing on Windows, fix pushed).
+- Installer: built in CI with ngspice, Arm GCC/GDB, OpenOCD, QEMU and sigrok-cli bundled, and the packaged app is started headless to open every workspace (smoke test). Nobody has clicked through the installer on a real PC yet. See INSTALL.md.
+
+## Works (tested headless)
 
 ### Shell and shared model
 - Project folder with `project.axiom.json`: parts, signals (rename once, every view updates), MCU pin map, links, robot links/joints, runs.
@@ -12,11 +18,23 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - AI assistant panel (Ctrl J): preview (+ / ~ / ▲ and limits), Apply, one undo step, refuses hardware actions. Official Anthropic SDK, user's own key.
 - Project hub: brief, readiness table, engine status, Robot buggy RB-1 template.
 
+### Circuit simulation and virtual instruments
+- Circuit simulation (tested headless with ngspice 42): LTspice-style page with waveform pane over the netlist, examples (RC, RLC, Sallen-Key, rectifier, FC-1 0-10 V input filter, RB-1 motor driver PWM loop, noise). Analyses: operating point, DC sweep, AC, transient, noise, transfer function, sensitivity, poles/zeros. ngspice runs in a separate engine host process (JSON-RPC over stdio) so a crash cannot close the app; in-process library and batch mode also work. Probes: click a net for V(net), a part for I(part), typed expressions such as db(V(out)/V(in)). Two cursors with deltas, wheel zoom, Bode panes, measurements (Vpp, mean, RMS, frequency, duty, rise/fall, overshoot), filter report (type, -3 dB points, Q, roll-off, phase), .step-style parameter runs, Monte Carlo, comparison with the previous run. Every run is saved in runs/ and shows engine, fidelity and limits.
+- Virtual instruments (tested headless): one bench sharing the circuit with Circuit simulation; drag a net or part onto a probe field. Multimeter (DC/AC V, DC/AC A, Ω with sources switched off, continuity, diode, optional 10 MΩ loading), current clamp (DC, AC, inrush), 4-channel oscilloscope (edge trigger, auto/normal/single, AC/DC coupling, math channel, measurements, FFT in code), function generator (sine, square, triangle, ramp, sweep, DC, 50 Ω), two-channel power supply with constant-voltage/constant-current switching, 16-channel logic analyser (sigrok decoders through sigrok-cli including CAN, built-in UART/I2C/SPI fallback), insulation tester (250/500/1000 V) and multifunction tester for machine panels (PE continuity, insulation, voltage, residual voltage, function checks) on a panel model. Every reading shows engine, fidelity and what is not modelled, plus the fixed "not a certificate" line.
+
 ### Robot buggy vertical
 - **Circuit and PCB (KiCad):** reads and writes `.kicad_sch` / `.kicad_pcb` (KiCad 6-9 formats), imports symbols and net labels into the model, writes value/footprint changes and signal renames back into the schematic, creates new KiCad projects, 2D board view, pin map. ERC, DRC, Gerber/drill and STEP export through `kicad-cli` (code and error handling tested; **kicad-cli itself not installed in the cloud, so real ERC/DRC runs are untested**).
 - **Firmware and MCU:** starter STM32 project with `pins.h` generated from the schematic pin map, build with Arm GCC (tested for real), **real GDB debugging on a virtual STM32 (QEMU): breakpoints, step into/over/return, call stack, live expressions, registers (tested for real)**. OpenOCD flash/verify and GDB server for ST-LINK, CMSIS-DAP, J-Link: command lines and Tcl protocol tested; **flashing a real board is untested (no hardware here)**.
 - **Mechanical CAD:** parametric RB-1 chassis (every dimension editable), STEP and STL export, mass, centre of mass and inertia from the material (tested with OpenCASCADE; volume matches the hand calculation). PCB placed on standoffs from its outline; hole-fit sync check. FreeCAD path (`freecad_host.py`, saves a parametric .FCStd) is written but **untested: FreeCAD is not installed in the cloud**.
 - **Robotics:** URDF generated from the model (CAD mass, inertia and mesh, wheel joints, Gazebo Harmonic diff-drive plugin), passes `check_urdf` (urdfdom, tested for real). ROS 2 package with launch file for Gazebo. **Launching ROS 2 / Gazebo is untested (not installed here).**
+
+### Factory cell vertical: PLC, factory scene, system links (branch axiom-plc-factory)
+- **PLC programming:** all five IEC 61131-3 languages. Structured Text runs on Axiom's own runtime (types with integer wrap, IF/CASE/FOR/WHILE/REPEAT, arrays, user FUNCTIONs and FUNCTION_BLOCKs, TON/TOF/TP, CTU/CTD/CTUD, R_TRIG/F_TRIG, SR/RS, standard functions, watchdog). Ladder, FBD, SFC and IL are translated to ST. Tag table with direct addresses (%IX, %QX, %IW, %QW, %MW), tasks with their own intervals, scan cycle on a simulated clock, forcing, online monitor values and green power flow in the ladder view, Ctrl+F7 compile, Ins new network, F2 rename tag (also renames the shared signal). PLCopen XML (TC6 v2.01) export and import with round trip. **MatIEC compiles the generated program to C (tested for real with MatIEC built from the repo).**
+- **Limits (PLC):** simulated clock, not real-time; IL supports forward jumps only; SFC has no macro steps; LD/FBD drawings are logical (no free placement), edited through the palette or as text; no retentive memory across restarts. Downloading to OpenPLC runtime or to an STM32/PIC/NXP board is **not built yet**.
+- **PLC brands (live tags only, no program download, which needs the vendor software):** Siemens S7 through python-snap7 (**tested against a real Snap7 server on localhost**), Allen-Bradley through pycomm3, Mitsubishi MC protocol 3E and Omron FINS/TCP (own clients, **tested against fake PLCs only**). **No real PLC tested yet.**
+- **Factory scene:** top-down 2D cell with belt conveyors (end stop, run and speed tags), emitter, photo-eyes, inductive proximity sensor, pneumatic pusher with reed switches, bins, stack light, panel buttons (NC stop and latching E-stop) and a two-link pick-and-place arm; Edit / Run toggle, drag to move parts, property editor, tag panel; PLC and scene on one clock; layout export as a FreeCAD macro (simple solids; **not run in FreeCAD yet**). Fidelity Low: no tipping, friction or bounce; ideal sensors. 3D view not built.
+- **System links and comms:** link map (solid = shared, dashed = live) and table, Modbus TCP server/client and Modbus RTU frames with CRC on a simulated RS-485 bus (OpenPLC address map), OPC UA server through asyncua (**tested with a real OPC UA client on localhost**; security: none), IO-Link process-data codec and a virtual 8-port master. open62541 and libmodbus are not used yet (pure-Python equivalents instead). Optional packages: `pip install .[plc]`.
+- **FC-1 acceptance (simulation):** template uses Ladder, ST, SFC, IL and FBD; the PLC drives the scene, metal boxes are rejected by the pusher, plastic boxes are delivered by the arm, and the PLC counts match the bin counts (12-box batch, tested). Conveyor motor driver modelled as a Modbus RTU slave (RPM read every 100 ms); touchscreen set point over Modbus TCP (tested). E-stop here is a simulation of the logic only, **not a safety function**.
 
 ### Touchscreen, documents and part builder
 - Touchscreen designer: reads and writes LVGL 9.4 XML (screens, globals.xml subjects and images), imports a picture and guesses button areas (each marked amber until you confirm it), edit with undo, Check finds unbound buttons and bad bindings. Simulate runs the XML events (set, increment, screen load, C callbacks logged) and feeds a simple DC motor model. Real motors: a serial line protocol ("M left 40") with a generated board-side C snippet and a STOP ALL button; only the user can connect it. Export writes the XML plus C glue that loads it and sends subject changes to motors.
@@ -34,6 +52,10 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - micro-ROS node template (cmd_vel in, wheel ticks out) is written; it builds only once the micro-ROS static library is added, which is not done yet.
 - Device Bridge: top-bar switch list; the main board MCU can be switched virtual/real and the Firmware target follows (tested). Other parts join as their workspaces arrive.
 - Co-simulation Run button: not built.
+
+## Not working yet (circuit simulation and instruments)
+- Circuit simulation: Xyce backend is written but not tested (Xyce is not installed in the cloud). Qucs-S is not used. Importing a KiCad schematic as a SPICE netlist needs kicad-cli and has not been tested. Probing is from the net/part list, not yet by clicking the schematic drawing. AC device currents are only saved by the batch backend.
+- Virtual instruments: readings come from ngspice only; Renode, Hopsan and OpenPLC sources are not linked yet. Instrument measurements run on the UI thread (short pause on long transients). The panel testers use a built-in demo panel model, not yet the wiring workspace. Current limit of the supply is checked at the operating point only.
 - No Windows installer yet; run from source.
 
 ### Touchscreen, documents and part builder (limits)
@@ -42,4 +64,51 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - Part builder: datasheet reading works on PDFs with a text layer only (no OCR); pin tables are found only when printed as "number name description" rows; generated footprints are simplified, so KiCad's reviewed library footprint is used whenever the part's table names one. SPICE output is a behaviour stub, not a real model. Not yet reachable from the assistant or Ctrl K.
 
 ## Other workspaces
-Being built in parallel on their own branches (circuit simulation and instruments; PLC, factory and comms; electrical drawing and fluid power; analysis and SI/EMC). They show an honest "not built yet" page until merged.
+All workspace threads are now merged into this branch (see the sections below for what each one really does).
+
+## Electrical drawing and panel (tested headless)
+
+- Wiring model: pages, devices with IEC 81346 style tags, terminals, wires with numbers, signals, sections and colours, cables, terminal strips. Saved as `wiring/wiring.json`.
+- Lists: wire list, terminal list, cable list, bill of materials, PLC I/O list (also as CSV for the PLC workspace).
+- Wire numbering (one number per potential) and rule checks: open terminals, more than 2 wires per screw, contacts without a coil, duplicate tags, duplicate PLC addresses, two signals shorted together, overfull cables, and a rough wire-size check after breakers. Checks are drawing rules only, not a cable sizing study or any certification.
+- QElectroTech `.qet` files: read (0.200 format with terminal UUIDs and old format with numeric ids) and write (embedded simple symbols, conductors, terminal strips, cabinet layout page in QElectroTech's own 1 mm = 1 unit convention). Tested against QElectroTech's example files; not yet opened in QElectroTech itself. Wires between pages are kept in Axiom and carried by their signal name, because QElectroTech conductors cannot cross pages.
+- Links: PCB connectors (J/P/X/CN parts) become wiring devices; sync adds parts, signals and PCB and PLC links to the System Model as one undo step; renaming a signal anywhere renames the wires.
+- Panel layout: auto layout on DIN rails between wire ducts, door devices, fit and depth checks, rough cabinet heat estimate (stated limits, not IEC TR 60890), 2D view, simple 3D box view that turns, SVG and OBJ export, STEP through FreeCADCmd when installed (not run here).
+- Workspace: page navigator, sheet, Lists, Checks, Panel 2D, Panel 3D tabs, inspector to edit devices, add devices and wires, live value overlay hook for co-simulation.
+
+Not yet: drawing real IEC symbols (devices are boxes with terminals), dragging devices and wires with the mouse on the sheet, cross-page reference arrows in the .qet output, PDF printing, STEP models of real devices in the 3D view.
+
+## Fluid power (tested headless)
+
+- Brief reader: "50 t press, 300 mm stroke, 8 s cycle, two-hand start" style text to numbers.
+- Hydraulic press sizing with every formula shown: bore and rod (ISO 3320 sizes), pressure, relief, pump flow and displacement, motor kW, valve size, tank, pipe diameters, expected cycle. Stated limits on every result.
+- Hopsan `.hmf` model of the press (pump, relief, check valve, 4/3 valve, cylinder, ram) written and read; reads Hopsan's own example models. Runs through `hopsancli` when installed; **not run here** (Hopsan not installed in the cloud), so that path is untested.
+- Axiom quick solver (Low fidelity, stated limits): one press cycle with pressure, position, force; meets the 50 t / 8 s brief in tests; valve can be driven by an outside controller (for PLC co-simulation later).
+- Pneumatic cylinder sizing (ISO bores, air use) and quick simulation.
+- Press to Electrical: solenoids, pressure sensor, limit switches, two-hand buttons, E-stop monitoring contact, PLC I/O, motor circuit, terminals; shared signals and PLC links in the System Model. Two-hand and E-stop are logic only; the real safety functions need certified devices and a qualified person.
+- Workspace: Brief and sizing, Circuit, Simulate (plot), Pneumatics tabs; every run is kept with engine, fidelity and limits.
+
+Not yet: ISO 1219 symbols and editing the circuit by drawing, OpenModelica, a real Hopsan run, PLC co-simulation (waits for the PLC workspace).
+
+## Analysis: structural FEM, thermal and CFD (tested headless)
+
+- Study-tree layout: studies with Part, Material, Fixtures, External loads (or Thermal loads), Mesh and Results; ribbon with New study, Add, Run (Ctrl R), Check mesh convergence, Stop. Colour result map with legend, view picker and click probe; residual/curve plot; results table with a hand-check column; solver log. Every edit is one undo step; studies are saved in `analysis/studies.json`, every run in `runs/analysis/` and in the model's run list with engine, fidelity and limits. The fixed "engineering estimate only, not a certification" line is always on screen.
+- Meshing: Gmsh (box or STEP part, quadratic tets, Delaunay or Netgen algorithm; falls back to Delaunay when Gmsh has no Netgen) and a built-in structured hex mesher that needs no external program. Tested with Gmsh 4.12.
+- Structural (CalculiX 2.21, tested for real): linear static with fixed and roller supports, force, pressure and gravity; displacement, von Mises, 99th-percentile stress, factor of safety on yield, mass. Cantilever check: deflection within 0.3 % and root stress within 1 % of beam theory. Warns when peak stress is an isolated spike (singularity or bad element).
+- Thermal: steady conduction with heat power, convection and fixed temperature through CalculiX (tested for real; matches the series-resistance hand calculation within 0.1 %). Steady and transient heat through Elmer: mesh and case files are written and checked, but **ElmerSolver is not installed in the cloud, so a real Elmer run is untested**.
+- CFD (OpenFOAM v1912 simpleFoam, tested for real): box domain (cabinet or duct) with inlet and outlet vents anywhere on its faces, laminar or k-omega SST picked from the Reynolds number, pressure drop, flow rate, peak speed, residuals and a mid-plane speed map. Mass balance checked in tests. Results are read from the written fields (OpenFOAM's function objects crash in the Ubuntu v1912 build).
+- Limits enforced before a run: about 1.5 M FEM unknowns, 2 M thermal unknowns, 3 M CFD cells (memory estimates are rules of thumb, not measured). Solvers run in a child process with a memory cap (Linux: address-space limit, tested; Windows: Job Object, **untested on Windows**).
+- Mesh convergence: three mesh levels, verdict in plain words, stored on the study. Studies on a STEP file turn "out of date" when the file changes.
+- SU2 (second CFD engine for ducts): config and Gmsh mesh writer done; **SU2 itself not installed here, so untested**.
+
+Not yet (Analysis): picking faces by clicking a 3D view (faces are chosen by name; STEP faces are named face_<n> by Gmsh), assemblies and contact, modal/buckling/fatigue, CFD with parts inside the cabinet (snappyHexMesh) and buoyancy/heat in CFD, live link to the CAD workspace's own model (it uses STEP files from `cad/`). CalculiX runs single-threaded on purpose: multi-threaded ccx 2.21 gave random wrong stresses in about 1 run in 10 during testing.
+
+## Signal integrity and EMC (tested headless)
+
+- Stack-up row (microstrip or stripline, height, Dk, copper, Df) and a net table filled from the project's signals (USB pairs at 90 Ω, CAN/RS-485 at 120 Ω, encoder/SPI/PWM at 50 Ω). Edits are undoable and saved in `si/checks.json`.
+- Quick checks (closed-form, fidelity Low): impedance by Hammerstad-Jensen (microstrip) and Wheeler (stripline) with thickness correction, IPC-2141 differential, width needed for the target, delay, near-end crosstalk against a neighbour, and an eye diagram from a reflection (lattice) model with simplified masks for USB FS/HS, CAN, RS-485 and SPI. Masks are labelled as simplified, not the official compliance masks. Problems dock lists nets outside their band.
+- Trace inductance: FastHenry2 input/output (files tested, **FastHenry2 not installed here, so a real run is untested**) with a closed-form fallback that is used when it is missing.
+- Field solver: openEMS Python script for a microstrip line plus a victim trace (impedance over frequency, S11, S21, near- and far-end crosstalk), run in the background. **openEMS is not installed in the cloud, so the script has never been run**; it follows openEMS's MSL examples but may need fixes on first real use.
+- S-parameters: Touchstone .sNp reader/writer (RI, MA, dB; uses scikit-rf when installed) and a plot of S11/S21.
+
+Not yet (SI/EMC): board-level runs from the real PCB (gerber2ems), near-field emission maps, stripline in the field solver, FasterCap capacitance, eye diagrams with channel loss from S-parameters.
