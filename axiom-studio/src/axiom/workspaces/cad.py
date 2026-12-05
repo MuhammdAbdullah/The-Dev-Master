@@ -8,13 +8,15 @@ from dataclasses import asdict, fields  # parameter records
 from PySide6.QtCore import QSize, Qt  # sizes and flags
 from PySide6.QtGui import QColor  # roadmap colours
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHeaderView,  # widgets
-                               QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QStackedWidget,  # more widgets
+                               QHBoxLayout, QLabel, QCompleter, QLineEdit, QMenu, QPushButton, QStackedWidget,  # more widgets
                                QTabBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)  # more widgets
 
 from ..engines import cad, kicad  # CAD engine and board reader
 from ..robotics import urdf  # robot link update
 from ..ui.cad_icons import make_icon  # Axiom's own ribbon icons
+from ..engines import sketch as sk  # Axiom sketches and extrude
 from ..ui.mesh_view import MeshView  # 3D viewport
+from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
 from . import cad_roadmap as rm  # what works and what is planned
 
@@ -23,19 +25,28 @@ STANDARD_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0),
 
 # Ribbon: tab -> list of (label, icon kind, method name or None when planned, roadmap note)
 RIBBON = {  # command tabs in the familiar order
-    "Features": [("Extrude", "extrude", None, "Extrude from your own sketch"), ("Revolve", "revolve", None, "Revolve a sketch"), ("Sweep", "sweep", None, "Sweep along a path"), ("Loft", "loft", None, "Loft between profiles"),  # add material
+    "Features": [("Extrude", "extrude", "extrude_sketch", ""), ("Revolve", "revolve", None, "Revolve a sketch"), ("Sweep", "sweep", None, "Sweep along a path"), ("Loft", "loft", None, "Loft between profiles"),  # add material
                  ("Extruded cut", "cut", None, "Cut with a sketch"), ("Hole", "hole", None, "Tapped, counterbore and countersink holes"), ("Revolved cut", "revolve", None, "Revolve a cut"),  # remove material
                  ("Fillet", "fillet", None, "Round edges"), ("Chamfer", "chamfer", None, "Bevel edges"), ("Linear pattern", "pattern", None, "Copy in rows"), ("Circular pattern", "cpattern", None, "Copy round an axis"),  # finishing
                  ("Rib", "rib", None, "Add a rib"), ("Draft", "draft", None, "Add draft"), ("Shell", "shell", None, "Hollow out"), ("Mirror", "mirror", None, "Mirror features"),  # more
                  ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", "")],  # working tools
-    "Sketch": [("Sketch", "sketch", None, "2D sketcher"), ("Line", "line", None, ""), ("Rectangle", "rect", None, ""), ("Circle", "circle", None, ""), ("Arc", "arc", None, ""), ("Spline", "spline", None, ""),  # draw
-               ("Dimension", "dimension", None, "Driving dimensions"), ("Constraints", "constraint", None, "Relations between sketch entities"), ("Trim", "trim", None, ""), ("Offset", "offset", None, ""), ("Mirror entities", "mirror", None, "")],  # edit
+    "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
+               ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
+               ("Relations", "constraint", None, "Horizontal, vertical, coincident, equal, tangent"), ("Arc", "arc", None, ""), ("Spline", "spline", None, ""),  # planned drawing tools
+               ("Trim", "trim", None, ""), ("Offset", "offset", None, ""), ("Mirror entities", "mirror", None, "")],  # planned editing tools
     "Assembly": [("Insert component", "component", None, "Add more parts"), ("Mate", "mate", None, "Coincident, concentric, distance, angle"),  # planned
-                 ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Interference", "interference", None, "Clash check"), ("Exploded view", "exploded", "open_drawings", "")],  # working
-    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Mass to robot", "robot", "send_to_robot", ""), ("Measure", "measure", None, "Distances and angles"), ("Section view", "section", None, "Clipping plane"),  # inspect
-                 ("Export STEP and STL", "export", "export_files", ""), ("Stress study", "stress", "open_analysis", "")],  # outputs
-    "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Model dimensions", "annotation", None, "Dimensions from the model"),  # sheets
-                ("Section and detail views", "detail", None, "FreeCAD TechDraw"), ("Exploded view", "exploded", "open_drawings", "")],  # views
+                 ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", None, "Screws, nuts, standoffs"), ("Motion study", "robot", None, "Timeline")],  # working
+    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", None, "Distances and angles"), ("Interference", "interference", None, "Clash check"), ("Curvature", "stress", None, "Curvature display"),  # inspect
+                 ("Section view", "section", None, "Clipping plane"), ("Export STEP and STL", "export", "export_files", "")],  # outputs
+    "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section view", "detail", None, "FreeCAD TechDraw"), ("Detail view", "detail", None, "FreeCAD TechDraw"),  # views
+                ("Smart dimension", "dimension", None, "Dimensions from the model"), ("GD&T", "annotation", None, "Geometric tolerances"), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_drawings", ""),  # annotation
+                ("Title block", "drawing", "open_drawings", ""), ("ANSI sheet", "drawing", None, "ANSI sheet formats (ISO A3 works)")],  # sheets
+    "Sheet metal": [("Base flange", "extrude", None, "FreeCAD SheetMetal"), ("Edge flange", "plane", None, ""), ("Hem", "fillet", None, ""), ("Jog", "chamfer", None, ""), ("Sketched bend", "sketch", None, ""), ("Flatten", "plane", None, "Flat pattern"), ("Corner relief", "cut", None, "")],  # sheet metal
+    "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
+    "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
+    "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
+    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
+    "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
 
@@ -59,8 +70,17 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.view = MeshView()  # viewport
         self.view.light_style = True  # soft grey background with a ground shadow
         self.view.show_triad = True  # axes in the corner
+        self.view.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click menu
+        self.view.customContextMenuRequested.connect(self._view_menu)  # shortcut menu
         self.view.set_view("Trimetric", *STANDARD_VIEWS["Trimetric"])  # familiar starting view
-        self.canvas_layout.addWidget(self.view, 1)  # fill
+        self.sketch_view = SketchView()  # 2D sketch canvas
+        self.sketch_view.changed.connect(self._sketch_changed)  # keep tree and file up to date
+        self.sketch_view.selection_changed.connect(self._sketch_selected)  # fill the dimension field
+        self.view_stack = QStackedWidget()  # 3D view or sketch
+        self.view_stack.addWidget(self.view)  # page 0: 3D
+        self.view_stack.addWidget(self.sketch_view)  # page 1: sketch
+        self.canvas_layout.addWidget(self.view_stack, 1)  # fill
+        self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.canvas_layout.addWidget(self._build_bottom())  # Model / Motion study tabs and status bar
         self.splitter.setSizes([260, 0, 940, 0, 350])  # starting widths (hidden skeleton panels get none)
         self._refresh_tree()  # planes and origin even before a build
@@ -89,7 +109,18 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
             self.ribbon_tabs.addTab(tab)  # add tab
         self.ribbon_tabs.currentChanged.connect(self.ribbon_pages.setCurrentIndex)  # switch rows
         col.addWidget(self.ribbon_pages)  # buttons
-        col.addWidget(self.ribbon_tabs)  # tabs
+        under = QHBoxLayout()  # tabs and command search on one line
+        under.addWidget(self.ribbon_tabs, 1)  # tabs
+        self.command_search = QLineEdit()  # search every command
+        self.command_search.setPlaceholderText("Search commands")  # hint
+        self.command_search.setFixedWidth(220)  # compact
+        completer = QCompleter(sorted(self.tool_buttons))  # every ribbon command
+        completer.setCaseSensitivity(Qt.CaseInsensitive)  # any case
+        completer.setFilterMode(Qt.MatchContains)  # match anywhere
+        self.command_search.setCompleter(completer)  # suggestions
+        self.command_search.returnPressed.connect(lambda: self.run_command(self.command_search.text()))  # run on Enter
+        under.addWidget(self.command_search)  # right side
+        col.addLayout(under)  # add
         return box  # ribbon
 
     def _tool_button(self, label: str, kind: str, method: str | None, note: str) -> QToolButton:  # one ribbon button
@@ -136,6 +167,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
             tabs.addWidget(btn)  # add
             self.left_stack.addWidget(page)  # page
         self.left_tabs = group  # remember
+        self.left_stack.addWidget(self._sketch_page())  # page 4: sketch properties (shown while sketching)
         tabs.addStretch(1)  # push left
         col.addLayout(tabs)  # tab row
         col.addWidget(self.left_stack, 1)  # pages
@@ -190,6 +222,50 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         col.addStretch(1)  # push up
         return page  # page
 
+    def _sketch_page(self) -> QWidget:  # properties while sketching
+        page = QWidget()  # page
+        col = QVBoxLayout(page)  # stacked
+        col.setContentsMargins(6, 6, 6, 6)  # margin
+        self.sketch_title = QLabel("Sketch")  # heading
+        self.sketch_title.setStyleSheet("font-weight:600;")  # bold
+        col.addWidget(self.sketch_title)  # add
+        self.sel_label = QLabel("Nothing selected. Pick an entity with Select, or draw one.")  # selected entity
+        self.sel_label.setWordWrap(True)  # wrap
+        col.addWidget(self.sel_label)  # add
+        form = QFormLayout()  # sizes
+        self.dim_value = QDoubleSpinBox()  # smart dimension value
+        self.dim_value.setRange(0.01, 10000)  # mm
+        self.dim_value.setDecimals(2)  # precision
+        self.dim_value.setSuffix(" mm")  # unit
+        self.dim_which = QComboBox()  # which size of a rectangle
+        self.dim_which.addItems(["width", "height"])  # choices
+        form.addRow("Size", self.dim_value)  # row
+        form.addRow("Rectangle side", self.dim_which)  # row
+        col.addLayout(form)  # add
+        apply = QPushButton("Apply dimension")  # drive the size
+        apply.clicked.connect(self.apply_dimension)  # wire
+        col.addWidget(apply)  # add
+        self.depth = QDoubleSpinBox()  # extrude depth
+        self.depth.setRange(0.1, 2000)  # mm
+        self.depth.setValue(10.0)  # default
+        self.depth.setSuffix(" mm")  # unit
+        dform = QFormLayout()  # depth row
+        dform.addRow("Extrude depth", self.depth)  # row
+        col.addLayout(dform)  # add
+        ext = QPushButton("Extrude")  # extrude now
+        ext.setObjectName("Primary")  # main action
+        ext.clicked.connect(self.extrude_sketch)  # wire
+        col.addWidget(ext)  # add
+        done = QPushButton("Exit sketch")  # back to 3D
+        done.clicked.connect(self.exit_sketch)  # wire
+        col.addWidget(done)  # add
+        lim = QLabel(sk.LIMITS)  # honest limits
+        lim.setWordWrap(True)  # wrap
+        lim.setStyleSheet("color:#7E848C;font-size:11px;")  # muted
+        col.addWidget(lim)  # add
+        col.addStretch(1)  # push up
+        return page  # page
+
     def _planned_page(self, text: str) -> QWidget:  # honest empty page
         label = QLabel(text)  # message
         label.setWordWrap(True)  # wrap
@@ -223,7 +299,11 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         hide.setEnabled(False)  # greyed out
         appearance = self._view_button("appearance", "Appearances: planned (see Roadmap)")  # planned
         appearance.setEnabled(False)  # greyed out
-        for w in (fit, views, style, section, hide, appearance):  # order
+        persp = self._view_button("views3d", "Perspective: planned (orthographic only today)")  # planned
+        persp.setEnabled(False)  # greyed out
+        camera = self._view_button("fit", "Camera and lighting presets: planned")  # planned
+        camera.setEnabled(False)  # greyed out
+        for w in (fit, views, style, section, hide, appearance, persp, camera):  # order
             row.addWidget(w)  # add
         row.addStretch(1)  # centre
         return bar  # strip
@@ -297,19 +377,28 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         note.setWordWrap(True)  # wrap
         note.setStyleSheet("color:#7E848C;font-size:11px;")  # muted
         col.addWidget(note)  # add
-        row.addWidget(pane, 1)  # pane
+        self.task_stack = QStackedWidget()  # one page per task pane tab
+        self.task_stack.addWidget(pane)  # Roadmap
+        self.files_list = QTreeWidget()  # File explorer: the project's CAD files
+        self.files_list.setHeaderLabels(["Project CAD files", "Size"])  # columns
+        self.task_stack.addWidget(self.files_list)  # File explorer page
+        planned_panes = [("library", "Design library"), ("appearance", "Appearances"), ("params", "Custom properties"), ("stress", "Simulation advisor")]  # not built yet
+        for _kind, name in planned_panes:  # each planned pane
+            self.task_stack.addWidget(self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # honest page
+        row.addWidget(self.task_stack, 1)  # pane area
         strip = QVBoxLayout()  # icon strip
         strip.setContentsMargins(2, 6, 2, 6)  # margin
-        for kind, tip, works in (("roadmap", "Roadmap (what works and what is planned)", True), ("library", "Design library: planned", False), ("folder", "File explorer: planned", False), ("appearance", "Appearances: planned", False), ("params", "Custom properties: planned", False)):  # task pane tabs
+        group = QButtonGroup(panel)  # one pane at a time
+        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned") for k, n in planned_panes]  # strip buttons
+        for i, (kind, tip) in enumerate(tabs):  # each button
             btn = QToolButton()  # strip button
-            btn.setIcon(make_icon(kind, "#4F8EF7", 22))  # icon
+            btn.setIcon(make_icon(kind, "#4F8EF7" if i < 2 else "#8A9099", 22))  # planned ones grey
             btn.setIconSize(QSize(20, 20))  # size
             btn.setToolTip(tip)  # what it is
-            btn.setEnabled(works)  # planned ones greyed out
-            if works:  # roadmap toggles the pane
-                btn.setCheckable(True)  # toggle
-                btn.setChecked(True)  # open
-                btn.toggled.connect(pane.setVisible)  # show or hide
+            btn.setCheckable(True)  # tab-like
+            btn.setChecked(i == 0)  # Roadmap open
+            btn.clicked.connect(lambda _c=False, n=i: self._show_task_pane(n))  # switch
+            group.addButton(btn, i)  # exclusive
             strip.addWidget(btn)  # add
         strip.addStretch(1)  # push up
         row.addLayout(strip)  # strip on the far right
@@ -319,6 +408,161 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
     def show_parameters(self) -> None:  # open the properties tab on the left
         self.left_tabs.button(1).setChecked(True)  # tab state
         self.left_stack.setCurrentIndex(1)  # page
+
+    # ---- sketching ------------------------------------------------------------------------
+    def _sketch_file(self):  # where sketches are saved
+        return self.ctx.project.path("cad/sketches.json")  # path
+
+    def _save_sketches(self) -> None:  # write sketches and extrudes
+        sk.save_sketches(self._sketch_file(), self.sketches, self.extrudes)  # save
+        self.ctx.project.dirty = True  # unsaved change
+
+    def sketch_new(self) -> None:  # start a sketch on the Top plane
+        sketch = sk.Sketch(name=f"Sketch {len(self.sketches) + 1}")  # new sketch
+        self.sketches.append(sketch)  # keep it
+        self.sketch_view.sketch = sketch  # edit it
+        self.sketch_view.selected = None  # nothing picked
+        self.sketch_view.set_tool("rect")  # start with a rectangle, the most used tool
+        self.view_stack.setCurrentIndex(1)  # show the sketch
+        self.left_stack.setCurrentIndex(4)  # sketch properties
+        self.sketch_title.setText(f"{sketch.name} on {sketch.plane}")  # heading
+        self.editing.setText(f"Editing {sketch.name}")  # status bar
+        self.ribbon_tabs.setCurrentIndex(list(RIBBON).index("Sketch"))  # Sketch tab
+        self._refresh_tree()  # tree
+        self.ctx.log(f"{sketch.name} started on the Top plane. Only the Top plane is available today.")  # console
+
+    def _ensure_sketch(self) -> None:  # tools need an open sketch
+        if self.view_stack.currentIndex() != 1:  # not sketching
+            self.sketch_new()  # start one
+
+    def tool_line(self) -> None:  # Line tool
+        self._ensure_sketch()  # sketch open
+        self.sketch_view.set_tool("line")  # tool
+
+    def tool_rect(self) -> None:  # Rectangle tool
+        self._ensure_sketch()  # sketch open
+        self.sketch_view.set_tool("rect")  # tool
+
+    def tool_circle(self) -> None:  # Circle tool
+        self._ensure_sketch()  # sketch open
+        self.sketch_view.set_tool("circle")  # tool
+
+    def focus_dimension(self) -> None:  # Smart dimension: pick, then type the size
+        self._ensure_sketch()  # sketch open
+        self.sketch_view.set_tool("select")  # pick entities
+        self.left_stack.setCurrentIndex(4)  # sketch properties
+        self.dim_value.setFocus()  # type here
+
+    def apply_dimension(self) -> None:  # drive the selected entity's size
+        ent = self.sketch_view.selected  # picked entity
+        if not ent:  # nothing
+            self.ctx.report("Warning", "Select a sketch entity first", "cad")  # explain
+            return  # stop
+        self.sketch_view.sketch.set_size(ent, self.dim_value.value(), self.dim_which.currentText())  # resize
+        self.sketch_view.update()  # repaint
+        self._sketch_changed()  # save and refresh
+        self._sketch_selected()  # new label
+
+    def _sketch_selected(self) -> None:  # show the picked entity and its size
+        ent = self.sketch_view.selected  # picked entity
+        if not ent:  # nothing
+            self.sel_label.setText("Nothing selected.")  # say so
+            return  # done
+        self.sel_label.setText(ent.label())  # describe it
+        size = ent.length() if ent.kind == "line" else abs(ent.c) if ent.kind == "rect" else 2 * ent.c  # current size
+        self.dim_value.setValue(size)  # ready to edit
+
+    def _sketch_changed(self) -> None:  # an entity was added, removed or resized
+        self._save_sketches()  # save
+        self._refresh_tree()  # tree
+
+    def exit_sketch(self) -> None:  # back to the 3D view
+        self.sketch_view.finish_chain()  # stop any chain
+        self.view_stack.setCurrentIndex(0)  # 3D view
+        self.left_tabs.button(0).setChecked(True)  # feature tree tab
+        self.left_stack.setCurrentIndex(0)  # feature tree
+        self.editing.setText("Editing part: Chassis (RB-1)")  # status bar
+
+    def extrude_sketch(self) -> None:  # boss-extrude the current (or last) sketch
+        sketch = self.sketch_view.sketch if self.sketch_view.sketch in self.sketches else (self.sketches[-1] if self.sketches else None)  # which sketch
+        if sketch is None:  # nothing drawn
+            self.ctx.report("Warning", "Draw a sketch first (Sketch tab, then Rectangle or Circle)", "cad")  # explain
+            return  # stop
+        depth = self.depth.value()  # depth
+        try:  # closed outline needed
+            res = sk.extrude(sketch, depth)  # mesh and volume
+        except ValueError as exc:  # open sketch
+            self.ctx.report("Warning", f"Extrude: {exc}", "cad")  # explain
+            return  # stop
+        self.extrudes.append({"name": f"Extrude {len(self.extrudes) + 1}", "sketch": sketch.name, "depth": depth})  # remember the feature
+        self._save_sketches()  # save
+        self.exit_sketch()  # back to 3D
+        self._show_extrudes()  # draw
+        self._refresh_tree()  # tree
+        density = cad.DENSITIES.get(self.material.currentText(), 1240.0)  # kg/m³
+        self.ctx.log(f"{self.extrudes[-1]['name']}: {sketch.name}, {depth:g} mm, {res.profiles} outline(s), volume {res.volume_mm3 / 1000:.2f} cm³, mass {res.volume_mm3 * 1e-9 * density * 1000:.1f} g ({self.material.currentText()}). {res.limits}")  # result with limits
+
+    def _show_extrudes(self) -> None:  # draw every extruded body next to the chassis
+        by_name = {s.name: s for s in self.sketches}  # sketches by name
+        shift = (self.params.length / 2 + 40.0) if self.result else 0.0  # beside the chassis, not inside it
+        for ex in self.extrudes:  # each extrude
+            sketch = by_name.get(ex["sketch"])  # its sketch
+            if sketch is None:  # sketch gone
+                continue  # skip
+            try:  # sketch may have been opened since
+                res = sk.extrude(sketch, ex["depth"])  # mesh
+            except ValueError:  # no longer closed
+                continue  # skip
+            self.view.add_body(res.triangles, "#9AA4B1", (shift, 0.0, 0.0))  # grey body
+
+    def _show_task_pane(self, index: int) -> None:  # switch the right task pane
+        if index == 1:  # File explorer
+            self.refresh_files()  # current files
+        self.task_stack.setCurrentIndex(index)  # show it
+
+    def refresh_files(self) -> None:  # list the project's CAD files
+        self.files_list.clear()  # empty
+        folder = self.ctx.project.path("cad")  # cad folder
+        for f in sorted(folder.glob("*")) if folder.exists() else []:  # each file
+            if f.is_file():  # files only
+                QTreeWidgetItem(self.files_list, [f.name, f"{f.stat().st_size / 1024:.0f} KB"])  # one row
+        if not self.files_list.topLevelItemCount():  # nothing yet
+            QTreeWidgetItem(self.files_list, ["No CAD files yet. Press Rebuild.", ""])  # hint
+
+    def _view_menu(self, pos) -> None:  # right-click shortcut menu in the 3D view
+        menu = QMenu(self.view)  # menu
+        menu.addAction("Zoom to fit", self._fit)  # works
+        views = menu.addMenu("View orientation")  # standard views
+        for name, (yaw, pitch) in STANDARD_VIEWS.items():  # each view
+            views.addAction(name, lambda n=name, y=yaw, p=pitch: self.view.set_view(n, y, p))  # jump
+        style = menu.addMenu("Display style")  # styles
+        style.addAction("Shaded", lambda: self._set_display("shaded"))  # works
+        style.addAction("Wireframe", lambda: self._set_display("wireframe"))  # works
+        menu.addAction("Rebuild", self.rebuild)  # works
+        menu.addSeparator()  # planned below
+        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Section view (Planned)", "Perspective (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
+            menu.addAction(name).setEnabled(False)  # shown greyed out
+        menu.popup(self.view.mapToGlobal(pos))  # show it
+        self._last_menu = menu  # keep for tests
+
+    def run_command(self, text: str) -> str:  # command search: run a ribbon command by name
+        name = next((n for n in self.tool_buttons if n.lower() == text.strip().lower()), None) or next((n for n in self.tool_buttons if text.strip().lower() in n.lower()), None)  # exact, then partial match
+        if not name:  # nothing found
+            self.ctx.log(f"No CAD command called '{text}'")  # say so
+            return "none"  # result
+        btn = self.tool_buttons[name]  # its button
+        if not btn.isEnabled():  # planned
+            self.ctx.log(f"{name} is planned and not built yet. See the Roadmap pane.")  # honest answer
+            return "planned"  # result
+        btn.click()  # run it
+        return "ran"  # result
+
+    def send_to_robot_and_open(self) -> None:  # URDF link, then show the robot
+        self.send_to_robot()  # update base_link
+        self.ctx.open_in.emit("robotics")  # switch workspace
+
+    def open_pcb(self) -> None:  # the board this chassis carries
+        self.ctx.open_in.emit("pcb")  # switch workspace
 
     def open_drawings(self) -> None:  # drawings live in Documents and manufacturing
         self.ctx.open_in.emit("docs")  # switch workspace
@@ -374,6 +618,12 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
                 ("Front plane", []), ("Top plane", []), ("Right plane", []), ("Origin", [])]  # reference geometry
         if built:  # features of the chassis, in build order
             rows += [("Parameters (spreadsheet)", []), ("Extrude 1 (plate)", ["Sketch 1 (rectangle)"]), ("Cut 1 (wheel notch left)", ["Sketch 2"]), ("Cut 2 (wheel notch right)", ["Sketch 3"]), ("Holes 1 (board holes x4)", ["Sketch 4 (hole centres)"])]  # features
+        used = {ex["sketch"] for ex in getattr(self, "extrudes", [])}  # sketches consumed by an extrude
+        for ex in getattr(self, "extrudes", []):  # extrudes from your own sketches
+            rows.append((f"{ex['name']} ({ex['depth']:g} mm)", [ex["sketch"]]))  # feature with its sketch
+        for sketch in getattr(self, "sketches", []):  # sketches not yet extruded
+            if sketch.name not in used:  # free sketch
+                rows.append((f"{sketch.name} ({len(sketch.entities)} entities)", []))  # row
         for text, kids in rows:  # each row
             item = QTreeWidgetItem(root, [text])  # row
             for kid in kids:  # its sketch
@@ -397,6 +647,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.view.clear()  # new picture
         self.view.add_body(cad.read_stl(self.result.stl), "#F5A524")  # chassis in the CAD hue
         self.place_board(quiet=True)  # keep the board on top
+        self._show_extrudes()  # bodies made from sketches
         m = self.result.mass  # mass properties
         self.mass_label.setText(f"Volume {m.volume_mm3 / 1000:.1f} cm³\nMass {m.mass_kg * 1000:.1f} g ({self.params.material})\nCoM {m.com_mm[0]:.1f}, {m.com_mm[1]:.1f}, {m.com_mm[2]:.1f} mm\nIzz {m.inertia_kg_m2[5]:.3e} kg·m²\nEngine: {m.engine}\nLimits: {m.limits}")  # numbers with engine and limits
         self._refresh_tree()  # tree
