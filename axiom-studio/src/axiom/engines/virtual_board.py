@@ -31,9 +31,9 @@ class QemuBoard:  # one running QEMU with a GDB server
         self.proc: subprocess.Popen | None = None  # running emulator
 
     def command(self) -> list[str]:  # QEMU command line
-        return [self.exe or "qemu-system-arm", "-machine", self.machine, "-nographic", "-monitor", "none", "-serial", "null", "-kernel", str(self.elf), "-S", "-gdb", f"tcp::{self.gdb_port}"]  # halted, GDB server on
+        return [self.exe or "qemu-system-arm", "-machine", self.machine, "-nographic", "-monitor", "none", "-serial", "null", "-kernel", str(self.elf), "-S", "-gdb", f"tcp:127.0.0.1:{self.gdb_port}"]  # halted, GDB server on IPv4 localhost only
 
-    def start(self, wait_s: float = 10.0) -> None:  # start and wait for the GDB port
+    def start(self, wait_s: float = 45.0) -> None:  # start and wait for the GDB port
         if not self.exe:  # not installed
             raise RuntimeError("QEMU was not found. It ships with the Axiom Studio installer.")  # clear message
         self.proc = subprocess.Popen(self.command(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)  # start it
