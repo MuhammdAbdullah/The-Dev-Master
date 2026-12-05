@@ -220,3 +220,16 @@ def test_workspace_themes_and_global_override(window):  # PCB dark, CAD light; o
     window.ctx.settings.workspace_themes = False  # one theme everywhere
     window.apply_theme()  # re-theme
     assert window.pages["cad"].styleSheet() == "" and window.theme_name("cad").startswith("Axiom")  # pages follow the global theme
+
+
+def test_settings_engine_setup_button(window, tmp_path, monkeypatch):  # Check engines / Set up engines
+    import json  # report file
+    from axiom.ui import settings_page  # module under test
+    data = tmp_path / "Axiom Studio"  # fake LOCALAPPDATA folder
+    data.mkdir()  # create it
+    (data / "engine-check.json").write_text(json.dumps({"results": [{"status": "ok"}, {"status": "missing"}]}))  # two checks
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))  # point at it
+    page = settings_page.SettingsPage(window.ctx)  # fresh page reads the report
+    assert page.check_label.text() == "1 of 2 engines passed"  # summary read
+    assert not page.setup_button.isEnabled()  # from source: no setup tool
+    assert page.run_engine_setup() is False  # nothing started

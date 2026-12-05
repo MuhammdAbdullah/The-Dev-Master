@@ -45,6 +45,14 @@ Layout, workflow and shortcuts only; no logos, icons or names are copied. "Close
 - Honest status: of the familiar keys, many are reserved but **planned** because the action is not built yet (most PCB editing keys, because the KiCad editors are not hosted; LTspice place keys, because there is no drawn schematic; TIA branch keys). The cheat sheet and overlay mark each key "works now" or "planned".
 - Not yet: ribbon/menu tooltips do not show the keys yet; keys were tested headless only, not on a real Windows keyboard layout (non-US layouts may map symbol keys such as `/` and `*` differently).
 
+## Navigation, themes, CAD sketcher, CI (2026-12-05 evening, tested headless)
+- Slim strip on the left (68 px): Hub, the current workspace, only the related workspaces (map in workspaces/related.py), the last 2 visited, then All (opens the map) and Settings. Back/forward, breadcrumb and the carried chip are unchanged. Screenshots: docs/screenshots/nav/.
+- Per-workspace themes like each reference tool (PCB/SI "EDA dark", Firmware "IDE dark", CAD/Analysis "CAD light grey", PLC light, Factory dark, ...). Settings has a switch to use one theme everywhere. 140 ms fade between workspaces (off with reduce motion). These are our own colours, not the vendors' assets.
+- CAD sketcher: line, rectangle, circle, smart dimension, extrude to a new body (area x depth volume). No relations, arcs, trim or cut yet (see docs/cad_todo.md).
+- Hardware link workspace (from the factory thread) merged, with its own shortcut set.
+- Packaging PR 11 merged: installer builds in .github/workflows/axiom-release.yml; Settings has "Check engines / Set up engines" (starts Axiom Engine Setup.exe in the installed app, shows the last engine-check.json summary). Untested on real Windows yet.
+- CI: pushes run only on axiom-studio, newer pushes cancel older runs, so fewer failure e-mails.
+
 ## Works (tested headless)
 
 ### Shell and shared model

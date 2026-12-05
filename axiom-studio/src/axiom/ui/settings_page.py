@@ -2,6 +2,12 @@
 
 from __future__ import annotations  # allow modern type hints
 
+import json  # engine check report
+import os  # LOCALAPPDATA
+import subprocess  # start the setup tool
+import sys  # where the app runs from
+from pathlib import Path  # paths
+
 from PySide6.QtCore import Signal as QtSignal  # Qt signal type
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,  # widgets
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel,  # more widgets
@@ -113,6 +119,14 @@ class SettingsPage(QWidget):  # the Settings screen
         f = QFormLayout(eng)  # rows
         for info in discover_engines(s.engine_paths):  # each known engine
             f.addRow(info.title, QLabel(info.path or "not found"))  # name and path
+        self.check_label = QLabel(self.last_check_text())  # last report from the setup tool
+        self.check_label.setWordWrap(True)  # long lines wrap
+        f.addRow("Last engine check", self.check_label)  # row
+        self.setup_button = QPushButton("Check engines / Set up engines")  # starts Axiom Engine Setup
+        self.setup_button.setToolTip("Runs Axiom Engine Setup.exe from the install folder")  # explain
+        self.setup_button.setEnabled(setup_tool_path() is not None)  # only when installed
+        self.setup_button.clicked.connect(self.run_engine_setup)  # start it
+        f.addRow("", self.setup_button)  # row
         layout.addWidget(eng)  # add group
 
         self.shortcut_editor = ShortcutEditor(ctx.shortcuts, self.shortcuts_changed.emit)  # per-workspace keys, clash check, cheat sheet
@@ -123,6 +137,25 @@ class SettingsPage(QWidget):  # the Settings screen
         save.clicked.connect(self.save)  # wire it
         layout.addWidget(save)  # add it
         layout.addStretch(1)  # push everything up
+
+    def last_check_text(self) -> str:  # one line from engine-check.json
+        report = engine_check_report()  # parsed report or None
+        if report is None:  # never run
+            return "No check yet"  # say so
+        items = report.get("results", []) if isinstance(report, dict) else []  # one entry per engine check
+        if not isinstance(items, list):  # unknown shape
+            return "Report found (unreadable format)"  # say so
+        ok = sum(1 for e in items if isinstance(e, dict) and e.get("status") == "ok")  # working engines
+        return f"{ok} of {len(items)} engines passed"  # summary
+
+    def run_engine_setup(self) -> bool:  # start the setup tool without waiting
+        tool = setup_tool_path()  # where it is
+        if tool is None:  # running from source
+            self.ctx.log("Axiom Engine Setup is only in the installed app")  # explain
+            return False  # nothing started
+        subprocess.Popen([str(tool)], cwd=str(tool.parent))  # start it, the app keeps running
+        self.ctx.log(f"Started {tool.name}")  # console note
+        return True  # started
 
     def save_key(self) -> None:  # store the typed key
         key = self.key_input.text().strip()  # typed text
@@ -154,3 +187,21 @@ class SettingsPage(QWidget):  # the Settings screen
         s.save()  # write settings.json (no key inside)
         self.ctx.log("Settings saved")  # console note
         self.applied.emit()  # tell the main window
+
+
+def setup_tool_path() -> Path | None:  # Axiom Engine Setup.exe next to the installed app
+    if not getattr(sys, "frozen", False):  # running from source
+        return None  # no setup tool
+    tool = Path(sys.executable).parent / "Axiom Engine Setup.exe"  # beside Axiom Studio.exe
+    return tool if tool.exists() else None  # only if present
+
+
+def engine_check_report() -> dict | list | None:  # %LOCALAPPDATA%\Axiom Studio\engine-check.json
+    base = os.environ.get("LOCALAPPDATA")  # Windows per-user data
+    if not base:  # not Windows
+        return None  # no report
+    path = Path(base) / "Axiom Studio" / "engine-check.json"  # report file
+    try:  # it may be missing or half written
+        return json.loads(path.read_text(encoding="utf-8"))  # parsed
+    except (OSError, ValueError):  # missing or bad
+        return None  # no report
