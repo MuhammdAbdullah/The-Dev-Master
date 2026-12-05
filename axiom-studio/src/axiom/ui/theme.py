@@ -44,8 +44,8 @@ def stylesheet(theme: str) -> str:  # build the Qt style sheet for the whole app
     QMenuBar, QMenu {{ background: {t['panel']}; color: {t['text']}; }}
     QMenu::item:selected, QMenuBar::item:selected {{ background: {t['raised']}; }}
     #Rail {{ background: {t['panel']}; border-right: 1px solid {t['border']}; }}
-    #RailGroup {{ color: {t['muted']}; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding: 6px 0 2px 0; }}
-    #RailButton {{ background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 0; color: {t['muted']}; text-align: left; padding: 0 10px; min-height: 32px; }}
+    #RailGroup {{ color: {t['muted']}; font-size: 9px; font-weight: 600; padding: 6px 0 1px 0; }}
+    #RailButton {{ background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 6px; color: {t['muted']}; font-size: 10px; padding: 2px; }}
     #RailButton:hover {{ background: {t['raised']}; color: {t['text']}; }}
     #TopBar {{ background: {t['panel']}; border-bottom: 1px solid {t['border']}; }}
     #Breadcrumb {{ background: transparent; border: 0; font-weight: 600; font-size: 14px; }}
