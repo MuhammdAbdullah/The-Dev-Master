@@ -153,3 +153,13 @@ def test_cad_to_robot_flow(window, tmp_path):  # template -> chassis in CAD -> m
     assert (pkg / "meshes" / "chassis.stl").exists() and (pkg / "urdf" / "rb1.urdf").exists()  # files written
     rob.check()  # check_urdf (if installed)
     assert not [window.problems.item(i).text() for i in range(window.problems.count()) if "check_urdf" in window.problems.item(i).text()]  # passed
+
+
+def test_device_bridge_follows_firmware_target(window):  # switching in one place shows everywhere
+    window.open_workspace("firmware")  # Firmware page
+    page = window.pages["firmware"]  # its page
+    window.ctx.bridge.set_mode("mcu:U1", "real")  # switch through the bridge
+    assert page.target.currentText() == "Real board (USB)"  # firmware target follows
+    assert "real" in window.bridge.text()  # top bar shows it
+    page.target.setCurrentIndex(0)  # switch back in the firmware page
+    assert window.ctx.bridge.mode("mcu:U1") == "virtual"  # bridge follows

@@ -33,6 +33,9 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         bar = QHBoxLayout()  # toolbar
         self.target = QComboBox()  # where to run
         self.target.addItems(["Virtual board", "Real board (USB)"])  # choices
+        self.target.setCurrentIndex(0 if self.ctx.bridge.mode("mcu:U1") == "virtual" else 1)  # follow the Device Bridge
+        self.ctx.bridge.changed.connect(lambda e: self.target.setCurrentIndex(0 if e.mode == "virtual" else 1) if e.id == "mcu:U1" else None)  # stay in step
+        self.target.currentIndexChanged.connect(lambda i: self.ctx.bridge.set_mode("mcu:U1", "virtual" if i == 0 else "real") if self.ctx.bridge.mode("mcu:U1") != ("virtual" if i == 0 else "real") else None)  # and the other way
         self.probe = QComboBox()  # probe type for the real board
         self.probe.addItems(list(PROBES))  # ST-LINK, CMSIS-DAP, J-Link
         for text, slot in (("New project", self.new_project), ("Update pins.h", self.update_pins), ("Build", self.build_fw), ("Debug", self.start_debug), ("Resume", self.resume), ("Step into", self.step_into), ("Step over", self.step_over), ("Step return", self.step_return), ("Stop", self.stop_debug), ("Add micro-ROS node", self.add_microros), ("Flash real board", self.flash)):  # actions

@@ -2,7 +2,7 @@
 
 Last updated: 5 December 2026. Plain status of what works. "Tested headless" means it ran in automated tests on Linux without a screen. Nothing has been run on Windows with a real display yet.
 
-## Works (tested headless, 39 tests pass)
+## Works (tested headless, 40 tests pass)
 
 ### Shell and shared model
 - Project folder with `project.axiom.json`: parts, signals (rename once, every view updates), MCU pin map, links, robot links/joints, runs.
@@ -25,7 +25,7 @@ Last updated: 5 December 2026. Plain status of what works. "Tested headless" mea
 - Live pin states: read from the STM32 GPIO registers whenever the debugger stops and shown in the Circuit and PCB pin map (register maths tested; QEMU does not model STM32 GPIO, so on the virtual board they read 0; on a real board they should work but are untested). Not yet drawn on the schematic picture or the 3D board.
 - Serial / USB CDC monitor with logging and number extraction works (tested through a loopback port); plotting comes with the Virtual instruments workspace.
 - micro-ROS node template (cmd_vel in, wheel ticks out) is written; it builds only once the micro-ROS static library is added, which is not done yet.
-- Device Bridge switch: not built.
+- Device Bridge: top-bar switch list; the main board MCU can be switched virtual/real and the Firmware target follows (tested). Other parts join as their workspaces arrive.
 - Co-simulation Run button: not built.
 - No Windows installer yet; run from source.
 
