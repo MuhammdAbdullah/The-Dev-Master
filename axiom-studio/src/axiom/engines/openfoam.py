@@ -102,20 +102,20 @@ def write_case(study: BoxFlowStudy, case: Path) -> Path:  # every OpenFOAM dicti
     lx, ly, lz = study.size_mm  # box size
     nx, ny, nz = study.cells  # divisions
     model = pick_model(study)  # flow regime
-    (case / "system" / "blockMeshDict").write_text(_header("dictionary", "blockMeshDict") + f"""convertToMeters 0.001;
-vertices ( (0 0 0) ({lx} 0 0) ({lx} {ly} 0) (0 {ly} 0) (0 0 {lz}) ({lx} 0 {lz}) ({lx} {ly} {lz}) (0 {ly} {lz}) );
-blocks ( hex (0 1 2 3 4 5 6 7) ({nx} {ny} {nz}) simpleGrading (1 1 1) );
-edges ();
-boundary ( walls {{ type wall; faces ( (0 4 7 3) (1 2 6 5) (0 1 5 4) (3 7 6 2) (0 3 2 1) (4 5 6 7) ); }} );
-mergePatchPairs ();
+    (case / "system" / "blockMeshDict").write_text(_header("dictionary", "blockMeshDict") + f"""convertToMeters 0.001;  // drawing is in mm
+vertices ( (0 0 0) ({lx} 0 0) ({lx} {ly} 0) (0 {ly} 0) (0 0 {lz}) ({lx} 0 {lz}) ({lx} {ly} {lz}) (0 {ly} {lz}) );  // box corners
+blocks ( hex (0 1 2 3 4 5 6 7) ({nx} {ny} {nz}) simpleGrading (1 1 1) );  // one uniform block
+edges ();  // straight edges
+boundary ( walls {{ type wall; faces ( (0 4 7 3) (1 2 6 5) (0 1 5 4) (3 7 6 2) (0 3 2 1) (4 5 6 7) ); }} );  // every face starts as wall
+mergePatchPairs ();  // nothing to merge
 """, encoding="utf-8")  # one structured block, all faces start as wall
-    (case / "system" / "topoSetDict").write_text(_header("dictionary", "topoSetDict") + f"""actions
-(
-    {{ name inletFaces; type faceSet; action new; source patchToFace; patch walls; }}
-    {{ name inletFaces; type faceSet; action subset; source boxToFace; box {_vent_box(study, study.inlet)}; }}
-    {{ name outletFaces; type faceSet; action new; source patchToFace; patch walls; }}
-    {{ name outletFaces; type faceSet; action subset; source boxToFace; box {_vent_box(study, study.outlet)}; }}
-);
+    (case / "system" / "topoSetDict").write_text(_header("dictionary", "topoSetDict") + f"""actions  // face selections
+(  // list start
+    {{ name inletFaces; type faceSet; action new; source patchToFace; patch walls; }}  // all wall faces
+    {{ name inletFaces; type faceSet; action subset; source boxToFace; box {_vent_box(study, study.inlet)}; }}  // keep those in the inlet vent
+    {{ name outletFaces; type faceSet; action new; source patchToFace; patch walls; }}  // all wall faces
+    {{ name outletFaces; type faceSet; action subset; source boxToFace; box {_vent_box(study, study.outlet)}; }}  // keep those in the outlet vent
+);  // list end
 """, encoding="utf-8")  # select wall faces inside each vent rectangle
     (case / "system" / "createPatchDict").write_text(_header("dictionary", "createPatchDict") + """pointSync false;
 patches
@@ -124,10 +124,10 @@ patches
     { name outlet; patchInfo { type patch; } constructFrom set; set outletFaces; }
 );
 """, encoding="utf-8")  # turn the selected faces into inlet and outlet patches
-    (case / "system" / "controlDict").write_text(_header("dictionary", "controlDict") + f"""application simpleFoam;
-startFrom startTime; startTime 0; stopAt endTime; endTime {study.iterations}; deltaT 1;
-writeControl timeStep; writeInterval {study.iterations}; purgeWrite 1; writeFormat ascii; writePrecision 8;
-runTimeModifiable false;
+    (case / "system" / "controlDict").write_text(_header("dictionary", "controlDict") + f"""application simpleFoam;  // steady incompressible solver
+startFrom startTime; startTime 0; stopAt endTime; endTime {study.iterations}; deltaT 1;  // one iteration per step
+writeControl timeStep; writeInterval {study.iterations}; purgeWrite 1; writeFormat ascii; writePrecision 8;  // readable output
+runTimeModifiable false;  // settings fixed during the run
 """, encoding="utf-8")  # run length; results are read from the written fields afterwards
     (case / "system" / "fvSchemes").write_text(_header("dictionary", "fvSchemes") + """ddtSchemes { default steadyState; }
 gradSchemes { default Gauss linear; grad(U) cellLimited Gauss linear 1; }
@@ -352,5 +352,5 @@ def run_box_flow(tools: dict[str, str], study: BoxFlowStudy, case: Path, memory_
               "max_speed_m_s": last.get("umax", 0.0), "worst_final_residual": final_res}  # speed and residual
     units = {"pressure_drop_pa": "Pa", "flow_rate_m3_h": "m³/h", "max_speed_m_s": "m/s", "worst_final_residual": ""}  # units
     return StudyResult(True, f"{version} simpleFoam ({model})", fidelity, limits, values, units,  # success
-                       {"speed_mid_plane": read_mid_plane_speed(study, case)}, history, tail(log_all),  # plot data
-                       [str(case)], "Converged." if converged else "Finished, not fully converged.")  # message
+                       {"speed_mid_plane": read_mid_plane_speed(study, case)}, history=history, log=tail(log_all),  # plot data
+                       files=[str(case)], message="Converged." if converged else "Finished, not fully converged.")  # message

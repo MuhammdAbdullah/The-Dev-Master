@@ -19,6 +19,16 @@ ENGINES = {  # engine id -> (title, executable names, Windows install globs)
     "renode": ("Renode", ["renode"], [r"C:\Program Files\Renode\bin\Renode.exe"]),  # MCU simulator
     "ros2": ("ROS 2", ["ros2"], [r"C:\pixi_ws\ros2-windows\Scripts\ros2.exe"]),  # ROS 2
     "check_urdf": ("URDF checker", ["check_urdf"], []),  # urdfdom tool
+    "gmsh": ("Gmsh mesher", ["gmsh"], [r"C:\Program Files\gmsh*\gmsh.exe", r"C:\gmsh*\gmsh.exe"]),  # meshing (Analysis)
+    "ccx": ("CalculiX solver", ["ccx", "ccx_static", "ccx_2.21", "ccx_2.22"], [r"C:\Program Files*\bConverged\CalculiX\ccx\ccx*.exe", r"C:\CalculiX\ccx*.exe"]),  # FEM (Analysis)
+    "elmer": ("Elmer solver", ["ElmerSolver"], [r"C:\Program Files\Elmer*\bin\ElmerSolver.exe"]),  # heat (Analysis)
+    "simpleFoam": ("OpenFOAM simpleFoam", ["simpleFoam"], []),  # CFD (Analysis); Windows build sets its own PATH
+    "blockMesh": ("OpenFOAM blockMesh", ["blockMesh"], []),  # CFD mesher (Analysis)
+    "topoSet": ("OpenFOAM topoSet", ["topoSet"], []),  # CFD vent selection (Analysis)
+    "createPatch": ("OpenFOAM createPatch", ["createPatch"], []),  # CFD vent patches (Analysis)
+    "su2": ("SU2 CFD", ["SU2_CFD"], [r"C:\Program Files\SU2*\bin\SU2_CFD.exe", r"C:\SU2*\bin\SU2_CFD.exe"]),  # second CFD engine (Analysis)
+    "openems": ("openEMS FDTD", ["openEMS"], [r"C:\openEMS\openEMS.exe", r"C:\Program Files\openEMS*\openEMS.exe"]),  # field solver (SI/EMC)
+    "fasthenry": ("FastHenry2", ["fasthenry", "FastHenry2"], [r"C:\Program Files*\FastFieldSolvers\FastHenry2\FastHenry2.exe"]),  # inductance (SI/EMC)
 }  # end engine table
 
 

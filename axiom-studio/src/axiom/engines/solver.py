@@ -28,6 +28,8 @@ class StudyResult:  # what any solver run hands back to a workspace
     values: dict[str, float] = field(default_factory=dict)  # headline numbers, for example {"max_von_mises_mpa": 120.0}
     units: dict[str, str] = field(default_factory=dict)  # unit per value name
     field_data: dict[str, dict[int, float]] = field(default_factory=dict)  # per-node values for plots (node id -> value)
+    points: dict[int, tuple[float, float, float]] = field(default_factory=dict)  # node positions (mm) for the plots
+    grid: tuple[int, int] = (0, 0)  # (columns, rows) when field values sit on a structured grid instead of nodes
     history: dict[str, list[float]] = field(default_factory=dict)  # residuals or time curves
     log: str = ""  # solver output (shortened)
     files: list[str] = field(default_factory=list)  # result files on disk

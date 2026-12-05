@@ -98,6 +98,9 @@ THERMAL_LIMITS = [  # what a steady conduction result does not model
 ]  # end limits
 
 
+CCX_ENV = {"OMP_NUM_THREADS": "1", "CCX_NPROC_EQUATION_SOLVER": "1", "CCX_NPROC_RESULTS": "1", "CCX_NPROC_STIFFNESS": "1"}  # multi-threaded ccx 2.21 gave random wrong stresses in testing, so stay on one thread
+
+
 def ccx_version(exe: str) -> str:  # "CalculiX 2.21"
     try:  # the program may be broken
         out = run_process([exe, "-v"], Path.cwd(), memory_gb=1, timeout_s=30).output  # ask for the version
@@ -238,7 +241,7 @@ def von_mises(s: tuple[float, ...]) -> float:  # equivalent stress from SXX SYY 
 def _run_deck(exe: str, deck: Path, memory_gb: float, should_stop=None, on_line=None) -> tuple[Path | None, str, str]:  # run ccx on a deck
     job = deck.with_suffix("")  # ccx takes the name without .inp
     outcome = run_process([exe, "-i", job.name], deck.parent, memory_gb=memory_gb,  # run it
-                          env={"OMP_NUM_THREADS": "4", "CCX_NPROC_EQUATION_SOLVER": "4"},  # use four cores
+                          env=CCX_ENV,  # single-threaded: see CCX_ENV
                           should_stop=should_stop, on_line=on_line)  # stop and live log
     frd = job.with_suffix(".frd")  # result file
     if outcome.cancelled:  # user pressed Stop
