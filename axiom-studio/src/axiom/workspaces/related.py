@@ -10,10 +10,11 @@ RELATED: dict[str, tuple[str, ...]] = {  # workspace -> related workspaces, most
     "hmi": ("firmware", "plc", "links", "factory"),  # touchscreens
     "si": ("pcb", "sim", "analysis"),  # signal integrity
     "wiring": ("plc", "fluid", "factory", "links", "docs"),  # panels
-    "plc": ("wiring", "factory", "hmi", "links", "fluid"),  # PLC programs
+    "plc": ("wiring", "factory", "hmi", "links", "fluid", "hwlink"),  # PLC programs
     "fluid": ("wiring", "plc", "factory", "analysis"),  # hydraulics and pneumatics
-    "factory": ("plc", "wiring", "robotics", "links", "hmi"),  # factory scene
-    "links": ("plc", "pcb", "hmi", "factory", "robotics"),  # comms between everything
+    "factory": ("plc", "wiring", "robotics", "links", "hmi", "hwlink"),  # factory scene
+    "links": ("plc", "pcb", "hmi", "factory", "robotics", "hwlink"),  # comms between everything
+    "hwlink": ("factory", "plc", "wiring", "links"),  # real PLC and I/O link
     "cad": ("pcb", "analysis", "robotics", "docs", "parts"),  # mechanical design
     "analysis": ("cad", "si", "fluid"),  # FEM and CFD
     "robotics": ("cad", "firmware", "factory", "links"),  # robots
@@ -24,7 +25,7 @@ RELATED: dict[str, tuple[str, ...]] = {  # workspace -> related workspaces, most
 
 SHORT: dict[str, str] = {  # short labels for the slim strip
     "hub": "Hub", "pcb": "PCB", "sim": "Sim", "firmware": "Firmware", "hmi": "Screens", "si": "SI/EMC",  # electronics
-    "wiring": "Wiring", "plc": "PLC", "fluid": "Fluid", "factory": "Factory", "links": "Links",  # automation
+    "wiring": "Wiring", "plc": "PLC", "fluid": "Fluid", "factory": "Factory", "links": "Links", "hwlink": "HW link",  # automation
     "cad": "CAD", "analysis": "Analysis", "robotics": "Robot", "instruments": "Bench", "docs": "Docs", "parts": "Parts",  # mechanical and outputs
 }  # end of labels
 

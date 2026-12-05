@@ -311,3 +311,116 @@ def test_real_openplc_runtime_controls_the_simulated_factory(sess):  # HIL with 
         client.stop()  # stop the runtime's program
         for dev_id, _name in client.slave_devices():  # remove our device
             client.delete_slave_device(dev_id)  # delete
+
+
+# ---- Hardware Link workspace (headless Qt) ------------------------------------
+
+@pytest.fixture  # main window on an FC-1 project
+def window(qtbot, tmp_path, monkeypatch):  # qtbot from pytest-qt
+    from axiom.core.settings import ApiKeyStore, Settings  # settings
+    from axiom.ui.context import AppContext  # shared state
+    from axiom.ui.main_window import MainWindow  # window
+    monkeypatch.setenv("AXIOM_SETTINGS_DIR", str(tmp_path / "settings"))  # private settings
+    project = Project.create(tmp_path / "proj", "FC-1 HW")  # project
+    load_factory_cell(project)  # FC-1 scene, PLC and drawing
+    win = MainWindow(AppContext(project, Settings(), ApiKeyStore(use_keyring=False)))  # window
+    win.confirm_close = False  # no dialog
+    qtbot.addWidget(win)  # cleanup
+    yield win  # test
+    session_for(project).stop_all()  # stop servers, PLC and link
+
+
+def test_hardware_link_workspace_hil_with_fake_device(window):  # the whole panel without real hardware
+    window.open_workspace("hwlink")  # Hardware link
+    ws = window.pages["hwlink"]  # page
+    assert type(ws).__module__ == "axiom.workspaces.hardware_link"  # real workspace
+    ws.set_protocol("fake")  # built-in fake device
+    assert ws.table.rowCount() == len(ws.link.io_map.points) > 10  # one row per FC-1 signal
+    estop = ws.link.io_map.point("EStop")  # E-stop row
+    assert estop.wiring and estop.plc_address == "%IX0.2"  # linked to the drawing and the PLC tag
+    assert not ws.rows["host"][1].isVisibleTo(ws) or ws.form.isRowVisible(ws.host) is False  # host hidden for the fake
+    assert ws.test_connection().ok  # read-only test
+    assert ws.badge.button.isEnabled() is False  # nothing to disconnect yet (but the button is always shown)
+    ws.mode_buttons["hil"].setChecked(True)  # HIL
+    assert ws.connect_link()  # connect
+    assert ws.link.state == "connected" and ws.badge.button.isEnabled()  # linked, Disconnect live
+    assert "CONNECTED" in ws.banner.text() and "Hardware-in-the-loop" in ws.banner.text()  # banner says it in words
+    assert not ws.connect_btn.isEnabled() and not ws.mode_buttons["monitor"].isEnabled()  # one link, fixed mode
+    window.open_workspace("factory")  # factory scene
+    fac = window.pages["factory"]  # page
+    assert fac.link_badge.button.isEnabled() and "Hardware-in-the-loop" in fac.link_badge.label.text()  # same link shown there
+    window.open_workspace("plc")  # PLC
+    plc = window.pages["plc"]  # page
+    plc.bottom.setCurrentIndex(1)  # Hardware I/O tab
+    assert plc.io_table.rowCount() == ws.table.rowCount()  # same mapping
+    plc.link_badge.button.click()  # Disconnect from the PLC toolbar
+    assert ws.link.state == "disconnected" and ws.link.mode == "sim"  # back to simulation everywhere
+    assert not fac.link_badge.button.isEnabled()  # factory badge followed
+
+
+def test_hardware_link_edits_are_saved(window):  # device address and safe value edits survive a reload
+    window.open_workspace("hwlink")  # Hardware link
+    ws = window.pages["hwlink"]  # page
+    ws.set_protocol("modbus_tcp")  # Modbus TCP client
+    assert ws.form.isRowVisible(ws.host) and not ws.form.isRowVisible(ws.url)  # only the fields Modbus needs
+    row = next(i for i, p in enumerate(ws.link.io_map.points) if p.tag == "EStop")  # E-stop row
+    ws.table.item(row, 4).setText("DI 40")  # new device address
+    ws.host.setText("192.168.0.50")  # PLC address
+    ws.save()  # save
+    sess = session_for(window.ctx.project)  # session
+    sess.reload()  # read back from disk
+    assert sess.link.endpoint.host == "192.168.0.50" and sess.link.io_map.point("EStop").address == "DI 40"  # kept
+
+
+def test_hardware_link_connect_failure_is_reported(window):  # nothing listening: clear message, still simulation
+    window.open_workspace("hwlink")  # Hardware link
+    ws = window.pages["hwlink"]  # page
+    ws.set_protocol("modbus_tcp")  # client
+    ws.host.setText("127.0.0.1")  # local
+    ws.port.setValue(_free_port())  # nobody there
+    ws.timeout.setValue(0.3)  # quick
+    assert not ws.test_connection().ok  # test fails
+    ws.mode_buttons["monitor"].setChecked(True)  # Monitor
+    assert not ws.connect_link()  # connect fails
+    assert ws.link.mode == "sim" and "FAILED" in ws.result.text()  # stays in simulation, says why
+
+
+def test_electrical_plc_io_tab_shows_mapping(window):  # EPLAN-style PLC overview
+    window.open_workspace("wiring")  # electrical
+    el = window.pages["wiring"]  # page
+    idx = next(i for i in range(el.tabs.count()) if el.tabs.tabText(i) == "PLC I/O")  # tab
+    el.tabs.setCurrentIndex(idx)  # open
+    assert el.io_table is not None and el.io_table.rowCount() > 10  # rows
+    tags = [el.io_table.item(r, 1).text() for r in range(el.io_table.rowCount())]  # tag column
+    r = tags.index("EStop")  # E-stop
+    assert el.io_table.item(r, 6).text()  # electrical reference shown
+
+
+def test_factory_transport_buttons(window):  # Factory I/O-style play, pause, stop
+    window.open_workspace("factory")  # factory scene
+    fac = window.pages["factory"]  # page
+    fac.play_btn.click()  # ▶
+    assert fac.running and fac.timer.isActive() and "PLC simulator" in fac.note.text()  # running on the simulator
+    fac.pause_btn.click()  # ⏸
+    assert fac.paused and not fac.timer.isActive() and fac.session.cosim is not None  # held, not stopped
+    fac.play_btn.click()  # ▶ again
+    assert not fac.paused and fac.timer.isActive()  # carries on
+    fac.stop_btn.click()  # ■
+    assert not fac.running and fac.edit_btn.isChecked() and fac.session.cosim is None  # back to Edit
+
+
+def test_factory_runs_from_real_hardware_in_hil(window):  # Hardware link HIL drives the Factory scene play button
+    window.open_workspace("hwlink")  # Hardware link
+    ws = window.pages["hwlink"]  # page
+    ws.set_protocol("fake")  # fake device
+    ws.link.driver, ws.link._injected = hw_link.FakeDriver(), True  # keep a handle on the device
+    ws.link.driver.values.update({"MOTOR_EN": True, "SPEED_REF": 800})  # the "real PLC" runs the belt
+    ws.mode_buttons["hil"].setChecked(True)  # HIL
+    assert ws.connect_link()  # linked
+    window.open_workspace("factory")  # factory scene
+    fac = window.pages["factory"]  # page
+    fac.play_btn.click()  # ▶
+    assert "real hardware (HIL)" in fac.note.text()  # says who is in charge
+    fac.advance(1.0)  # one second
+    assert fac.session.scene.parts["CV1"].v > 0 and ws.link.driver.writes > 0  # belt runs, sensors sent
+    fac.stop_btn.click()  # ■

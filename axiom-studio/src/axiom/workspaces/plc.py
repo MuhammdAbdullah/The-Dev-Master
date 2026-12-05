@@ -15,7 +15,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer  # geometry, flags, timer
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut  # drawing and keys
 from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel,  # widgets
                                QLineEdit, QListWidget, QPlainTextEdit, QPushButton,  # more widgets
-                               QSplitter, QStackedWidget, QTableWidget,  # containers
+                               QSplitter, QStackedWidget, QTableWidget, QTabWidget,  # containers
                                QTableWidgetItem, QTreeWidgetItem, QVBoxLayout, QWidget)  # more
 
 from ..engines import iec_st  # ST errors
@@ -250,6 +250,9 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
         self.speed.currentIndexChanged.connect(lambda _i: self.session.set_speed(self.speed.currentData()))  # change pacing
         bar.addWidget(self.speed)  # add
         bar.addStretch(1)  # push left
+        from .hardware_link import IoMapTable, LinkBadge  # hardware link widgets (late import: same session module)
+        self.link_badge = LinkBadge(self.session)  # hardware status + always-visible Disconnect
+        bar.addWidget(self.link_badge)  # right end of the toolbar
         self.canvas_layout.addLayout(bar)  # toolbar on top
         self.status = QLabel("Offline")  # online/offline and scan info
         self.canvas_layout.addWidget(self.status)  # under the toolbar
@@ -280,7 +283,12 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
         self.tags = QTableWidget(0, 5)  # tag table
         self.tags.setHorizontalHeaderLabels(["Name", "Type", "Address", "Comment", "Monitor value"])  # columns
         self.tags.itemChanged.connect(self._tag_edited)  # edits
-        split.addWidget(self.tags)  # bottom
+        self.bottom = QTabWidget()  # TIA-style bottom tabs
+        self.bottom.addTab(self.tags, "PLC tags")  # tag table
+        self.io_table = IoMapTable(self.session, editable=False)  # hardware I/O mapping (edited in Hardware link)
+        self.bottom.addTab(self.io_table, "Hardware I/O")  # mapping to the real PLC / I/O module
+        self.bottom.currentChanged.connect(lambda i: i == 1 and self.io_table.fill())  # fresh when shown
+        split.addWidget(self.bottom)  # bottom
         split.setSizes([420, 220])  # starting heights
         self.canvas_layout.addWidget(split, 1)  # fill
         self.inspector_layout.addWidget(QLabel("Instructions"))  # palette title
