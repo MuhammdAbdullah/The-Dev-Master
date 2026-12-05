@@ -129,3 +129,27 @@ def test_firmware_workspace_debugs_virtual_board(window, qtbot):  # build, debug
         assert page.regs_table.rowCount() > 5  # registers shown
     finally:  # clean up
         page.stop_debug()  # stop
+
+
+def test_cad_to_robot_flow(window, tmp_path):  # template -> chassis in CAD -> mass to robot -> URDF and ROS 2 package
+    from axiom.engines import cad  # CAD engine
+    if not cad.backend_name():  # no CAD kernel
+        pytest.skip("no CAD kernel installed")  # skip honestly
+    window.pages["hub"]._load_buggy()  # RB-1 template
+    window.open_workspace("cad")  # Mechanical CAD
+    page = window.pages["cad"]  # its page
+    page.inputs["thickness"].setValue(5.0)  # change a dimension
+    page.rebuild()  # rebuild
+    assert page.result and page.view.bodies  # built and drawn
+    page.send_to_robot()  # mass properties to base_link
+    base = window.ctx.project.model.robot_links["base_link"]  # robot body
+    assert base.mesh.endswith("chassis.stl") and base.mass_kg == pytest.approx(page.result.mass.mass_kg)  # from CAD
+    window.open_workspace("robotics")  # Robotics
+    rob = window.pages["robotics"]  # its page
+    assert "chassis.stl" in rob.urdf_text.toPlainText()  # URDF uses the CAD mesh
+    assert rob.status.text() == "Robot model OK"  # no problems
+    rob.export()  # ROS 2 package
+    pkg = window.ctx.project.path("robot/rb1_description")  # package folder
+    assert (pkg / "meshes" / "chassis.stl").exists() and (pkg / "urdf" / "rb1.urdf").exists()  # files written
+    rob.check()  # check_urdf (if installed)
+    assert not [window.problems.item(i).text() for i in range(window.problems.count()) if "check_urdf" in window.problems.item(i).text()]  # passed

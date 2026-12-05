@@ -22,7 +22,7 @@ class WorkspaceSpec:  # describes one workspace on the rail
 
 
 WORKSPACES: tuple[WorkspaceSpec, ...] = (  # every workspace in rail order
-    WorkspaceSpec("hub", "Project hub", "Start", "#7DD8F5", "⌂", ("Brief assistant", "Templates"), status="skeleton", module="axiom.workspaces.hub"),  # start page
+    WorkspaceSpec("hub", "Project hub", "Start", "#7DD8F5", "⌂", ("Brief assistant", "Templates"), status="partial", module="axiom.workspaces.hub"),  # start page
     WorkspaceSpec("pcb", "Circuit and PCB", "Electronics", "#4CC9F0", "▦", ("KiCad",), "Altium / OrCAD layout", status="partial", module="axiom.workspaces.pcb", tags=("schematic", "board", "kicad")),  # schematic and board
     WorkspaceSpec("sim", "Circuit simulation", "Electronics", "#4CC9F0", "∿", ("ngspice", "Xyce", "Qucs-S"), "LTspice / Proteus layout", tags=("spice",)),  # SPICE
     WorkspaceSpec("firmware", "Firmware and MCU", "Electronics", "#A78BFA", "⌘", ("GCC Arm", "SDCC", "OpenOCD", "GDB", "Renode"), "STM32CubeIDE layout", status="partial", module="axiom.workspaces.firmware", tags=("stm32", "debug", "flash")),  # firmware
