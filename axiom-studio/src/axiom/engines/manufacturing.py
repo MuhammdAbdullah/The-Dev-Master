@@ -272,8 +272,9 @@ def part_drawing(project: str, name: str, size_mm: tuple[float, float, float], n
     sheet.text(fx, fy + c + 4, "Front", 3.5)  # label
     sheet.rect(fx, fy - 20 - b, a, b)  # top view below the front view (first-angle)
     sheet.text(fx, fy - 20 - b - 6, "Top", 3.5)  # label
-    sheet.rect(fx - 20 - b, fy, b, c)  # left view drawn on the right in first-angle; placed left for space, labelled
-    sheet.text(fx - 20 - b, fy + c + 4, "Right side", 3.5)  # label
+    sx0 = fx + a + 30  # side view right of the front view, clear of the height dimension
+    sheet.rect(sx0, fy, b, c)  # left-side view, drawn on the right as first-angle projection places it (it used to fall off the sheet)
+    sheet.text(sx0, fy + c + 4, "Left side", 3.5)  # label
     dimension(sheet, fx, fy, fx + a, fy, -8, f"{sx:g}")  # width
     dimension(sheet, fx + a, fy, fx + a, fy + c, 8, f"{sz:g}")  # height
     dimension(sheet, fx, fy - 20 - b, fx, fy - 20, -8, f"{sy:g}")  # depth
