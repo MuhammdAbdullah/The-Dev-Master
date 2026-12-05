@@ -15,7 +15,7 @@ ENGINES = {  # engine id -> (title, executable names, Windows install globs)
     "gdb": ("Arm GDB", ["arm-none-eabi-gdb", "gdb-multiarch"], [r"C:\Program Files*\Arm GNU Toolchain*\*\bin\arm-none-eabi-gdb.exe"]),  # GDB
     "gcc": ("Arm GCC", ["arm-none-eabi-gcc"], [r"C:\Program Files*\Arm GNU Toolchain*\*\bin\arm-none-eabi-gcc.exe"]),  # compiler
     "freecad": ("FreeCAD (no GUI)", ["FreeCADCmd", "freecadcmd"], [r"C:\Program Files\FreeCAD*\bin\FreeCADCmd.exe"]),  # FreeCAD
-    "ngspice": ("ngspice", ["ngspice"], [r"C:\Program Files\Spice64\bin\ngspice.exe"]),  # SPICE
+    "ngspice": ("ngspice", ["ngspice_con", "ngspice"], [r"C:\Program Files\Spice64\bin\ngspice_con.exe", r"C:\Spice64\bin\ngspice_con.exe"]),  # SPICE (console build on Windows, the GUI build prints nothing to stdout)
     "renode": ("Renode", ["renode"], [r"C:\Program Files\Renode\bin\Renode.exe"]),  # MCU simulator
     "ros2": ("ROS 2", ["ros2"], [r"C:\pixi_ws\ros2-windows\Scripts\ros2.exe"]),  # ROS 2
     "check_urdf": ("URDF checker", ["check_urdf"], []),  # urdfdom tool

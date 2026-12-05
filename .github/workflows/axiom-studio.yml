@@ -71,13 +71,34 @@ jobs:
         # Only on Linux
         if: runner.os == 'Linux'
         # Install QEMU
-        run: sudo apt-get install -y qemu-system-arm
+        run: sudo apt-get install -y qemu-system-arm ngspice libngspice0 sigrok-cli libglu1-mesa
+      # ngspice (program and shared library) on Windows, from the official SourceForge builds
+      - name: Windows ngspice
+        # Only on Windows
+        if: runner.os == 'Windows'
+        # Download, unpack to C:\ (Spice64 and Spice64_dll, where Axiom looks) and put the program on PATH
+        run: |
+          curl.exe -sSL -o "$env:RUNNER_TEMP\ng.7z" "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47_64.7z/download"
+          curl.exe -sSL -o "$env:RUNNER_TEMP\ngdll.7z" "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47_dll_64.7z/download"
+          7z x -y -oC:\ "$env:RUNNER_TEMP\ng.7z"
+          7z x -y -oC:\ "$env:RUNNER_TEMP\ngdll.7z"
+          echo "C:\Spice64\bin" >> $env:GITHUB_PATH
+      # sigrok-cli on Windows (official silent installer); the test skips honestly if this fails
+      - name: Windows sigrok-cli
+        # Only on Windows
+        if: runner.os == 'Windows'
+        # Do not fail the job if sigrok.org is down
+        continue-on-error: true
+        # Download and install silently to C:\Program Files\sigrok
+        run: |
+          curl.exe -sSL -o "$env:RUNNER_TEMP\sigrok.exe" "https://sigrok.org/download/binary/sigrok-cli/sigrok-cli-0.7.2-x86_64-installer.exe"
+          Start-Process -Wait -FilePath "$env:RUNNER_TEMP\sigrok.exe" -ArgumentList "/S"
       # Install the app and test tools
       - name: Install
         # Inside the app folder
         working-directory: axiom-studio
         # Editable install with test extras, plus the OpenCASCADE kernel for CAD tests
-        run: python -m pip install -e .[test] cadquery-ocp
+        run: python -m pip install -e .[test] cadquery-ocp gmsh pyserial
       # Run the tests headless
       - name: Tests
         # Inside the app folder
