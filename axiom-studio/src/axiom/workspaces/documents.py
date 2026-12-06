@@ -29,6 +29,9 @@ OUTPUTS = (  # output id, title, what it depends on
 )  # end outputs
 
 
+CAD_SHEET = "CAD part (exact geometry)"  # sheet-list entry for the drawing made from the real CAD solid
+
+
 class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
     """Drawing/BOM manager layout: outputs left, BOM / steps / drawings tabs centre, details right."""  # class purpose
 
@@ -128,6 +131,8 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         self.sheet_pick.addItem("Exploded assembly")  # always available
         for it in self.items:  # one manufacturing drawing per body
             self.sheet_pick.addItem(f"Part: {it.name}")  # sheet entry
+        if self._cad_part_shape() is not None:  # the CAD workspace has built a feature part
+            self.sheet_pick.addItem(CAD_SHEET)  # drawn from the real solid
         self.sheet_pick.blockSignals(False)  # back on
         self._render_sheet()  # drawings tab
         self._fill_outputs()  # output states
@@ -151,13 +156,36 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         out = [mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)]  # exploded view first
         for i, it in enumerate(self.items, start=1):  # one drawing per body
             out.append(mf.part_drawing(name, it.name, it.size, f"MFG-{i:03d}"))  # three-view drawing
+        cad_sheet = self._cad_part_sheet()  # drawing of the real CAD part, when there is one
+        if cad_sheet is not None:  # exists
+            out.append(cad_sheet)  # last
         return out  # sheets
+
+    def _cad_part_shape(self):  # the CAD workspace's feature part as an OpenCASCADE shape, or None
+        path = self.ctx.project.path("cad/part.step")  # exported by Mechanical CAD
+        if not path.exists():  # not built
+            return None  # nothing
+        try:  # needs the OpenCASCADE wheel
+            from ..engines import cad  # STEP reader
+            return cad.occt_read_step(path)  # solid
+        except Exception as exc:  # no OCP or unreadable file
+            self.ctx.report("Warning", f"CAD part drawing skipped: {exc}", self.spec.id)  # explain
+            return None  # no sheet
+
+    def _cad_part_sheet(self):  # three views from hidden-line projection of the real solid
+        shape = self._cad_part_shape()  # solid
+        if shape is None:  # none
+            return None  # no sheet
+        from ..engines import drawing_hlr  # hidden-line projection
+        return drawing_hlr.part_drawing_from_shape(self.ctx.project.model.name, "CAD part", shape, f"MFG-{len(self.items) + 1:03d}")  # sheet
 
     def _render_sheet(self) -> None:  # draw the chosen sheet in the preview
         idx = max(0, self.sheet_pick.currentIndex())  # chosen sheet
         name = self.ctx.project.model.name  # project name
         if idx == 0:  # exploded view
             sheet = mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # build it
+        elif idx > len(self.items):  # the real CAD part
+            sheet = self._cad_part_sheet() or mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # build it (exploded view if the part vanished)
         else:  # a part drawing
             it = self.items[idx - 1]  # the body
             sheet = mf.part_drawing(name, it.name, it.size, f"MFG-{idx:03d}")  # build it
