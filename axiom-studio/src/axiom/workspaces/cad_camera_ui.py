@@ -30,3 +30,12 @@ class CameraUiMixin:  # mixed into the CAD Workspace
         val, ok = QInputDialog.getDouble(self, "Field of view", "Vertical field of view (degrees, perspective only):", self.view.fov_deg, FOV_MIN, FOV_MAX, 1)  # ask
         if ok:  # accepted
             self.view.set_fov(val)  # apply
+
+    def _install_gesture_wheel(self) -> None:  # right-drag radial menu in the 3D view
+        from ..ui.gesture_wheel import GestureWheel  # overlay and event filter
+        v = self.view  # viewport
+        self.gesture_commands = [("Front", lambda: v.set_view("Front", 0.0, 0.0)), ("Right", lambda: v.set_view("Right", -90.0, 0.0)),  # standard views
+                                 ("Top", lambda: v.set_view("Top", 0.0, 89.0)), ("Isometric", lambda: v.apply_camera_preset("Isometric")),  # more views
+                                 ("Fit", self._fit), ("Perspective", lambda: v.set_perspective(not v.perspective)),  # view options
+                                 ("Wireframe", lambda: self._set_display("shaded" if v.display == "wireframe" else "wireframe")), ("Appearance", lambda: self.appearance_tool())]  # style and colour
+        self.gesture_wheel = GestureWheel(v, self.gesture_commands)  # install

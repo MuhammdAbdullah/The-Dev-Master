@@ -95,6 +95,7 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         self.view.show_edges = True  # dark lines on sharp edges, as CAD tools draw them
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click menu
         self.view.customContextMenuRequested.connect(self._view_menu)  # shortcut menu
+        self._install_gesture_wheel()  # right-drag radial menu
         self.view.set_view("Trimetric", *STANDARD_VIEWS["Trimetric"])  # familiar starting view
         self.sketch_view = SketchView()  # 2D sketch canvas
         self.sketch_view.changed.connect(self._sketch_changed)  # keep tree and file up to date
@@ -894,7 +895,7 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         persp.setChecked(self.view.perspective)  # current
         persp.toggled.connect(self.view.set_perspective)  # switch
         menu.addSeparator()  # planned below
-        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
+        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)"):  # not built
             menu.addAction(name).setEnabled(False)  # shown greyed out
         menu.popup(self.view.mapToGlobal(pos))  # show it
         self._last_menu = menu  # keep for tests

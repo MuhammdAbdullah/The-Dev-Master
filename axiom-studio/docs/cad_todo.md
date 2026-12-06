@@ -30,7 +30,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **Feature tree icons**: Every row has an icon by feature type; suppressed and rolled-back features go grey.
 - [x] **Command search box**: Type a command name in the ribbon search; planned commands say so.
 - [~] **Right-click shortcut menu in the 3D view**: Views, display style and fit work; other entries planned.
-- [ ] **Mouse-gesture wheel**: Right-drag gesture menu.
+- [~] **Mouse-gesture wheel**: Right-drag in the 3D view opens a wheel of 8 commands (front, right, top, isometric, fit, perspective, wireframe, appearance); release over a sector to run it, release in the centre to cancel. A right click without a drag still opens the normal menu. Fixed command set, not customisable.
 - [~] **Rollback bar**: Right-click a feature: Roll back to here, Roll forward. Later features are greyed and not built. No draggable bar; new features can only be added at the end.
 - [~] **Rebuild errors list**: Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.
 - [~] **Version history with compare**: The part is snapshotted into the project history folder on every change; Evaluate > Version history lists them and shows a text diff of the feature lists (added, removed, changed numbers, suppressed, order). No graphical compare and no restore button yet.
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 34 partly, 16 planned.
+Totals: 17 work, 35 partly, 15 planned.
