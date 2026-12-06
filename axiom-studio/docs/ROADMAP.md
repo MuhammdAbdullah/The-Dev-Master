@@ -49,6 +49,31 @@ A feature-by-feature review of LTspice, Altium Designer, SOLIDWORKS, Factory I/O
 - **Tier 3 (specialist):** Git-based revisions and compare; weldments, surfaces, threads; 3D panel wire routing and NC data; harness and multi-board; PLC unit tests, trace, diagnostics; motion technology objects; design importers; translation and change of standard; rendering, CAM, tolerance stack-up; factory SDK and PLCSIM Advanced link; manifold blocks, fittings and mobile hydraulics; P&ID, block diagrams and multibody dynamics; FMEA and interactive manuals; pack and go, custom properties, settings import/export, ribbon layouts, interface language; gestures, bookmarks, split windows, macro recorder; read-only viewer.
 - **Not planned:** downloading into Siemens, Rockwell, Mitsubishi or Omron CPUs (vendor tools only), certified safety programs, encrypted vendor SPICE models.
 
+### Factory 3D plan (Factory I/O depth)
+
+Today the 3D view is a preview of the 2D kinematic scene: 16 part types drawn as stand-in boxes, orbit/zoom only, no physics. Full plan with the open engine for each step: "Factory 3D in depth" in [PAID_TOOL_GAPS.md](PAID_TOOL_GAPS.md). Order:
+
+1. GPU renderer (Qt Quick 3D) with lighting, shadows and instancing.
+2. 3D scene model (x, y, z poses, levels); the 2D view becomes its top-down projection.
+3. Edit in 3D: catalogue drag and drop, snapping, gizmo, copy/paste, undo.
+4. Camera modes: orbit, fly, first-person, bookmarks, follow item, hide/x-ray.
+5. Rigid-body physics (pybullet or Jolt) stepped with the PLC scan: tipping, stacking, friction.
+6. Real part models drawn in Axiom CAD, exported as glTF.
+7. Heavy-load parts (rollers, curves, chain transfer, turntable).
+8. Light-load parts (curved and inclined belts, gates, sorters, aligners).
+9. Items (3 box sizes, pallets, raw material, lids and bases).
+10. Raycast sensors incl. light array, retroreflective and RFID, with noise and delay options.
+11. Drives with speed ramps, servo positioning, current readout.
+12. Stations: machining centre, elevator, XYZ pick and place, palletizer, stacker crane, assembler; URDF arms with MoveIt 2.
+13. Process parts: tank, valves, level and flow.
+14. Operator and warning devices in 3D, HMI panel in the scene.
+15. Walkways and safety fences, safety door.
+16. Failure injection.
+17. 20 ready training scenes with checks (Learn mode).
+18. Run controls: step, time scale, counters, record and replay.
+19. Drivers: PLCSIM Advanced via OPC UA, EtherNet/IP adapter (OpENer), PROFINET device (p-net), ADS, USB I/O.
+20. SDK and local REST API; glTF scene export and video capture; VR through OpenXR later.
+
 ## Items carried from each workspace
 
 | Workspace | Remaining |
@@ -62,7 +87,7 @@ A feature-by-feature review of LTspice, Altium Designer, SOLIDWORKS, Factory I/O
 | Electrical | IEC symbols, mouse drawing, PDF, real device 3D models |
 | PLC | Real PLC; device tree; retentive memory; IL backward jumps; SFC macro steps |
 | Fluid power | Hopsan run; ISO 1219 drawing; PLC co-simulation |
-| Factory scene | Real 3D models instead of stand-ins; FreeCAD macro run |
+| Factory scene | Factory 3D plan above (renderer, 3D editing, physics, parts, scenes); FreeCAD macro run |
 | System links | open62541 and libmodbus; OPC UA security; more fieldbuses |
 | Mechanical CAD | 35 planned tools (see `cad_todo.md`); FreeCAD hosting |
 | Analysis | Elmer and SU2 runs; face picking in 3D; assemblies and contact; modal, buckling, fatigue |
