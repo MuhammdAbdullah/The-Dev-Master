@@ -172,6 +172,8 @@ The plan for a full Factory I/O-class 3D scene was thin, so it is set out here. 
 
 The ordered plan below starts with the items everything else depends on.
 
+**First item, in progress (build thread started 6 December 2026):** real physics and a game engine for full 3D, which covers items 1 and 5 below.
+
 | # | Item | What Factory I/O does | Open route (licence) | Axiom today |
 | --- | --- | --- | --- | --- |
 | 1 | Real 3D renderer | GPU scene with lighting, shadows, materials, smooth 60 fps with hundreds of parts | Panda3D 1.10 game engine (BSD-3) rendered off-screen into the Qt view, own GLSL shader | Built (lighting, 2k shadow map, scrolling belt cleats, tiled floor, x-ray; stand-in shapes; Cloud with Mesa, Win PC untested) |
@@ -195,10 +197,10 @@ The ordered plan below starts with the items everything else depends on.
 | 19 | I/O and tags | Tag list per scene, drag a tag to a driver point, forcing, analogue scaling | Shared signal model | Built |
 | 20 | Drivers | S7 (incl. PLCSIM), Logix, Micro800, MicroLogix, LOGO!, Modbus client/server, OPC DA/UA, Advantech USB I/O, CODESYS, MHJ | Snap7 (LGPL-3.0), pycomm3 (MIT), own Modbus, asyncua (LGPL-3.0), pyads (MIT), OpENer EtherNet/IP adapter (BSD-style), p-net PROFINET device (GPL-3.0) | Partial (S7, Modbus, OPC UA, AB client; no PLCSIM link, no USB I/O) |
 | 21 | SDK and web API | Control the scene from your own program | Own Python API and local REST server | Missing |
-| 22 | VR | Not offered by Factory I/O; offered by some paid digital-twin tools | OpenXR (Apache-2.0) through Qt Quick 3D Xr (GPL-3.0) | Missing (later) |
+| 22 | VR | Not offered by Factory I/O; offered by some paid digital-twin tools | OpenXR (Khronos loader, Apache-2.0); Panda3D has community OpenXR bindings, Godot has it built in | Missing (later) |
 | 23 | Export | Screenshots | STEP (done), glTF 2.0 scene export, video capture | Partial (STEP) |
 
-Accuracy limits stay on screen: physics results are for logic testing and training, not for machine safety or cycle-time guarantees.
+Engine choice (6 December 2026): the user asked for full 3D and physics on a game engine. The research write-up favoured Godot 4.6 (MIT, Jolt physics, glTF, OpenXR, LibGodot embedding). The build thread chose **Panda3D 1.10 (BSD-3) with its built-in Bullet physics (zlib)** instead (PR 42): it is a pip wheel that runs inside Axiom's own Python process and Qt window, so physics, scene and PLC share one clock with no bridge, it freezes into the installer with PyInstaller, and it was testable in the cloud straight away. Godot would need a custom C++ host for LibGodot plus a GDExtension bridge and a second scene format. The physics and camera code sit behind small interfaces (`factory_physics.PhysicsWorld`, `camera_rig.CameraRig`), so swapping to Godot later stays possible if its VR or editor tools are wanted. The 2D kinematic model stays as the fast fallback. Accuracy limits stay on screen: physics results are for logic testing and training, not for machine safety or cycle-time guarantees.
 
 ## EPLAN Electric P8 (electrical drawings and panel design)
 
@@ -441,7 +443,7 @@ Ordered by how often engineers, electricians and students use each feature in th
 - [ ] Schematic hierarchy, buses, variants and design blocks — Altium
 - [ ] ODB++, IPC-2581, 3D PDF outputs and one-click output jobs — Altium; one kicad-cli call each
 - [ ] Macros and window macros for repeated circuits (motor starter, E-stop chain) — EPLAN
-- [ ] Factory physics (Jolt or Bullet), failure injection, analogue tank process — Factory I/O
+- [ ] Factory failure injection and analogue tank process (physics built in PR 42 with Bullet) — Factory I/O
 - [ ] HMI alarms, trends, recipes and user levels — WinCC Unified
 - [ ] Switching power tools: efficiency report, steady-state detection, Alt-click power, saved plot layouts — LTspice
 - [ ] Modal, buckling and fatigue studies; analysis on real CAD bodies with face-picked loads — SOLIDWORKS Simulation
