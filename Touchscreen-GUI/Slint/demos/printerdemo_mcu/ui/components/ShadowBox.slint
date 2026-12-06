@@ -1,0 +1,20 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: MIT
+
+export component ShadowBox inherits Rectangle {
+    in property <brush> fill <=> bg.background;
+
+    border-radius: 14px;
+    fake-shadow := Rectangle {
+        y: 2px;
+        background: #eeeeee;
+        border-radius: root.border-radius;
+    }
+
+    bg := Rectangle {
+        background: white;
+        border-radius: root.border-radius;
+        border-width: 2px;
+        border-color: #E2E8F0;
+    }
+}

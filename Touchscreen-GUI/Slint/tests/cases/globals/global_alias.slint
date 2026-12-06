@@ -1,0 +1,76 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+//include_path: ../../helper_components
+
+global MyGlobal  {
+    in-out property <int> hello: 42;
+    public pure function scaled(value: int, factor: int) -> int { return value * factor; }
+}
+
+export { MyGlobal }
+export { MyGlobal as GlobalAlias }
+
+export component TestCase inherits Rectangle {
+    in-out property <bool> test_global_prop_value: MyGlobal.hello == 100;
+}
+
+/*
+```rust
+let instance = TestCase::new().unwrap();
+assert!(!instance.get_test_global_prop_value());
+assert_eq!(MyGlobal::get(&instance).get_hello(), 42);
+assert_eq!(GlobalAlias::get(&instance).get_hello(), 42);
+instance.global::<MyGlobal<'_>>().set_hello(100);
+assert!(instance.get_test_global_prop_value());
+assert_eq!(MyGlobal::get(&instance).get_hello(), 100);
+assert_eq!(GlobalAlias::get(&instance).get_hello(), 100);
+```
+
+```cpp
+auto handle = TestCase::create();
+const TestCase &instance = *handle;
+assert(!instance.get_test_global_prop_value());
+assert_eq(instance.global<MyGlobal>().get_hello(), 42);
+assert_eq(instance.global<GlobalAlias>().get_hello(), 42);
+instance.global<MyGlobal>().set_hello(100);
+assert(instance.get_test_global_prop_value());
+assert_eq(instance.global<MyGlobal>().get_hello(), 100);
+assert_eq(instance.global<GlobalAlias>().get_hello(), 100);
+
+```
+
+```d.ts
+export interface GlobalAlias {
+    hello: number;
+    scaled: (value: number, factor: number) => number;
+}
+
+export type MyGlobal = GlobalAlias;
+
+export interface TestCase {
+    test_global_prop_value: boolean;
+    readonly GlobalAlias: GlobalAlias;
+    readonly MyGlobal: GlobalAlias;
+    readonly [slint.globalsSymbol]: { readonly GlobalAlias: GlobalAlias; readonly MyGlobal: GlobalAlias; };
+}
+
+export declare const TestCase: { new(properties?: Partial<TestCase>): TestCase & Omit<slint.ComponentHandle, keyof TestCase> };
+```
+
+```js
+let instance = new slint.TestCase({});
+assert(!instance.test_global_prop_value);
+assert.equal(instance.MyGlobal.hello, 42);;
+assert.equal(instance.GlobalAlias.hello, 42);;
+instance.MyGlobal.hello = 100;
+assert(instance.test_global_prop_value);
+assert.equal(instance.MyGlobal.hello, 100);
+assert.equal(instance.GlobalAlias.hello, 100);
+assert.equal(instance.MyGlobal.scaled(3, 4), 12);
+
+assert.equal(instance[slintlib.globalsSymbol].MyGlobal, instance.MyGlobal);
+assert.equal(instance[slintlib.globalsSymbol].GlobalAlias.hello, 100);
+```
+
+*/

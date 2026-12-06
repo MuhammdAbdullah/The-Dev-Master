@@ -1,0 +1,136 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "ignore": ["api/wasm-interpreter/pkg/**"],
+  "ignoreDependencies": [
+    "@interpreter/slint_wasm_interpreter.js",
+    "@interpreter/slint_wasm_interpreter_bg.wasm"
+  ],
+  "ignoreExportsUsedInFile": { "interface": true, "type": true },
+  "workspaces": {
+    ".": {
+      "ignoreBinaries": ["build", "biome"],
+      "ignoreDependencies": ["@cspell/dict-fr-fr", "cookie"],
+      "ignoreFiles": ["editors/tree-sitter-slint/grammar.js", "api/cpp/slint_emscripten.js"]
+    },
+    "api/node": {
+      "project": ["typescript/**/*.ts", "__test__/**/*.{ts,mts}"]
+    },
+    "tools/compiler/npm": {},
+    "editors/vscode": {
+      "project": ["src/**/*.ts"]
+    },
+    "tools/slintpad": {
+      "entry": ["src/preview.ts", "src/worker/lsp_worker.ts"],
+      "project": ["src/**/*.ts", "tests/**/*.ts"],
+      "ignoreFiles": ["src/types.ts", "src/worker/types.ts"],
+      "ignoreBinaries": ["wasm-pack"],
+      "ignoreDependencies": [
+        "@codingame/monaco-vscode-api",
+        "@codingame/monaco-vscode-editor-api",
+        "@lumino/default-theme",
+        "monaco-editor-wrapper",
+        "path-browserify",
+        "vscode-uri",
+        "@lsp/slint_lsp_wasm.js",
+        "@lsp/slint_lsp_wasm_bg.wasm"
+      ]
+    },
+    "tools/figma-inspector": {
+      "ignoreBinaries": ["wasm-pack"],
+      "vitest": {
+        "config": [
+          "vitest.config.ts"
+        ],
+        "entry": [
+          "tests/**/*.unit.spec.ts",
+          "tests/**/*.browser.spec.ts"
+        ]
+      },
+      "entry": [
+        "src/plugin/main.ts",
+        "src/ui/index.ts",
+        "src/ui/conversion.worker.ts",
+        "src/ui/highlight.worker.ts",
+        "scripts/*.mjs",
+        "tests/**/*.{ts,mjs}"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "scripts/*.mjs",
+        "tests/**/*.{ts,mjs}",
+        "vite.config*.ts"
+      ]
+    },
+    "docs/astro": {
+      "entry": [],
+      "ignoreFiles": [
+        "src/components/editor/codemirror.js",
+        "src/components/editor/language-facets.js",
+        "src/components/editor/rollup.config.js",
+        "src/content/code/main_game_logic.js",
+        "src/content/code/main_initial.js",
+        "src/content/code/main_tiles_from_js.js"
+      ],
+      "ignoreUnresolved": ["^/src/content/"],
+      "ignoreBinaries": ["biome"]
+    },
+    "ai-plugins/mcp/slint-preview": {
+      "ignoreBinaries": ["wasm-pack"],
+      "entry": ["server.mjs", "build-checker.mjs", "test/*.test.mjs", "test/view.e2e.mjs"]
+    },
+    "ui-libraries/material/docs": {
+      "entry": []
+    },
+    "demos/printerdemo/node": { "ignoreBinaries": ["compile"] },
+    "demos/energy-monitor": { "ignoreBinaries": ["compile"] },
+    "demos/home-automation/node": { "ignoreBinaries": ["compile"] },
+    "demos/weather-demo": { "ignoreBinaries": ["compile"] },
+    "examples/imagefilter/node": { "ignoreBinaries": ["compile"] },
+    "examples/carousel/node": { "ignoreBinaries": ["compile"] },
+    "examples/todo/node": { "ignoreBinaries": ["compile"] },
+    "examples/todo/node-typescript": { "ignoreBinaries": ["compile"] },
+    "examples/dnd-kanban": { "ignoreBinaries": ["compile"] },
+    "examples/maps": { "ignoreBinaries": ["compile"] },
+    "examples/memory": { "ignoreBinaries": ["compile"] },
+    "examples/slide_puzzle": { "ignoreBinaries": ["compile"] },
+    "examples/system-tray": { "ignoreBinaries": ["compile"] },
+    "examples/virtual_keyboard/node": { "ignoreBinaries": ["compile"] },
+    "docs/common": {
+      "ignoreFiles": [
+        "src/styles/starlight-slint-custom.css",
+        "src/styles/starlight-slint-theme.css",
+        "src/styles/sls-ids.css",
+        "src/components/Banner.astro",
+        "src/components/Footer.astro",
+        "src/components/Head.astro",
+        "src/components/Header.astro",
+        "src/components/HeaderCppDocs.astro",
+        "src/components/HeaderNodeDocs.astro",
+        "src/components/HeaderPythonDocs.astro",
+        "src/components/HeaderSlintDocs.astro",
+        "src/components/HeaderVersioned.astro",
+        "src/components/MarkdownContent.astro",
+        "src/components/ThemeSelect.astro",
+        "src/components/VersionSelector.astro",
+        "src/components/ThreeCardGrid.astro",
+        "src/components/VersionBanner.astro"
+      ],
+      "ignoreDependencies": ["playwright-ctrf-json-reporter"]
+    },
+    "docs/python": {
+      "ignoreBinaries": ["uv"],
+      "ignoreFiles": ["src/components/Signature.astro"]
+    },
+    "docs/cpp": {
+      "ignoreBinaries": ["doxygen"],
+      "ignoreFiles": ["src/styles/api-signature.css"]
+    }
+  },
+  "ignoreIssues": {
+    "tools/slintpad/src/editor_widget.ts": ["exports"],
+    "tools/slintpad/src/lsp.ts": ["exports", "types"],
+    "docs/common/src/utils/site-config.ts": ["exports"],
+    "docs/common/src/utils/utils.ts": ["exports", "types"],
+    "docs/common/src/utils/generated-reference-markdown.ts": ["exports"]
+  }
+}

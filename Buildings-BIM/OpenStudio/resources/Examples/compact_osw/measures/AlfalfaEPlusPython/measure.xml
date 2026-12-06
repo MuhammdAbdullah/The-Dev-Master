@@ -1,0 +1,44 @@
+<?xml version="1.0"?>
+<measure>
+  <schema_version>3.1</schema_version>
+  <name>alfalfa_e_plus_python</name>
+  <uid>d3160f18-a73e-4470-a574-03bdf39c9ef2</uid>
+  <version_id>19d3a095-ba2c-4a28-ba1c-533447b1ab71</version_id>
+  <version_modified>2026-05-19T10:37:52Z</version_modified>
+  <xml_checksum>0D339DE6</xml_checksum>
+  <class_name>AlfalfaEPlusPython</class_name>
+  <display_name>AlfalfaEPlusPython</display_name>
+  <description>DESCRIPTION_TEXT</description>
+  <modeler_description>MODELER_DESCRIPTION_TEXT</modeler_description>
+  <arguments />
+  <outputs />
+  <provenances />
+  <tags>
+    <tag>Envelope.Fenestration</tag>
+  </tags>
+  <attributes>
+    <attribute>
+      <name>Measure Type</name>
+      <value>EnergyPlusMeasure</value>
+      <datatype>string</datatype>
+    </attribute>
+    <attribute>
+      <name>Measure Language</name>
+      <value>Python</value>
+      <datatype>string</datatype>
+    </attribute>
+  </attributes>
+  <files>
+    <file>
+      <version>
+        <software_program>OpenStudio</software_program>
+        <identifier>3.8.0</identifier>
+        <min_compatible>3.8.0</min_compatible>
+      </version>
+      <filename>measure.py</filename>
+      <filetype>py</filetype>
+      <usage_type>script</usage_type>
+      <checksum>CEB28791</checksum>
+    </file>
+  </files>
+</measure>

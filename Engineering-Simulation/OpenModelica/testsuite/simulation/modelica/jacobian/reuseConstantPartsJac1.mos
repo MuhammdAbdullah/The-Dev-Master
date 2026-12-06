@@ -1,0 +1,92 @@
+// name: reuseConstantParsJac1
+// keywords: symbolic jacobian constant parts
+// status: correct
+// teardown_command: rm -f Modelica.Fluid.Examples.DrumBoiler.DrumBoiler* out.log
+//
+// Reuse constant parts of Jacobians and simulate with CVODE and IDA with
+// symbolic and colored symbolic Jacobians.
+
+
+loadModel(Modelica, {"4.1.0"}); getErrorString();
+
+setCommandLineOptions("-d=symJacConstantSplit --generateDynamicJacobian=symbolic"); getErrorString();
+
+buildModel(Modelica.Fluid.Examples.DrumBoiler.DrumBoiler); getErrorString();
+
+// Test CVODE
+simulate(Modelica.Fluid.Examples.DrumBoiler.DrumBoiler, simflags="-s=cvode -jacobian=symbolical", resimulateExecutable="Modelica.Fluid.Examples.DrumBoiler.DrumBoiler"); getErrorString();
+diffSimulationResults("Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+                      getEnvironmentVar("REFERENCEFILES")+"/msl41/Modelica.Fluid.Examples.DrumBoiler.DrumBoiler.mat","diff",
+                      vars={"controller.x", "evaporator.V_l", "evaporator.p"});
+getErrorString();
+
+simulate(Modelica.Fluid.Examples.DrumBoiler.DrumBoiler, simflags="-s=cvode -jacobian=coloredSymbolical", resimulateExecutable="Modelica.Fluid.Examples.DrumBoiler.DrumBoiler"); getErrorString();
+diffSimulationResults("Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+                      getEnvironmentVar("REFERENCEFILES")+"/msl41/Modelica.Fluid.Examples.DrumBoiler.DrumBoiler.mat","diff",
+                      vars={"controller.x", "evaporator.V_l", "evaporator.p"});
+getErrorString();
+
+// Test IDA
+simulate(Modelica.Fluid.Examples.DrumBoiler.DrumBoiler, simflags="-s=ida -jacobian=symbolical", resimulateExecutable="Modelica.Fluid.Examples.DrumBoiler.DrumBoiler"); getErrorString();
+diffSimulationResults("Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+                      getEnvironmentVar("REFERENCEFILES")+"/msl41/Modelica.Fluid.Examples.DrumBoiler.DrumBoiler.mat","diff",
+                      vars={"controller.x", "evaporator.V_l", "evaporator.p"});
+getErrorString();
+
+simulate(Modelica.Fluid.Examples.DrumBoiler.DrumBoiler, simflags="-s=ida -jacobian=coloredSymbolical", resimulateExecutable="Modelica.Fluid.Examples.DrumBoiler.DrumBoiler"); getErrorString();
+diffSimulationResults("Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+                      getEnvironmentVar("REFERENCEFILES")+"/msl41/Modelica.Fluid.Examples.DrumBoiler.DrumBoiler.mat","diff",
+                      vars={"controller.x", "evaporator.V_l", "evaporator.p"});
+getErrorString();
+
+
+// Result:
+// true
+// ""
+// true
+// ""
+// {"Modelica.Fluid.Examples.DrumBoiler.DrumBoiler", "Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_init.xml"}
+// "Warning: The model contains alias variables with redundant start and/or conflicting nominal values. It is recommended to resolve the conflicts, because otherwise the system could be hard to solve. To print the conflicting alias sets and the chosen candidates please use -d=aliasConflicts.
+// "
+// record SimulationResult
+//     resultFile = "Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+//     simulationOptions = "startTime = 0.0, stopTime = 5400.0, numberOfIntervals = 500, tolerance = 1e-6, method = 'auto', fileNamePrefix = 'Modelica.Fluid.Examples.DrumBoiler.DrumBoiler', options = '', outputFormat = 'mat', variableFilter = '.*', cflags = '', simflags = '-s=cvode -jacobian=symbolical'",
+//     messages = "LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+// LOG_SUCCESS       | info    | The simulation finished successfully.
+// "
+// end SimulationResult;
+// ""
+// (true, {})
+// ""
+// record SimulationResult
+//     resultFile = "Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+//     simulationOptions = "startTime = 0.0, stopTime = 5400.0, numberOfIntervals = 500, tolerance = 1e-6, method = 'auto', fileNamePrefix = 'Modelica.Fluid.Examples.DrumBoiler.DrumBoiler', options = '', outputFormat = 'mat', variableFilter = '.*', cflags = '', simflags = '-s=cvode -jacobian=coloredSymbolical'",
+//     messages = "LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+// LOG_SUCCESS       | info    | The simulation finished successfully.
+// "
+// end SimulationResult;
+// ""
+// (true, {})
+// ""
+// record SimulationResult
+//     resultFile = "Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+//     simulationOptions = "startTime = 0.0, stopTime = 5400.0, numberOfIntervals = 500, tolerance = 1e-6, method = 'auto', fileNamePrefix = 'Modelica.Fluid.Examples.DrumBoiler.DrumBoiler', options = '', outputFormat = 'mat', variableFilter = '.*', cflags = '', simflags = '-s=ida -jacobian=symbolical'",
+//     messages = "LOG_STDOUT        | warning | Symbolic Jacobians without coloring are currently not supported by IDA. Colored symbolical Jacobian will be used.
+// LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+// LOG_SUCCESS       | info    | The simulation finished successfully.
+// "
+// end SimulationResult;
+// ""
+// (true, {})
+// ""
+// record SimulationResult
+//     resultFile = "Modelica.Fluid.Examples.DrumBoiler.DrumBoiler_res.mat",
+//     simulationOptions = "startTime = 0.0, stopTime = 5400.0, numberOfIntervals = 500, tolerance = 1e-6, method = 'auto', fileNamePrefix = 'Modelica.Fluid.Examples.DrumBoiler.DrumBoiler', options = '', outputFormat = 'mat', variableFilter = '.*', cflags = '', simflags = '-s=ida -jacobian=coloredSymbolical'",
+//     messages = "LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+// LOG_SUCCESS       | info    | The simulation finished successfully.
+// "
+// end SimulationResult;
+// ""
+// (true, {})
+// ""
+// endResult

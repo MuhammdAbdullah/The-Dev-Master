@@ -1,0 +1,145 @@
+// name: IRK_01
+// status: correct
+// teardown_command: rm -rf SlowFastDynamics_* *.log SlowFastDynamics.bat
+// suite: gbode
+//
+// Test all available generic Runge-Kutta solvers with all available non-linear solver methods.
+
+loadString("
+model SlowFastDynamics
+  parameter Real epsilon = 3;
+  parameter Real corr = 0.01;
+  parameter Real fast = 7;
+  parameter Real slow = 0.1;
+  Real y[2](start = {1,1}, each fixed=true);
+equation
+  der(y) = {-y[1] - corr*y[2] + fast*sin(fast*time), corr*y[1] - epsilon*y[2] - cos(slow*time)};
+  annotation(experiment(StopTime=20));
+end SlowFastDynamics;");
+getErrorString();
+
+rkMethods := {"impl_euler",
+              "sdirk2",
+              "sdirk3",
+              "esdirk2",
+              "esdirk3"};
+
+nlsMethods := {"newton", "kinsol"};
+
+errCtrls := {"default", "richardson", "embedded"};
+
+setCommandLineOptions("--generateDynamicJacobian=symbolic"); getErrorString();
+
+// Build model
+buildModel(SlowFastDynamics);
+getErrorString();
+
+// Create reference results
+simulate(SlowFastDynamics, simflags="-s=ida -r SlowFastDynamics_ref.mat ", resimulateExecutable="SlowFastDynamics");
+
+// Test all RK methods
+for rkMethod in rkMethods loop
+  for nlsMethod in nlsMethods loop
+    for errCtrl in errCtrls loop
+      print("--------------------------------------------------------\n");
+      print("Running RK " + rkMethod + " with NLS " + nlsMethod + " and errCtrl " + errCtrl + ":\n");
+      system("rm -f SlowFastDynamics_res.mat");
+      simulate(SlowFastDynamics, simflags="-s=gbode -gbm=" + rkMethod + " -gbnls=" + nlsMethod + " -gberr=" + errCtrl, resimulateExecutable="SlowFastDynamics");
+
+      (success, failVars) := diffSimulationResults(actualFile = "SlowFastDynamics_res.mat",
+                                                   expectedFile = "SlowFastDynamics_ref.mat",
+                                                   diffPrefix = "diff_" + rkMethod + "_" + nlsMethod + "_" + errCtrl,
+                                                   vars = {"der(y[1])", "der(y[2])"});
+      if size(failVars, 1) > 0 then
+        print("Failed vars:\n");
+        for var in failVars loop
+          print("\t" + var + "\n");
+        end for;
+      end if;
+      if not success then
+        print("Failed to compare simulation results\n");
+        print(getErrorString() + "\n");
+      end if;
+    end for;
+  end for;
+end for;
+
+// Result:
+// true
+// ""
+// {"impl_euler", "sdirk2", "sdirk3", "esdirk2", "esdirk3"}
+// {"newton", "kinsol"}
+// {"default", "richardson", "embedded"}
+// true
+// ""
+// {"SlowFastDynamics", "SlowFastDynamics_init.xml"}
+// ""
+// record SimulationResult
+//     resultFile = "SlowFastDynamics_ref.mat",
+//     simulationOptions = "startTime = 0.0, stopTime = 20.0, numberOfIntervals = 500, tolerance = 1e-6, method = 'auto', fileNamePrefix = 'SlowFastDynamics', options = '', outputFormat = 'mat', variableFilter = '.*', cflags = '', simflags = '-s=ida -r SlowFastDynamics_ref.mat '",
+//     messages = "LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+// LOG_SUCCESS       | info    | The simulation finished successfully.
+// "
+// end SimulationResult;
+// --------------------------------------------------------
+// Running RK impl_euler with NLS newton and errCtrl default:
+// --------------------------------------------------------
+// Running RK impl_euler with NLS newton and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK impl_euler with NLS newton and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK impl_euler with NLS kinsol and errCtrl default:
+// --------------------------------------------------------
+// Running RK impl_euler with NLS kinsol and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK impl_euler with NLS kinsol and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK sdirk2 with NLS newton and errCtrl default:
+// --------------------------------------------------------
+// Running RK sdirk2 with NLS newton and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK sdirk2 with NLS newton and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK sdirk2 with NLS kinsol and errCtrl default:
+// --------------------------------------------------------
+// Running RK sdirk2 with NLS kinsol and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK sdirk2 with NLS kinsol and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK sdirk3 with NLS newton and errCtrl default:
+// --------------------------------------------------------
+// Running RK sdirk3 with NLS newton and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK sdirk3 with NLS newton and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK sdirk3 with NLS kinsol and errCtrl default:
+// --------------------------------------------------------
+// Running RK sdirk3 with NLS kinsol and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK sdirk3 with NLS kinsol and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK esdirk2 with NLS newton and errCtrl default:
+// --------------------------------------------------------
+// Running RK esdirk2 with NLS newton and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK esdirk2 with NLS newton and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK esdirk2 with NLS kinsol and errCtrl default:
+// --------------------------------------------------------
+// Running RK esdirk2 with NLS kinsol and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK esdirk2 with NLS kinsol and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK esdirk3 with NLS newton and errCtrl default:
+// --------------------------------------------------------
+// Running RK esdirk3 with NLS newton and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK esdirk3 with NLS newton and errCtrl embedded:
+// --------------------------------------------------------
+// Running RK esdirk3 with NLS kinsol and errCtrl default:
+// --------------------------------------------------------
+// Running RK esdirk3 with NLS kinsol and errCtrl richardson:
+// --------------------------------------------------------
+// Running RK esdirk3 with NLS kinsol and errCtrl embedded:
+//
+// endResult

@@ -1,0 +1,130 @@
+/*
+ * This file belongs to the OpenModelica Run-Time System
+ *
+ * Copyright (c) 1998-2026, Open Source Modelica Consortium (OSMC), c/o Linköpings
+ * universitet, Department of Computer and Information Science, SE-58183 Linköping, Sweden. All rights
+ * reserved.
+ *
+ * THIS PROGRAM IS PROVIDED UNDER THE TERMS OF THE BSD NEW LICENSE OR THE
+ * AGPL VERSION 3 LICENSE OR THE OSMC PUBLIC LICENSE (OSMC-PL) VERSION 1.8. ANY
+ * USE, REPRODUCTION OR DISTRIBUTION OF THIS PROGRAM CONSTITUTES RECIPIENT'S
+ * ACCEPTANCE OF THE BSD NEW LICENSE OR THE OSMC PUBLIC LICENSE OR THE AGPL
+ * VERSION 3, ACCORDING TO RECIPIENTS CHOICE.
+ *
+ * The OpenModelica software and the OSMC (Open Source Modelica Consortium) Public License
+ * (OSMC-PL) are obtained from OSMC, either from the above address, from the URLs:
+ * http://www.openmodelica.org or https://github.com/OpenModelica/ or
+ * http://www.ida.liu.se/projects/OpenModelica, and in the OpenModelica distribution. GNU
+ * AGPL version 3 is obtained from: https://www.gnu.org/licenses/licenses.html#GPL. The BSD NEW
+ * License is obtained from: http://www.opensource.org/licenses/BSD-3-Clause.
+ *
+ * This program is distributed WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE, EXCEPT AS EXPRESSLY
+ * SET FORTH IN THE BY RECIPIENT SELECTED SUBSIDIARY LICENSE CONDITIONS OF
+ * OSMC-PL.
+ *
+ */
+
+#ifndef BASE_ARRAY_H_
+#define BASE_ARRAY_H_
+
+#include "../openmodelica.h"
+#include <stdlib.h>
+#include <stdarg.h>
+#include "omc_msvc.h"
+
+_index_t getIndex_2D(_index_t *dim, int i, int j);
+_index_t getIndex_3D(_index_t *dim, int i, int j, int k);
+_index_t getIndex_4D(_index_t *dim, int i, int j, int k, int l);
+_index_t getIndex_5D(_index_t *dim, int i, int j, int k, int l, int m);
+
+/* Settings the fields of a base_array */
+void base_array_create(base_array_t *dest, void *data, int ndims, va_list ap);
+
+/* Allocation of a vector */
+void simple_alloc_1d_base_array(base_array_t *dest, int n, void *data);
+
+/* Allocation of a matrix */
+void simple_alloc_2d_base_array(base_array_t *dest, int r, int c, void *data);
+
+/* Allocate array */
+size_t alloc_base_array(base_array_t *dest, int ndims, va_list ap);
+
+/* Number of elements in array. */
+_index_t base_array_nr_of_elements(const base_array_t a);
+
+/* Writes element `i` of `data` into `buffer`, returns like snprintf. */
+typedef int (*base_array_format_element_t)(char *buffer, size_t bufsize, const void *data, _index_t i);
+
+/* Write vector into null-terminated string, e.g. "{1, 2, 3}". */
+void base_vector_to_string(const base_array_t *source, modelica_boolean isScalar,
+                           base_array_format_element_t format_element,
+                           char *buffer, size_t bufsize);
+
+
+/* Clones fields */
+void clone_base_array_spec(const base_array_t *source, base_array_t *dest);
+
+void clone_reverse_base_array_spec(const base_array_t* source, base_array_t* dest);
+
+int ndims_base_array(const base_array_t* a);
+
+/* size of the ith dimension of an array */
+_index_t size_of_dimension_base_array(const base_array_t a, int i);
+
+/* Helper functions */
+int base_array_ok(const base_array_t *a);
+void check_base_array_dim_sizes(const base_array_t *elts, int n);
+void check_base_array_dim_sizes_except(int k, const base_array_t *elts, int n);
+void check_base_array_same_size(threadData_t *threadData, const base_array_t a, const base_array_t b, const char *exp);
+int base_array_shape_eq(const base_array_t *a, const base_array_t *b);
+int base_array_one_element_ok(const base_array_t *a);
+
+size_t calc_base_index_spec(int ndims, const _index_t* idx_vec,
+                            const base_array_t *arr, const index_spec_t *spec);
+size_t calc_base_index(int ndims, const _index_t *idx_vec, const base_array_t *arr);
+size_t calc_base_index_va(const base_array_t *source, int ndims, va_list ap);
+
+/* Reports an out-of-bounds subscript and exits. Returns size_t so that the
+ * omc_array_index* macros can use it as the failing arm of a conditional. */
+size_t omc_array_bounds_error(int dim, _index_t dim_size, _index_t sub);
+
+size_t calc_base_index_dims_subs(int ndims,...);
+
+int index_spec_fit_base_array(const index_spec_t *s, const base_array_t *a);
+_index_t index_spec_nr_of_elements(const index_spec_t *s, const base_array_t *a);
+
+/* Helper function for index_alloc_TYPE_array; allocates the ndims and dim_size */
+void index_alloc_base_array_size(const base_array_t * source, const index_spec_t* source_spec, base_array_t* dest);
+/* Helper function for indexed_assign_TYPE_array; allocates the ndims and dim_size */
+void indexed_assign_base_array_size_alloc(const base_array_t *source, base_array_t *dest, const index_spec_t *dest_spec, _index_t** _idx_vec1, _index_t** _idx_size);
+
+/* Take a reference to what this array holds, so that a second base_array_t (a
+   copy of the struct, or an output handed to a caller) can own it too. */
+void omc_array_retain(base_array_t *a);
+
+/* Drop this array's references. `data` goes only if the array owns it (see
+   base_array_s.owns_data); `dim_size` always belongs to the array. Safe on a
+   zeroed array, which is how generated code declares its locals. */
+void omc_array_release(base_array_t *a);
+
+/* As omc_array_release, but the elements are records that own their members.
+   `release` is the record's generated <R>_release_p. */
+void omc_record_array_release(base_array_t *a, void (*release)(void*), size_t elem_size);
+
+/* As omc_array_release, but the elements are modelica_string handles. They
+   belong to the element buffer rather than to this wrapper, so they are
+   released only when this is the last reference to that buffer -- promote_*
+   hands the same buffer to a second array. */
+void omc_string_array_release(base_array_t *a);
+
+/* See omc_string_disown: the caller owns an array handed out, so the release at
+   _return: must not find it here. */
+static inline void omc_array_disown(base_array_t *a)
+{
+    a->data = NULL;
+    a->dim_size = NULL;
+    a->owns_data = 0;
+}
+
+#endif /* BASE_ARRAY_H_ */

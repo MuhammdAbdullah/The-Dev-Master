@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/pqm">
+        <file>pqm_icon.svg</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,48 @@
+name: Linux, Windows OSX Tests
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python-version: "3.10", os: ubuntu-24.04}
+          - {python-version: "3.11", os: ubuntu-24.04}
+          - {python-version: "3.12", os: ubuntu-24.04}
+          - {python-version: "3.13", os: ubuntu-24.04}
+          - {python-version: "3.14", os: ubuntu-22.04}
+          - {python-version: "3.14", os: ubuntu-24.04}
+          - {python-version: "3.14", os: ubuntu-26.04}
+          - {python-version: "3.14", os: macos-15}
+          - {python-version: "3.14", os: macos-26}
+          - {python-version: "3.14", os: windows-2022}
+          - {python-version: "3.14", os: windows-2025}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --extra test --python python${{ matrix.python-version }}
+      - name: Run pytest
+        if: matrix.python-version != '3.14' || matrix.os != 'ubuntu-24.04'
+        run: uv run pytest
+      - name: Run pytest with coverage
+        if: matrix.python-version == '3.14' && matrix.os == 'ubuntu-24.04'
+        run: uv run pytest --cov=snap7 --cov-report=term

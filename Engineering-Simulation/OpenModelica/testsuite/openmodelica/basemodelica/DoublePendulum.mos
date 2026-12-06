@@ -1,0 +1,21 @@
+// status: correct
+// teardown_command: rm DoublePendulum.mof
+
+loadModel(Modelica, {"4.1.0"});getErrorString();
+setCommandLineOptions("-f -m");
+writeFile("DoublePendulum.mof", OpenModelica.Scripting.instantiateModel(Modelica.Mechanics.MultiBody.Examples.Elementary.DoublePendulum));getErrorString();
+clear();
+loadFile("DoublePendulum.mof");getErrorString();
+translateModel('DoublePendulum'.'DoublePendulum', fileNamePrefix="DP");getErrorString();
+// Result:
+// true
+// ""
+// true
+// true
+// ""
+// true
+// true
+// ""
+// true
+// ""
+// endResult

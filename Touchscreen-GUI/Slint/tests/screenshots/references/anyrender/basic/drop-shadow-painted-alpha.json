@@ -1,0 +1,2168 @@
+[
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        12.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        5.0,
+        5.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        12.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        65.0,
+        5.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        65.0,
+        5.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Gradient": {
+          "extend": "Pad",
+          "hue_direction": "Shorter",
+          "interpolation_alpha_space": "Premultiplied",
+          "interpolation_cs": "Srgb",
+          "kind": {
+            "Linear": {
+              "end": {
+                "x": 32.0,
+                "y": 14.0
+              },
+              "start": {
+                "x": 0.0,
+                "y": 14.0
+              }
+            }
+          },
+          "stops": [
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  0.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 0.0
+            },
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  1.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 1.0
+            }
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M0,0 L32,0 L32,28 L0,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        12.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-1,-1 L33,-1 L33,29 L-1,29 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        12.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Fill": {
+      "brush": {
+        "Gradient": {
+          "extend": "Pad",
+          "hue_direction": "Shorter",
+          "interpolation_alpha_space": "Premultiplied",
+          "interpolation_cs": "Srgb",
+          "kind": {
+            "Linear": {
+              "end": {
+                "x": 32.0,
+                "y": 14.0
+              },
+              "start": {
+                "x": 0.0,
+                "y": 14.0
+              }
+            }
+          },
+          "stops": [
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  0.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 0.0
+            },
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  1.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 1.0
+            }
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M0,0 L32,0 L32,28 L0,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        125.0,
+        5.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,2 L30,2 L30,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        125.0,
+        5.0
+      ]
+    }
+  },
+  {
+    "BoxShadow": {
+      "box_shape": {
+        "radii": {
+          "bottom_left": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "bottom_right": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "top_left": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "top_right": {
+            "x": 0.0,
+            "y": 0.0
+          }
+        },
+        "rect": {
+          "x0": 0.0,
+          "x1": 32.0,
+          "y0": 0.0,
+          "y1": 28.0
+        }
+      },
+      "color": {
+        "components": [
+          1.0,
+          0.0,
+          0.0,
+          0.7529
+        ]
+      },
+      "kind": "OutsetUnclipped",
+      "offset": {
+        "x": 10.0,
+        "y": 7.0
+      },
+      "spread": 0.0,
+      "std_dev": 0.0,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        185.0,
+        5.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M0,0 L32,0 L32,28 L0,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        185.0,
+        5.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "fill": "NonZero",
+      "filter": {
+        "expansion_rect": {
+          "x0": -6.0,
+          "x1": 6.0,
+          "y0": -6.0,
+          "y1": 6.0
+        },
+        "output": 0,
+        "primitives": [
+          {
+            "color_space": "Srgb",
+            "effect": {
+              "GaussianBlur": {
+                "edge_mode": "None",
+                "std_deviation_x": 2.0,
+                "std_deviation_y": 2.0
+              }
+            },
+            "inputs": {
+              "primary": null,
+              "secondary": null
+            },
+            "region": {
+              "x0": -17.0,
+              "x1": 49.0,
+              "y0": -17.0,
+              "y1": 45.0
+            },
+            "subregion": {
+              "x0": -17.0,
+              "x1": 49.0,
+              "y0": -17.0,
+              "y1": 45.0
+            }
+          }
+        ],
+        "region": {
+          "x0": -17.0,
+          "x1": 49.0,
+          "y0": -17.0,
+          "y1": 45.0
+        }
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 8.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        62.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        5.0,
+        55.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "fill": "NonZero",
+      "filter": {
+        "expansion_rect": {
+          "x0": -6.0,
+          "x1": 6.0,
+          "y0": -6.0,
+          "y1": 6.0
+        },
+        "output": 0,
+        "primitives": [
+          {
+            "color_space": "Srgb",
+            "effect": {
+              "GaussianBlur": {
+                "edge_mode": "None",
+                "std_deviation_x": 2.0,
+                "std_deviation_y": 2.0
+              }
+            },
+            "inputs": {
+              "primary": null,
+              "secondary": null
+            },
+            "region": {
+              "x0": -17.0,
+              "x1": 49.0,
+              "y0": -17.0,
+              "y1": 45.0
+            },
+            "subregion": {
+              "x0": -17.0,
+              "x1": 49.0,
+              "y0": -17.0,
+              "y1": 45.0
+            }
+          }
+        ],
+        "region": {
+          "x0": -17.0,
+          "x1": 49.0,
+          "y0": -17.0,
+          "y1": 45.0
+        }
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-2,8 C-2,2.4772 2.4772,-2 8,-2 L34,-2 L34,24 C34,27.3137 31.3137,30 28,30 L-2,30 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 8.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        62.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        65.0,
+        55.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        65.0,
+        55.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "fill": "NonZero",
+      "filter": {
+        "expansion_rect": {
+          "x0": -6.0,
+          "x1": 6.0,
+          "y0": -6.0,
+          "y1": 6.0
+        },
+        "output": 0,
+        "primitives": [
+          {
+            "color_space": "Srgb",
+            "effect": {
+              "GaussianBlur": {
+                "edge_mode": "None",
+                "std_deviation_x": 2.0,
+                "std_deviation_y": 2.0
+              }
+            },
+            "inputs": {
+              "primary": null,
+              "secondary": null
+            },
+            "region": {
+              "x0": -17.0,
+              "x1": 49.0,
+              "y0": -17.0,
+              "y1": 45.0
+            },
+            "subregion": {
+              "x0": -17.0,
+              "x1": 49.0,
+              "y0": -17.0,
+              "y1": 45.0
+            }
+          }
+        ],
+        "region": {
+          "x0": -17.0,
+          "x1": 49.0,
+          "y0": -17.0,
+          "y1": 45.0
+        }
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Gradient": {
+          "extend": "Pad",
+          "hue_direction": "Shorter",
+          "interpolation_alpha_space": "Premultiplied",
+          "interpolation_cs": "Srgb",
+          "kind": {
+            "Linear": {
+              "end": {
+                "x": 32.0,
+                "y": 14.0
+              },
+              "start": {
+                "x": 0.0,
+                "y": 14.0
+              }
+            }
+          },
+          "stops": [
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  0.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 0.0
+            },
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  1.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 1.0
+            }
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-2,8 C-2,2.4772 2.4772,-2 8,-2 L34,-2 L34,24 C34,27.3137 31.3137,30 28,30 L-2,30 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 8.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        62.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-11,-11 L43,-11 L43,39 L-11,39 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        62.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Fill": {
+      "brush": {
+        "Gradient": {
+          "extend": "Pad",
+          "hue_direction": "Shorter",
+          "interpolation_alpha_space": "Premultiplied",
+          "interpolation_cs": "Srgb",
+          "kind": {
+            "Linear": {
+              "end": {
+                "x": 32.0,
+                "y": 14.0
+              },
+              "start": {
+                "x": 0.0,
+                "y": 14.0
+              }
+            }
+          },
+          "stops": [
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  0.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 0.0
+            },
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  1.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 1.0
+            }
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M0,8 C0,3.5817 3.5817,0 8,0 L32,0 L32,24 C32,26.2091 30.2091,28 28,28 L0,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        125.0,
+        55.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        125.0,
+        55.0
+      ]
+    }
+  },
+  {
+    "BoxShadow": {
+      "box_shape": {
+        "radii": {
+          "bottom_left": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "bottom_right": {
+            "x": 4.0,
+            "y": 4.0
+          },
+          "top_left": {
+            "x": 8.0,
+            "y": 8.0
+          },
+          "top_right": {
+            "x": 0.0,
+            "y": 0.0
+          }
+        },
+        "rect": {
+          "x0": 0.0,
+          "x1": 32.0,
+          "y0": 0.0,
+          "y1": 28.0
+        }
+      },
+      "color": {
+        "components": [
+          1.0,
+          0.0,
+          0.0,
+          0.7529
+        ]
+      },
+      "kind": "OutsetUnclipped",
+      "offset": {
+        "x": 10.0,
+        "y": 7.0
+      },
+      "spread": 2.0,
+      "std_dev": 2.0,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        185.0,
+        55.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M0,8 C0,3.5817 3.5817,0 8,0 L32,0 L32,24 C32,26.2091 30.2091,28 28,28 L0,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        185.0,
+        55.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "fill": "NonZero",
+      "filter": {
+        "expansion_rect": {
+          "x0": -6.0,
+          "x1": 6.0,
+          "y0": -6.0,
+          "y1": 6.0
+        },
+        "output": 0,
+        "primitives": [
+          {
+            "color_space": "Srgb",
+            "effect": {
+              "GaussianBlur": {
+                "edge_mode": "None",
+                "std_deviation_x": 2.0,
+                "std_deviation_y": 2.0
+              }
+            },
+            "inputs": {
+              "primary": null,
+              "secondary": null
+            },
+            "region": {
+              "x0": -13.0,
+              "x1": 45.0,
+              "y0": -13.0,
+              "y1": 41.0
+            },
+            "subregion": {
+              "x0": -13.0,
+              "x1": 45.0,
+              "y0": -13.0,
+              "y1": 41.0
+            }
+          }
+        ],
+        "region": {
+          "x0": -13.0,
+          "x1": 45.0,
+          "y0": -13.0,
+          "y1": 41.0
+        }
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        15.0,
+        112.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        5.0,
+        105.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "fill": "NonZero",
+      "filter": {
+        "expansion_rect": {
+          "x0": -6.0,
+          "x1": 6.0,
+          "y0": -6.0,
+          "y1": 6.0
+        },
+        "output": 0,
+        "primitives": [
+          {
+            "color_space": "Srgb",
+            "effect": {
+              "GaussianBlur": {
+                "edge_mode": "None",
+                "std_deviation_x": 2.0,
+                "std_deviation_y": 2.0
+              }
+            },
+            "inputs": {
+              "primary": null,
+              "secondary": null
+            },
+            "region": {
+              "x0": -13.0,
+              "x1": 45.0,
+              "y0": -13.0,
+              "y1": 41.0
+            },
+            "subregion": {
+              "x0": -13.0,
+              "x1": 45.0,
+              "y0": -13.0,
+              "y1": 41.0
+            }
+          }
+        ],
+        "region": {
+          "x0": -13.0,
+          "x1": 45.0,
+          "y0": -13.0,
+          "y1": 41.0
+        }
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        75.0,
+        112.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        65.0,
+        105.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        65.0,
+        105.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcOver",
+        "mix": "Normal"
+      },
+      "clip": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "fill": "NonZero",
+      "filter": {
+        "expansion_rect": {
+          "x0": -6.0,
+          "x1": 6.0,
+          "y0": -6.0,
+          "y1": 6.0
+        },
+        "output": 0,
+        "primitives": [
+          {
+            "color_space": "Srgb",
+            "effect": {
+              "GaussianBlur": {
+                "edge_mode": "None",
+                "std_deviation_x": 2.0,
+                "std_deviation_y": 2.0
+              }
+            },
+            "inputs": {
+              "primary": null,
+              "secondary": null
+            },
+            "region": {
+              "x0": -13.0,
+              "x1": 45.0,
+              "y0": -13.0,
+              "y1": 41.0
+            },
+            "subregion": {
+              "x0": -13.0,
+              "x1": 45.0,
+              "y0": -13.0,
+              "y1": 41.0
+            }
+          }
+        ],
+        "region": {
+          "x0": -13.0,
+          "x1": 45.0,
+          "y0": -13.0,
+          "y1": 41.0
+        }
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Gradient": {
+          "extend": "Pad",
+          "hue_direction": "Shorter",
+          "interpolation_alpha_space": "Premultiplied",
+          "interpolation_cs": "Srgb",
+          "kind": {
+            "Linear": {
+              "end": {
+                "x": 32.0,
+                "y": 14.0
+              },
+              "start": {
+                "x": 0.0,
+                "y": 14.0
+              }
+            }
+          },
+          "stops": [
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  0.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 0.0
+            },
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  1.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 1.0
+            }
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "PushLayer": {
+      "alpha": 1.0,
+      "backdrop_filter": null,
+      "blend": {
+        "compose": "SrcIn",
+        "mix": "Normal"
+      },
+      "clip": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "fill": "NonZero",
+      "filter": null,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        112.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            1.0,
+            0.0,
+            0.0,
+            0.7529
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M-7,-7 L39,-7 L39,35 L-7,35 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        135.0,
+        112.0
+      ]
+    }
+  },
+  "PopLayer",
+  "PopLayer",
+  {
+    "Fill": {
+      "brush": {
+        "Gradient": {
+          "extend": "Pad",
+          "hue_direction": "Shorter",
+          "interpolation_alpha_space": "Premultiplied",
+          "interpolation_cs": "Srgb",
+          "kind": {
+            "Linear": {
+              "end": {
+                "x": 32.0,
+                "y": 14.0
+              },
+              "start": {
+                "x": 0.0,
+                "y": 14.0
+              }
+            }
+          },
+          "stops": [
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  0.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 0.0
+            },
+            {
+              "color": {
+                "components": [
+                  0.0,
+                  0.502,
+                  0.0,
+                  1.0
+                ],
+                "cs": "Srgb",
+                "flags": {
+                  "missing": 0,
+                  "name": 0
+                }
+              },
+              "offset": 1.0
+            }
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M0,8 C0,3.5817 3.5817,0 8,0 L32,0 L32,24 C32,26.2091 30.2091,28 28,28 L0,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        125.0,
+        105.0
+      ]
+    }
+  },
+  {
+    "Stroke": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.0,
+            1.0,
+            0.502
+          ]
+        }
+      },
+      "brush_transform": null,
+      "shape": "M2,8 C2,4.6863 4.6863,2 8,2 L30,2 L30,24 C30,25.1046 29.1046,26 28,26 L2,26 Z",
+      "style": {
+        "dash_offset": 0.0,
+        "dash_pattern": [],
+        "end_cap": "Round",
+        "join": "Miter",
+        "miter_limit": 4.0,
+        "start_cap": "Round",
+        "width": 4.0
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        125.0,
+        105.0
+      ]
+    }
+  },
+  {
+    "BoxShadow": {
+      "box_shape": {
+        "radii": {
+          "bottom_left": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "bottom_right": {
+            "x": 4.0,
+            "y": 4.0
+          },
+          "top_left": {
+            "x": 8.0,
+            "y": 8.0
+          },
+          "top_right": {
+            "x": 0.0,
+            "y": 0.0
+          }
+        },
+        "rect": {
+          "x0": 0.0,
+          "x1": 32.0,
+          "y0": 0.0,
+          "y1": 28.0
+        }
+      },
+      "color": {
+        "components": [
+          1.0,
+          0.0,
+          0.0,
+          0.7529
+        ]
+      },
+      "kind": "OutsetUnclipped",
+      "offset": {
+        "x": 10.0,
+        "y": 7.0
+      },
+      "spread": -2.0,
+      "std_dev": 2.0,
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        185.0,
+        105.0
+      ]
+    }
+  },
+  {
+    "Fill": {
+      "brush": {
+        "Solid": {
+          "components": [
+            0.0,
+            0.502,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "brush_transform": null,
+      "fill": "NonZero",
+      "shape": "M0,8 C0,3.5817 3.5817,0 8,0 L32,0 L32,24 C32,26.2091 30.2091,28 28,28 L0,28 Z",
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        185.0,
+        105.0
+      ]
+    }
+  }
+]

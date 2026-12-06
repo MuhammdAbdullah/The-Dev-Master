@@ -1,0 +1,151 @@
+// This platform description models the RTSS-HE core and peripherals.
+
+itcm: Memory.MappedMemory @ {
+        sysbus 0x58000000;
+        sysbus new Bus.BusPointRegistration { address: 0x0; cpu: cpu0 }
+    }
+    size: 0x40000
+
+sram0: Memory.MappedMemory @ sysbus 0x2000000
+    size: 0x400000
+
+sram1: Memory.MappedMemory @ sysbus 0x2400000
+    size: 0x400000
+
+dtcm: Memory.MappedMemory @ {
+        sysbus 0x58800000;
+        sysbus new Bus.BusPointRegistration { address: 0x20000000; cpu: cpu0 }
+    }
+    size: 0x40000
+
+mram: Memory.MappedMemory @ sysbus 0x80000000
+    size: 0x580000
+
+nvic0: IRQControllers.NVIC @ {
+    sysbus new Bus.BusPointRegistration { address: 0xe000e000; cpu: cpu0 }
+}
+    -> cpu0@0
+    systickFrequency: 160000000
+
+cpu0: CPU.CortexM @ sysbus
+    cpuType: "cortex-m55"
+    nvic: nvic0
+
+gpio0: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49000000
+    IRQs[0-7] -> nvic0@[179-186]
+
+gpio1: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49001000
+    IRQs[0-7] -> nvic0@[187-194]
+
+gpio2: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49002000
+    IRQs[0-7] -> nvic0@[195-202]
+
+gpio3: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49003000
+    IRQs[0-7] -> nvic0@[203-210]
+
+gpio4: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49004000
+    IRQs[0-7] -> nvic0@[211-218]
+
+gpio5: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49005000
+    IRQs[0-7] -> nvic0@[219-226]
+
+gpio6: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49006000
+    IRQs[0-7] -> nvic0@[227-234]
+
+gpio7: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49007000
+    IRQs[0-7] -> nvic0@[235-242]
+
+gpio8: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49008000
+    IRQs[0-7] -> nvic0@[243-250]
+
+gpio9: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x49009000
+    IRQs[0-7] -> nvic0@[251-258]
+
+gpio10: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x4900a000
+    IRQs[0-7] -> nvic0@[259-266]
+
+gpio11: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x4900b000
+    IRQs[0-7] -> nvic0@[267-274]
+
+gpio12: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x4900c000
+    IRQs[0-7] -> nvic0@[275-282]
+
+gpio13: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x4900d000
+    IRQs[0-7] -> nvic0@[283-290]
+
+gpio14: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x4900e000
+    IRQs[0-7] -> nvic0@[291-298]
+
+lpgpio: GPIOPort.DesignWare_APB_GPIO @ sysbus 0x42002000
+    IRQs[0-7] -> nvic0@[171-178]
+
+i2c0: I2C.DesignWare_APB_I2C @ sysbus 0x49010000
+    -> nvic0@132
+
+i2c1: I2C.DesignWare_APB_I2C @ sysbus 0x49011000
+    -> nvic0@133
+
+i2c2: I2C.DesignWare_APB_I2C @ sysbus 0x49012000
+    -> nvic0@134
+
+i2c3: I2C.DesignWare_APB_I2C @ sysbus 0x49013000
+    -> nvic0@135
+
+uart0: UART.NS16550 @ sysbus 0x49018000
+    wideRegisters: true
+    -> nvic0@124
+
+uart1: UART.NS16550 @ sysbus 0x49019000
+    wideRegisters: true
+    -> nvic0@125
+
+uart2: UART.NS16550 @ sysbus 0x4901a000
+    wideRegisters: true
+    -> nvic0@126
+
+uart3: UART.NS16550 @ sysbus 0x4901b000
+    wideRegisters: true
+    -> nvic0@127
+
+uart4: UART.NS16550 @ sysbus 0x4901c000
+    wideRegisters: true
+    -> nvic0@128
+
+uart5: UART.NS16550 @ sysbus 0x4901d000
+    wideRegisters: true
+    -> nvic0@129
+
+uart6: UART.NS16550 @ sysbus 0x4901e000
+    wideRegisters: true
+    -> nvic0@130
+
+uart7: UART.NS16550 @ sysbus 0x4901f000
+    wideRegisters: true
+    -> nvic0@131
+
+fdcan: CAN.CAST_CANCTRL @ {
+        sysbus 0x49036000;
+        sysbus new Bus.BusMultiRegistration { address: 0x49037000; size: 0x1000; region: "counter" }
+    }
+    IRQ -> nvic0@104
+
+npu_he: ARM_Ethos.ARM_EthosU55 @ {
+        sysbus new Bus.BusPointRegistration { address: 0x400e1000; cpu: cpu0 }
+    }
+    macsPerCycle: 128
+    -> nvic0@55
+
+dwt: Miscellaneous.DWT @ sysbus 0xe0001000
+    frequency: 160000000
+
+sysbus:
+    init add:
+        Tag <0x1a603000 0x1000> "pinctrl"
+        Tag <0x42007000 0x1000> "pinctrl"
+        Tag <0x4902f000 0xbc> "clockctrl"
+        Tag <0x4903f000 0xb0> "clockctrl"
+        Tag <0x1a604000 0x48> "clockctrl"
+        Tag <0x1a602000 0x2c> "clockctrl"
+        Tag <0x43007000 0x28> "clockctrl"
+        Tag <0x1a609000 0x14> "clockctrl"
+        Tag <0x400f0000 0x14> "clockctrl"

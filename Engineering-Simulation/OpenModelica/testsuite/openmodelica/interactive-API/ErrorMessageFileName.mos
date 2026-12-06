@@ -1,0 +1,24 @@
+// name: ErrorMessageFileName
+// keywords: #17891
+// status: correct
+//
+// The file name of a message from getMessagesStringInternal is read with
+// .info.fileName.
+
+loadString("model M Real x = y; end M;"); getErrorString();
+checkModel(M);
+echo(false); errors := getMessagesStringInternal();
+e := errors[1]; echo(true);
+e.info.fileName; getErrorString();
+e.info.lineStart; getErrorString();
+
+// Result:
+// true
+// ""
+// "Check of M failed with 1 error(s)."
+// true
+// "<interactive>"
+// ""
+// 1
+// ""
+// endResult

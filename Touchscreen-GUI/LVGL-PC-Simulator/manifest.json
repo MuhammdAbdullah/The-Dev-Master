@@ -1,0 +1,81 @@
+{
+    "name": "VSCode Simulator",
+    "groups": [
+        "Simulator"
+    ],
+    "maintainer": "LVGL",
+    "host_operating_system": [
+        "Linux",
+        "Windows",
+        "MacOS"
+    ],
+    "environment": [
+        "VSCode",
+        "SDL"
+    ],
+    "description": "LVGL is written mainly for microcontrollers and embedded systems, however you can run the library on your PC as well without any embedded hardware. The code written on PC can be simply copied when you are using an embedded system. The project can use SDL but it can be easily replaced by any other built-in LVGL drivers.",
+    "short_description": "VSCode-based project to run LVGL on PC.",
+    "url_to_clone": "https://github.com/lvgl/lv_port_pc_vscode",
+    "logos": [
+        "https://static.lvgl.io/lvgl_project_creator/meta/images/vscode/logo.svg"
+    ],
+    "image": "https://static.lvgl.io/lvgl_project_creator/meta/images/vscode/logo.svg",
+    "lvgl_version": "v9.6.0",
+    "ui_folder_path": "./ui",
+    "defconfig_output_path": "project.defconfig",
+    "lv_conf_output_path": "lv_conf.h",
+    "kconfig_root_path": "lvgl/Kconfig",
+    "configs": [
+        {
+            "name": "SDL2",
+            "description": "Window on the desktop via SDL2 with mouse and keyboard input, software rendering. Linux, macOS, and Windows with MSYS2.",
+            "defconfigs": [
+                "configs/sdl2.defconfig"
+            ]
+        },
+        {
+            "name": "Windows",
+            "description": "Window on Windows via LVGL's built-in Win32 driver with mouse and keyboard input, software rendering. Needs no SDL2.",
+            "defconfigs": [
+                "configs/windows.defconfig"
+            ]
+        }
+    ],
+    "common_options": [
+        {
+            "name": "Logging",
+            "description": "Print warnings and errors to the terminal.",
+            "defconfigs": [
+                "configs/fragments/log.defconfig"
+            ]
+        },
+        {
+            "name": "Performance monitor",
+            "description": "Show FPS and CPU usage on the screen.",
+            "defconfigs": [
+                "configs/fragments/perf_monitor.defconfig"
+            ]
+        },
+        {
+            "name": "Memory monitor",
+            "description": "Show used memory and fragmentation on the screen. Switches to LVGL's built-in allocator with a 4 MB heap.",
+            "defconfigs": [
+                "configs/fragments/mem_monitor.defconfig"
+            ]
+        },
+        {
+            "name": "Asserts",
+            "description": "Make LVGL halt on NULL pointers, failed allocations and invalid styles.",
+            "defconfigs": [
+                "configs/fragments/asserts.defconfig"
+            ]
+        },
+        {
+            "name": "Show redrawn areas",
+            "description": "Draw a random colored overlay on the areas LVGL redraws.",
+            "defconfigs": [
+                "configs/fragments/refr_debug.defconfig"
+            ]
+        }
+    ]
+}

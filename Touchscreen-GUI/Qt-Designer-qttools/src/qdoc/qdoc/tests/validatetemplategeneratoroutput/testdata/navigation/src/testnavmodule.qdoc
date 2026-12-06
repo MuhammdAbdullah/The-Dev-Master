@@ -1,0 +1,14 @@
+// Copyright (C) 2026 The Qt Company Ltd.
+// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR GPL-3.0-only
+
+/*!
+    \module TestNavigation
+    \title Test Navigation C++ Classes
+    \brief Test module for navigation fixture.
+*/
+
+/*!
+    \qmlmodule TestNavigation
+    \title Test Navigation QML Types
+    \brief Test QML module for navigation fixture.
+*/

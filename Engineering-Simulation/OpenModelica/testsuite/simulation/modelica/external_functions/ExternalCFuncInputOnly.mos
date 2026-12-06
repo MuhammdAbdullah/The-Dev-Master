@@ -1,0 +1,32 @@
+// name:     ExternalCFuncInputOnly
+// keywords: ExternalObject
+// status:   correct
+// setup_command: $OMC_CC $OMC_CFLAGS $OMC_EXTLIB_FLAGS -o ExternalCFuncInputOnly$OMC_EXTLIB_EXT ExternalCFuncInputOnly.c $OMC_EXTLIB_LIBS
+// teardown_command: rm -rf ExternalCFuncInputOnly_* ExternalCFuncInputOnly$OMC_EXTLIB_EXT
+// depends: ExternalCFuncInputOnly.c
+// depends: ExternalCFuncInputOnly.h
+//
+//  Checks that a record passed to external function is marked for the extra conversion code generation.
+//  Checks that a string type record member variable is mapped correctly to an external record.
+//
+
+loadFile("ExternalCFuncInputOnly.mo");
+getErrorString();
+
+simulate(ExternalCFuncInputOnly.Component);
+getErrorString();
+
+// Result:
+// true
+// ""
+// record SimulationResult
+//     resultFile = "ExternalCFuncInputOnly.Component_res.mat",
+//     simulationOptions = "startTime = 0.0, stopTime = 1.0, numberOfIntervals = 500, tolerance = 1e-06, method = 'auto', fileNamePrefix = 'ExternalCFuncInputOnly.Component', options = '', outputFormat = 'mat', variableFilter = '.*', cflags = '', simflags = ''",
+//     messages = "received name: Component
+// LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+// LOG_SUCCESS       | info    | The simulation finished successfully.
+// "
+// end SimulationResult;
+// "[simulation/modelica/external_functions/ExternalCFuncInputOnly.mo:8:3-11:11:writable] Warning: The C struct of record ExternalCFuncInputOnly.Data is assumed to have the components of the record in the same order. This is deprecated: give the record an Include annotation that defines the struct.
+// "
+// endResult

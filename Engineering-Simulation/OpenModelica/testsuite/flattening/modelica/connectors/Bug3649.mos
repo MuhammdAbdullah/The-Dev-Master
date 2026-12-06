@@ -1,0 +1,15 @@
+// name:     Bug3649
+// keywords: <insert keywords here>
+// status:   correct
+
+loadFile("Bug3649.mo"); getErrorString();
+checkModel(Transformer.SC1); getErrorString();
+
+// Result:
+// true
+// ""
+// "Check of Transformer.SC1 completed successfully.
+// The model is globally balanced with 393 equation(s) and variable(s).
+// 183 of these are trivial equation(s)."
+// ""
+// endResult

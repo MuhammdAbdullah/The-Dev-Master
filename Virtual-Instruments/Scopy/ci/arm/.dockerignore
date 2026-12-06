@@ -1,0 +1,20 @@
+*
+!sysroot.tar.gz
+!copy-deps.sh
+!arm_cross_build_process.sh
+!cmake_toolchain_armhf.cmake
+!docker/Dockerfile.armhf-cross
+!docker/tarballs/sysroot-armhf.tar.gz
+!docker/tarballs/qt6-host-installed.tar.gz
+!docker/tarballs/qt6-armhf-cross-installed.tar.gz
+!build_qt6_armhf_cross.sh
+!docker/Dockerfile.qt6-build
+!verify_host_packages.sh
+!verify_qt6_cross.sh
+!verify_sysroot.sh
+# arm64 native image: Dockerfile.arm64 reads both tarballs from the context root, which is
+# where ci/arm/setup_pi_for_docker_build.sh writes them.
+!arm_native_build_process.sh
+!docker/Dockerfile.arm64
+!kuiper-rootfs.tar.gz
+!qt6-arm64-installed.tar.gz

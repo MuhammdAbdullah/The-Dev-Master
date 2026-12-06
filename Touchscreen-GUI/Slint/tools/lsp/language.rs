@@ -1,0 +1,2615 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+// cSpell: ignore descr
+
+mod code_actions;
+pub mod completion;
+mod formatting;
+mod goto;
+mod hover;
+mod semantic_tokens;
+mod signature_help;
+#[cfg(test)]
+pub mod test;
+
+use crate::editor_preview::{EditorSession, SessionConfigOverrides};
+use crate::{editor_preview, util};
+
+use i_slint_compiler::langtype::Type;
+use i_slint_compiler::object_tree::ElementRc;
+use i_slint_compiler::parser::{
+    SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TextSize, syntax_nodes,
+};
+use i_slint_compiler::source_path::SourcePath;
+#[cfg(any(feature = "preview-external", feature = "preview-engine"))]
+use i_slint_live_preview::protocol::PreviewComponent;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "preview-external", feature = "preview-engine")
+))]
+use i_slint_live_preview::protocol::VersionedUrl;
+use i_slint_live_preview::protocol::{LspToPreviewMessage, SourceFileVersion};
+
+use lsp_types::TextDocumentPositionParams;
+use lsp_types::{
+    ClientCapabilities, CodeActionProviderCapability, CodeLens, CodeLensOptions, Color,
+    ColorInformation, ColorPresentation, Command, CompletionOptions, DocumentSymbol,
+    DocumentSymbolResponse, InitializeParams, InitializeResult, OneOf, Position,
+    PrepareRenameResponse, RenameOptions, SemanticTokensFullOptions, SemanticTokensLegend,
+    SemanticTokensOptions, ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextEdit,
+    Url, WorkDoneProgressOptions,
+    request::{
+        CodeActionRequest, CodeLensRequest, ColorPresentationRequest, Completion, DocumentColor,
+        DocumentHighlightRequest, DocumentSymbolRequest, ExecuteCommand, Formatting,
+        GotoDefinition, HoverRequest, PrepareRenameRequest, Rename, SemanticTokensFullRequest,
+        SignatureHelpRequest,
+    },
+};
+
+use std::cell::Cell;
+use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashSet;
+use std::future::Future;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+const POPULATE_COMMAND: &str = "slint/populate";
+pub const SHOW_PREVIEW_COMMAND: &str = "slint/showPreview";
+
+fn command_list() -> Vec<String> {
+    vec![
+        POPULATE_COMMAND.into(),
+        #[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+        SHOW_PREVIEW_COMMAND.into(),
+    ]
+}
+
+fn create_show_preview_command(
+    pretty: bool,
+    file: &lsp_types::Url,
+    component_name: &str,
+) -> Command {
+    let title = format!("{}Show Preview", if pretty { &"▶ " } else { &"" });
+    Command::new(
+        title,
+        SHOW_PREVIEW_COMMAND.into(),
+        Some(vec![file.as_str().into(), component_name.into()]),
+    )
+}
+
+fn create_populate_command(
+    uri: lsp_types::Url,
+    version: SourceFileVersion,
+    title: String,
+    text: String,
+) -> Command {
+    let text_document = lsp_types::OptionalVersionedTextDocumentIdentifier { uri, version };
+    Command::new(
+        title,
+        POPULATE_COMMAND.into(),
+        Some(vec![serde_json::to_value(text_document).unwrap(), text.into()]),
+    )
+}
+
+#[cfg(any(feature = "preview-external", feature = "preview-engine"))]
+pub fn send_requested_state_to_preview(
+    ctx: &Context,
+    files: &[lsp_types::Url],
+    settings: &[String],
+) {
+    if files.is_empty() {
+        ctx.session.send_state_to_preview(0);
+    } else {
+        send_files_to_preview(ctx, files);
+    }
+
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "preview-external", feature = "preview-engine")
+    ))]
+    for name in settings {
+        if let Some(contents) = i_slint_editor_preview::settings_store::load("lsp", name) {
+            ctx.session
+                .primary_preview()
+                .to_preview()
+                .send(&LspToPreviewMessage::SetUserSettings { name: name.clone(), contents });
+        }
+    }
+    #[cfg(not(all(
+        not(target_arch = "wasm32"),
+        any(feature = "preview-external", feature = "preview-engine")
+    )))]
+    let _ = settings;
+}
+
+/// Persist a settings blob received from the preview. The payload is opaque to
+/// the LSP; it is written verbatim to disk (a no-op where there is no config
+/// directory, e.g. wasm).
+#[cfg(any(feature = "preview-external", feature = "preview-engine", feature = "preview-remote"))]
+pub fn store_user_settings(name: &str, contents: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(err) = i_slint_editor_preview::settings_store::save("lsp", name, contents) {
+        tracing::warn!("Failed to save preview user settings: {err}");
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (name, contents);
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "preview-external", feature = "preview-engine", feature = "preview-remote"),
+))]
+pub fn send_files_to_preview(ctx: &Context, files: &[lsp_types::Url]) {
+    ctx.session.send_files_to_preview(0, files);
+}
+
+#[cfg(all(target_arch = "wasm32", any(feature = "preview-external", feature = "preview-engine")))]
+pub fn send_files_to_preview(ctx: &Context, files: &[lsp_types::Url]) {
+    for url in files {
+        if let Some(node) =
+            ctx.session.document_cache.get_document(url).and_then(|doc| doc.node.as_ref())
+        {
+            let version =
+                ctx.session.document_cache.document_version_by_path(node.source_file.path());
+            ctx.session.primary_preview().to_preview().send(&LspToPreviewMessage::SetContents {
+                url: VersionedUrl::new(url.clone(), version),
+                contents: node.text().to_string().into(),
+            });
+        } else {
+            tracing::warn!("WASM LSP cannot re-send uncached file to preview: {url}");
+            ctx.session
+                .primary_preview()
+                .to_preview()
+                .send(&LspToPreviewMessage::ForgetFile { url: url.clone() });
+        }
+    }
+}
+
+async fn register_file_watcher(ctx: &Context) -> editor_preview::Result<()> {
+    use lsp_types::notification::Notification;
+
+    if ctx
+        .init_param
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|ws| ws.did_change_watched_files)
+        .and_then(|wf| wf.dynamic_registration)
+        .unwrap_or(false)
+    {
+        tracing::trace!(
+            "Client supports dynamic file watcher registration, registering for all files"
+        );
+        let fs_watcher = lsp_types::DidChangeWatchedFilesRegistrationOptions {
+            watchers: vec![lsp_types::FileSystemWatcher {
+                glob_pattern: lsp_types::GlobPattern::String("**/*".to_string()),
+                kind: Some(
+                    lsp_types::WatchKind::Change
+                        | lsp_types::WatchKind::Delete
+                        | lsp_types::WatchKind::Create,
+                ),
+            }],
+        };
+        register_capability(
+            ctx,
+            "slint.file_watcher.registration",
+            lsp_types::notification::DidChangeWatchedFiles::METHOD,
+            fs_watcher,
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+async fn register_capability(
+    ctx: &Context,
+    id: &str,
+    method: &str,
+    options: impl serde::Serialize,
+) -> editor_preview::Result<()> {
+    ctx.server_notifier
+        .send_request::<lsp_types::request::RegisterCapability>(lsp_types::RegistrationParams {
+            registrations: vec![lsp_types::Registration {
+                id: id.to_string(),
+                method: method.to_string(),
+                register_options: Some(serde_json::to_value(options).unwrap()),
+            }],
+        })?
+        .await?;
+    Ok(())
+}
+
+fn formatting_supports_dynamic_registration(client_cap: &ClientCapabilities) -> bool {
+    client_cap
+        .text_document
+        .as_ref()
+        .and_then(|td| td.formatting.as_ref())
+        .and_then(|f| f.dynamic_registration)
+        .unwrap_or(false)
+}
+
+/// Registers the formatter for `.slint` documents only.
+/// A static `document_formatting_provider` applies to every document the client
+/// sends us, including Rust files, where it competes with rust-analyzer.
+async fn register_formatting(ctx: &Context) -> editor_preview::Result<()> {
+    use lsp_types::request::Request;
+
+    if !formatting_supports_dynamic_registration(&ctx.init_param.capabilities) {
+        return Ok(());
+    }
+
+    let options = lsp_types::TextDocumentRegistrationOptions {
+        document_selector: Some(vec![
+            lsp_types::DocumentFilter {
+                language: Some("slint".into()),
+                scheme: None,
+                pattern: None,
+            },
+            lsp_types::DocumentFilter {
+                language: None,
+                scheme: None,
+                pattern: Some("**/*.slint".into()),
+            },
+        ]),
+    };
+    register_capability(ctx, "slint.formatting.registration", Formatting::METHOD, options).await
+}
+
+pub struct Context {
+    /// The documents being edited and the preview state that follows them
+    pub session: EditorSession,
+    pub server_notifier: crate::ServerNotifier,
+    pub init_param: InitializeParams,
+    /// Disables the host-language rename prompt for the rest of the session.
+    /// TODO(#12111): Persist this setting across sessions.
+    pub host_language_rename_dont_ask_again: Rc<Cell<bool>>,
+}
+
+/// An error from a LSP request
+#[derive(Debug, Clone)]
+pub struct LspError {
+    pub code: LspErrorCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for LspError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.message, self.code)
+    }
+}
+
+impl std::error::Error for LspError {}
+
+/// The code of a LspError. Correspond to the lsp_server::ErrorCode
+#[derive(Debug, Clone, Copy)]
+pub enum LspErrorCode {
+    /// Invalid method parameter(s).
+    InvalidParameter,
+    /// Internal JSON-RPC error.
+    #[allow(unused)]
+    InternalError,
+
+    /// A request failed but it was syntactically correct, e.g the
+    /// method name was known and the parameters were valid. The error
+    /// message should contain human readable information about why
+    /// the request failed.
+    RequestFailed,
+
+    /// The server detected that the content of a document got
+    /// modified outside normal conditions. A server should
+    /// NOT send this error code if it detects a content change
+    /// in it unprocessed messages. The result even computed
+    /// on an older state might still be useful for the client.
+    ///
+    /// If a client decides that a result is not of any use anymore
+    /// the client should cancel the request.
+    #[allow(unused)]
+    ContentModified = -32801,
+}
+
+impl std::fmt::Display for LspErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LspErrorCode::InvalidParameter => write!(f, "Invalid Parameter"),
+            LspErrorCode::InternalError => write!(f, "Internal Error"),
+            LspErrorCode::RequestFailed => write!(f, "Request Failed"),
+            LspErrorCode::ContentModified => write!(f, "Content Modified"),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct RequestHandler(
+    pub  HashMap<
+        &'static str,
+        Box<dyn Fn(serde_json::Value, &mut Context) -> Result<serde_json::Value, LspError>>,
+    >,
+);
+
+impl RequestHandler {
+    pub fn register<R: lsp_types::request::Request>(
+        &mut self,
+        handler: impl Fn(R::Params, &mut Context) -> Result<R::Result, LspError> + 'static,
+    ) where
+        R::Params: 'static,
+    {
+        self.0.insert(
+            R::METHOD,
+            Box::new(move |value, ctx| {
+                let params = serde_json::from_value(value).map_err(|e| LspError {
+                    code: LspErrorCode::InvalidParameter,
+                    message: format!("error when deserializing request: {e:?}"),
+                })?;
+                handler(params, ctx).map(|x| serde_json::to_value(x).unwrap())
+            }),
+        );
+    }
+}
+
+pub fn server_initialize_result(client_cap: &ClientCapabilities) -> InitializeResult {
+    InitializeResult {
+        capabilities: ServerCapabilities {
+            position_encoding: client_cap
+                .general
+                .as_ref()
+                .and_then(|x| x.position_encodings.as_ref())
+                .and_then(|x| x.iter().find(|x| *x == &lsp_types::PositionEncodingKind::UTF8))
+                .cloned(),
+            hover_provider: Some(true.into()),
+            signature_help_provider: Some(lsp_types::SignatureHelpOptions {
+                trigger_characters: Some(vec!["(".to_owned(), ",".to_owned()]),
+                retrigger_characters: None,
+                work_done_progress_options: WorkDoneProgressOptions::default(),
+            }),
+            completion_provider: Some(CompletionOptions {
+                resolve_provider: None,
+                trigger_characters: Some(vec![".".to_owned()]),
+                work_done_progress_options: WorkDoneProgressOptions::default(),
+                all_commit_characters: None,
+                completion_item: None,
+            }),
+            definition_provider: Some(OneOf::Left(true)),
+            text_document_sync: Some(TextDocumentSyncCapability::Kind(
+                lsp_types::TextDocumentSyncKind::FULL,
+            )),
+            code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+            execute_command_provider: Some(lsp_types::ExecuteCommandOptions {
+                commands: command_list(),
+                ..Default::default()
+            }),
+            document_symbol_provider: Some(OneOf::Left(true)),
+            color_provider: Some(true.into()),
+            code_lens_provider: Some(CodeLensOptions { resolve_provider: Some(true) }),
+            semantic_tokens_provider: Some(
+                SemanticTokensOptions {
+                    legend: SemanticTokensLegend {
+                        token_types: semantic_tokens::LEGEND_TYPES.to_vec(),
+                        token_modifiers: semantic_tokens::LEGEND_MODS.to_vec(),
+                    },
+                    full: Some(SemanticTokensFullOptions::Bool(true)),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+            document_highlight_provider: Some(OneOf::Left(true)),
+            rename_provider: Some(
+                if client_cap
+                    .text_document
+                    .as_ref()
+                    .and_then(|td| td.rename.as_ref())
+                    .and_then(|r| r.prepare_support)
+                    .unwrap_or(false)
+                {
+                    OneOf::Right(RenameOptions {
+                        prepare_provider: Some(true),
+                        work_done_progress_options: WorkDoneProgressOptions::default(),
+                    })
+                } else {
+                    OneOf::Left(true)
+                },
+            ),
+            document_formatting_provider: Some(OneOf::Left(
+                !formatting_supports_dynamic_registration(client_cap),
+            )),
+            ..ServerCapabilities::default()
+        },
+        server_info: Some(ServerInfo {
+            name: env!("CARGO_PKG_NAME").to_string(),
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        }),
+    }
+}
+
+pub fn register_request_handlers(rh: &mut RequestHandler) {
+    rh.register::<GotoDefinition>(|params, ctx| {
+        let result = token_descr(
+            &ctx.session.document_cache,
+            &params.text_document_position_params.text_document.uri,
+            &params.text_document_position_params.position,
+        )
+        .and_then(|token| goto::goto_definition(&mut ctx.session.document_cache, token.0));
+        Ok(result)
+    });
+    rh.register::<Completion>(|params, ctx| {
+        let result = token_descr(
+            &ctx.session.document_cache,
+            &params.text_document_position.text_document.uri,
+            &params.text_document_position.position,
+        )
+        .and_then(|token| {
+            let client_caps = ctx
+                .init_param
+                .capabilities
+                .text_document
+                .as_ref()
+                .and_then(|t| t.completion.clone());
+            completion::completion_at(
+                &mut ctx.session.document_cache,
+                token.0,
+                token.1,
+                client_caps.as_ref(),
+            )
+            .map(Into::into)
+        });
+        Ok(result)
+    });
+    rh.register::<HoverRequest>(|params, ctx| {
+        let Some((token, _text_size)) = token_descr(
+            &ctx.session.document_cache,
+            &params.text_document_position_params.text_document.uri,
+            &params.text_document_position_params.position,
+        ) else {
+            return Ok(None);
+        };
+
+        let hover = hover::get_tooltip(&mut ctx.session.document_cache, token.clone());
+
+        // we will show a tooltip in the editor, also update the highlight in the live preview
+        if hover.is_some() {
+            let (_document, preview) =
+                get_highlights_for_position(ctx, &params.text_document_position_params);
+            ctx.session.primary_preview().to_preview().send(&preview);
+        }
+
+        Ok(hover)
+    });
+    rh.register::<SignatureHelpRequest>(|params, ctx| {
+        let result = token_descr(
+            &ctx.session.document_cache,
+            &params.text_document_position_params.text_document.uri,
+            &params.text_document_position_params.position,
+        )
+        .and_then(|(token, _)| {
+            signature_help::get_signature_help(&mut ctx.session.document_cache, token)
+        });
+        Ok(result)
+    });
+    rh.register::<CodeActionRequest>(|params, ctx| {
+        let result = token_descr(
+            &ctx.session.document_cache,
+            &params.text_document.uri,
+            &params.range.start,
+        )
+        .and_then(|(token, _)| {
+            let capabilities = ctx.init_param.capabilities.clone();
+            code_actions::get_code_actions(&ctx.session.document_cache, token, &capabilities)
+        });
+        Ok(result)
+    });
+    rh.register::<ExecuteCommand>(|params, ctx| {
+        match params.command.as_str() {
+            SHOW_PREVIEW_COMMAND => {
+                #[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+                {
+                    show_preview_command(&params.arguments, ctx)?;
+                }
+                return Ok(None::<serde_json::Value>);
+            }
+            POPULATE_COMMAND => {
+                let future = populate_command(&params.arguments, ctx)?;
+                crate::editor_preview::spawn_local(async move {
+                    if let Err(err) = future.await {
+                        tracing::error!("Error executing populate command: {err}");
+                    }
+                });
+                return Ok(None::<serde_json::Value>);
+            }
+            _ => {
+                tracing::error!("Received unknown command {}", params.command.as_str());
+            }
+        }
+        Ok(None::<serde_json::Value>)
+    });
+    rh.register::<DocumentColor>(|params, ctx| {
+        Ok(get_document_color(&mut ctx.session.document_cache, &params.text_document)
+            .unwrap_or_default())
+    });
+    rh.register::<ColorPresentationRequest>(|params, _ctx| {
+        // Convert the color from the color picker to a string representation. This could try to produce a minimal
+        // representation.
+        let requested_color = params.color;
+
+        let color_literal = if requested_color.alpha < 1. {
+            format!(
+                "#{:0>2x}{:0>2x}{:0>2x}{:0>2x}",
+                (requested_color.red * 255.) as u8,
+                (requested_color.green * 255.) as u8,
+                (requested_color.blue * 255.) as u8,
+                (requested_color.alpha * 255.) as u8
+            )
+        } else {
+            format!(
+                "#{:0>2x}{:0>2x}{:0>2x}",
+                (requested_color.red * 255.) as u8,
+                (requested_color.green * 255.) as u8,
+                (requested_color.blue * 255.) as u8,
+            )
+        };
+
+        Ok(vec![ColorPresentation { label: color_literal, ..Default::default() }])
+    });
+    rh.register::<DocumentSymbolRequest>(|params, ctx| {
+        Ok(get_document_symbols(&mut ctx.session.document_cache, &params.text_document))
+    });
+    rh.register::<CodeLensRequest>(|params, ctx| {
+        Ok(get_code_lenses(&mut ctx.session.document_cache, &params.text_document))
+    });
+    rh.register::<SemanticTokensFullRequest>(|params, ctx| {
+        Ok(semantic_tokens::get_semantic_tokens(
+            &mut ctx.session.document_cache,
+            &params.text_document,
+        ))
+    });
+    rh.register::<DocumentHighlightRequest>(|params, ctx| {
+        tracing::trace!(
+            "DocumentHighlightRequest for {} at {:?}",
+            params.text_document_position_params.text_document.uri,
+            params.text_document_position_params.position
+        );
+
+        let (document_highlights, preview) =
+            get_highlights_for_position(ctx, &params.text_document_position_params);
+
+        // Update the highlight in the live preview.
+        // We do this even if there are no highlights to clear any previous highlights.
+        ctx.session.primary_preview().to_preview().send(&preview);
+
+        let not_empty = !document_highlights.is_empty();
+        Ok(not_empty.then_some(document_highlights))
+    });
+    rh.register::<Rename>(|params, ctx| {
+        let uri = params.text_document_position.text_document.uri;
+        if let Some((tk, _off)) =
+            token_descr(&ctx.session.document_cache, &uri, &params.text_document_position.position)
+        {
+            let p = tk.parent();
+            let version = ctx.session.document_cache.document_version(&uri);
+            if let Some(value) =
+                editor_preview::editing::rename_element_id::find_element_ids(&tk, &p)
+            {
+                let edits: Vec<_> = value
+                    .into_iter()
+                    .map(|r| TextEdit {
+                        range: util::text_range_to_lsp_range(
+                            &p.source_file,
+                            r,
+                            ctx.session.document_cache.format,
+                        ),
+                        new_text: params.new_name.clone(),
+                    })
+                    .collect();
+                return Ok(Some(editor_preview::editing::create_workspace_edit(
+                    uri, version, edits,
+                )));
+            }
+            if let Some(declaration_node) =
+                editor_preview::editing::rename_component::find_declaration_node(
+                    &ctx.session.document_cache,
+                    &tk,
+                )
+            {
+                let edit = declaration_node
+                    .rename(&ctx.session.document_cache, &params.new_name)
+                    .map_err(|e| LspError {
+                    code: LspErrorCode::RequestFailed,
+                    message: e.to_string(),
+                })?;
+                // After the synchronous slint-only rename, ask the user (once)
+                // whether to also search and replace the generated Rust/C++
+                // accessors. The dialog and follow-up edit have to
+                // run asynchronously: the request handler is synchronous and
+                // must return the slint edit immediately.
+                #[cfg(not(target_arch = "wasm32"))]
+                schedule_host_language_rename_followup(ctx, &declaration_node, &params.new_name);
+                return Ok(Some(edit));
+            }
+        }
+
+        Err(LspError {
+            code: LspErrorCode::RequestFailed,
+            message: "This symbol cannot be renamed.".into(),
+        })
+    });
+    rh.register::<PrepareRenameRequest>(|params, ctx| {
+        let uri = params.text_document.uri;
+        if let Some((tk, _)) = token_descr(&ctx.session.document_cache, &uri, &params.position) {
+            if editor_preview::editing::rename_element_id::find_element_ids(&tk, &tk.parent())
+                .is_some()
+            {
+                return Ok(Some(PrepareRenameResponse::Range(util::token_to_lsp_range(
+                    &tk,
+                    ctx.session.document_cache.format,
+                ))));
+            }
+            if editor_preview::editing::rename_component::find_declaration_node(
+                &ctx.session.document_cache,
+                &tk,
+            )
+            .is_some()
+            {
+                return Ok(Some(PrepareRenameResponse::Range(util::token_to_lsp_range(
+                    &tk,
+                    ctx.session.document_cache.format,
+                ))));
+            }
+        }
+        Ok(None)
+    });
+    rh.register::<Formatting>(|params, ctx| {
+        Ok(formatting::format_document(params, &ctx.session.document_cache))
+    });
+}
+
+/// extract the parameter at given index. name is used in the error
+#[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+fn extract_param<T: serde::de::DeserializeOwned>(
+    params: &[serde_json::Value],
+    index: usize,
+    name: &str,
+) -> Result<T, LspError> {
+    let p = params.get(index).ok_or_else(|| LspError {
+        code: LspErrorCode::InvalidParameter,
+        message: format!("{name} parameter is missing"),
+    })?;
+    serde_json::from_value(p.clone()).map_err(|e| LspError {
+        code: LspErrorCode::InvalidParameter,
+        message: format!("{name} parameter is invalid: {e}"),
+    })
+}
+
+/// The workspace folders that the client sent when it initialized the server.
+/// Without any, it falls back to the deprecated `root_uri`, then to `root_path`,
+/// which editors in single-folder mode still send.
+/// Returns an empty `Vec` if the client sent none of them.
+#[allow(deprecated)] // root_uri / root_path are deprecated but widely used
+pub fn resolve_workspace_folders(
+    init_param: &lsp_types::InitializeParams,
+) -> Vec<lsp_types::WorkspaceFolder> {
+    if let Some(folders) = init_param.workspace_folders.as_ref()
+        && !folders.is_empty()
+    {
+        return folders.clone();
+    }
+    if let Some(uri) = init_param.root_uri.as_ref() {
+        return vec![lsp_types::WorkspaceFolder { uri: uri.clone(), name: String::new() }];
+    }
+    if let Some(path) = init_param.root_path.as_ref()
+        && let Some(uri) = SourcePath::new(path).to_url()
+    {
+        return vec![lsp_types::WorkspaceFolder { uri, name: String::new() }];
+    }
+    Vec::new()
+}
+
+/// The directories of the workspace folders that the client sent.
+pub fn workspace_roots(init_param: &lsp_types::InitializeParams) -> Vec<SourcePath> {
+    resolve_workspace_folders(init_param)
+        .iter()
+        .map(|folder| SourcePath::from_url(&folder.uri))
+        .collect()
+}
+
+#[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+pub fn show_preview_command(
+    params: &[serde_json::Value],
+    ctx: &mut Context,
+) -> Result<(), LspError> {
+    let url: Url = extract_param(params, 0, "url")?;
+
+    // Normalize the URL to make sure it is encoded the same way as what the preview expect from other URLs
+    let url = SourcePath::from(url).to_url().ok_or_else(|| LspError {
+        code: LspErrorCode::InvalidParameter,
+        message: "invalid document url".into(),
+    })?;
+
+    let component =
+        params.get(1).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(|v| v.to_string());
+
+    tracing::debug!("Show preview: url={}, component={:?}", url, component);
+    let source = SourcePath::from_url(&url);
+    let root = ctx.session.project_root_for(&source).map_err(|error| LspError {
+        code: LspErrorCode::RequestFailed,
+        message: format!("Cannot find project file for {source}: {error}"),
+    })?;
+    ctx.session.show_preview(0, PreviewComponent { url, component }, root);
+
+    Ok(())
+}
+
+#[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+pub fn sync_preview_project_root(
+    session: &mut editor_preview::EditorSession,
+) -> std::io::Result<()> {
+    let Some(component) = session.primary_preview().component().cloned() else { return Ok(()) };
+    let root = session.project_root_for(&SourcePath::from_url(&component.url))?;
+    if session.primary_preview().project_root() != root.as_ref() {
+        session.show_preview(0, component, root);
+    }
+    Ok(())
+}
+
+fn populate_command_range(
+    node: &SyntaxNode,
+    format: editor_preview::ByteFormat,
+) -> Option<lsp_types::Range> {
+    let range = node.text_range();
+
+    let start_offset = node
+        .text()
+        .find_char('\u{0002}')
+        .and_then(|s| s.checked_add(1.into()))
+        .unwrap_or(range.start());
+    let end_offset = node.text().find_char('\u{0003}').unwrap_or(range.end());
+
+    (start_offset <= end_offset).then_some(util::text_range_to_lsp_range(
+        &node.source_file,
+        TextRange::new(start_offset, end_offset),
+        format,
+    ))
+}
+
+pub fn populate_command(
+    params: &[serde_json::Value],
+    ctx: &mut Context,
+) -> Result<impl Future<Output = Result<serde_json::Value, LspError>> + 'static, LspError> {
+    let text_document =
+        serde_json::from_value::<lsp_types::OptionalVersionedTextDocumentIdentifier>(
+            params
+                .first()
+                .ok_or_else(|| LspError {
+                    code: LspErrorCode::InvalidParameter,
+                    message: "No textdocument provided".into(),
+                })?
+                .clone(),
+        )
+        .map_err(|_| LspError {
+            code: LspErrorCode::InvalidParameter,
+            message: "First parameter is not a OptionalVersionedTextDocumentIdentifier".into(),
+        })?;
+    let new_text = serde_json::from_value::<String>(
+        params
+            .get(1)
+            .ok_or_else(|| LspError {
+                code: LspErrorCode::InvalidParameter,
+                message: "No code to insert".into(),
+            })?
+            .clone(),
+    )
+    .map_err(|_| LspError {
+        code: LspErrorCode::InvalidParameter,
+        message: "Invalid second parameter".into(),
+    })?;
+
+    let edit = {
+        let document_cache = &mut ctx.session.document_cache;
+        let uri = text_document.uri;
+        let version = document_cache.document_version(&uri);
+
+        if let Some(source_version) = text_document.version {
+            if let Some(current_version) = version {
+                if current_version != source_version {
+                    return Err(LspError {
+                        code: LspErrorCode::InvalidParameter,
+                        message: "Document version mismatch".into(),
+                    });
+                }
+            } else {
+                return Err(LspError {
+                    code: LspErrorCode::InvalidParameter,
+                    message: format!("Document with uri {uri} not found in cache"),
+                });
+            }
+        }
+
+        let Some(doc) = document_cache.get_document(&uri) else {
+            return Err(LspError {
+                code: LspErrorCode::InvalidParameter,
+                message: "Document not in cache".into(),
+            });
+        };
+        let Some(node) = &doc.node else {
+            return Err(LspError {
+                code: LspErrorCode::InvalidParameter,
+                message: "Document has no node".into(),
+            });
+        };
+
+        let Some(range) = populate_command_range(node, document_cache.format) else {
+            return Err(LspError {
+                code: LspErrorCode::InvalidParameter,
+                message: "No slint code range in document".into(),
+            });
+        };
+
+        let edit = lsp_types::TextEdit { range, new_text };
+        editor_preview::editing::create_workspace_edit(uri, version, vec![edit])
+    };
+
+    let server_notifier = ctx.server_notifier.clone();
+
+    Ok(async move {
+        let response = server_notifier
+            .send_request::<lsp_types::request::ApplyWorkspaceEdit>(
+                lsp_types::ApplyWorkspaceEditParams {
+                    label: Some("Populate empty file".into()),
+                    edit,
+                },
+            )
+            .map_err(|_| LspError {
+                code: LspErrorCode::RequestFailed,
+                message: "Failed to send populate edit".into(),
+            })?
+            .await
+            .map_err(|_| LspError {
+                code: LspErrorCode::RequestFailed,
+                message: "Failed to send populate edit".into(),
+            })?;
+
+        if !response.applied {
+            return Err(LspError {
+                code: LspErrorCode::RequestFailed,
+                message: "Failed to apply population edit".into(),
+            });
+        }
+
+        Ok(serde_json::to_value(()).expect("Failed to serialize ()!"))
+    })
+}
+
+/// Synchronous step in the host-language rename flow: classify the
+/// declaration the user just renamed, and -- if it is exposed in the
+/// generated Rust/C++ public API and the rename actually changes the
+/// accessor name -- spawn the async dialog + scanner + applyEdit follow-up.
+///
+/// The handler that calls this has already returned the slint-only
+/// `WorkspaceEdit` synchronously, so by the time the dialog appears the
+/// `.slint` file has already been updated by the client. The host-language
+/// scanner runs against the *old* accessor name on disk and produces a
+/// second `workspace/applyEdit` from the spawned task; the editor's
+/// undo/redo treats the two edits independently. That is intentional: if
+/// the user rejects the host-language rewrite (or the scanner errors),
+/// the slint rename still stands.
+#[cfg(not(target_arch = "wasm32"))]
+fn schedule_host_language_rename_followup(
+    ctx: &Context,
+    declaration_node: &editor_preview::editing::rename_component::DeclarationNode,
+    new_name: &str,
+) {
+    let Some(info) = declaration_node.host_language_classification(&ctx.session.document_cache)
+    else {
+        return;
+    };
+    // No-op when the slint rename normalizes to the same identifier
+    // (e.g. `my-count` -> `my_count`): accessor names are unchanged so the
+    // scanner would only produce identical-text TextEdits.
+    if i_slint_compiler::parser::normalize_identifier(new_name) == info.old_name {
+        return;
+    }
+    if ctx.host_language_rename_dont_ask_again.get() {
+        return;
+    }
+
+    let server_notifier = ctx.server_notifier.clone();
+    let dont_ask_again = ctx.host_language_rename_dont_ask_again.clone();
+    let init_param = ctx.init_param.clone();
+    let format = ctx.session.document_cache.format;
+    let new_name = new_name.to_string();
+
+    crate::editor_preview::spawn_local(async move {
+        // Folders can change after initialization; query the client now
+        // rather than reusing the InitializeParams snapshot.
+        let workspace_folders =
+            crate::host_language_search::current_workspace_folders(&server_notifier, &init_param)
+                .await;
+        run_host_language_rename_followup(
+            server_notifier,
+            dont_ask_again,
+            workspace_folders,
+            format,
+            info,
+            new_name,
+        )
+        .await;
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn run_host_language_rename_followup(
+    server_notifier: crate::ServerNotifier,
+    dont_ask_again: Rc<Cell<bool>>,
+    workspace_folders: Vec<lsp_types::WorkspaceFolder>,
+    format: editor_preview::ByteFormat,
+    info: editor_preview::editing::rename_component::HostLanguageRenameInfo,
+    new_name: String,
+) {
+    let kind_label = info.kind.label();
+    let message = format!(
+        "Slint {kind_label} '{}' is exposed to host language code. \
+         Search & Replace the Rust/C++ code with the new accessors? \
+         (The Slint rename has already been applied.)",
+        info.old_name,
+    );
+    let action_replace = "🔍 Search & Replace Rust/C++ accessors";
+    let action_skip = "⏩ Skip";
+    let action_never = "⏭️ Skip and don't ask again";
+
+    let action_items = vec![
+        lsp_types::MessageActionItem {
+            title: action_replace.into(),
+            properties: Default::default(),
+        },
+        lsp_types::MessageActionItem { title: action_skip.into(), properties: Default::default() },
+        lsp_types::MessageActionItem { title: action_never.into(), properties: Default::default() },
+    ];
+
+    let request = match server_notifier.send_request::<lsp_types::request::ShowMessageRequest>(
+        lsp_types::ShowMessageRequestParams {
+            typ: lsp_types::MessageType::INFO,
+            message,
+            actions: Some(action_items),
+        },
+    ) {
+        Ok(fut) => fut,
+        Err(e) => {
+            tracing::warn!("Slint host-language rename: failed to send prompt: {e}");
+            return;
+        }
+    };
+    let chosen = match request.await {
+        Ok(Some(item)) => Some(item.title),
+        Ok(None) => None, // user dismissed
+        Err(e) => {
+            tracing::warn!("Slint host-language rename: prompt request failed: {e}");
+            return;
+        }
+    };
+
+    match chosen.as_deref() {
+        Some(title) if title == action_replace => {
+            let scan_result = crate::host_language_search::search_replace_host_language_accessors(
+                &workspace_folders,
+                info.kind,
+                &info.old_name,
+                &new_name,
+                format,
+                crate::host_language_search::ScanBounds::DEFAULT,
+            );
+            match scan_result {
+                Ok(edits) if edits.is_empty() => {
+                    show_info(
+                        &server_notifier,
+                        "Slint rename applied; no matching Rust/C++ accessor identifiers found in the workspace.",
+                    );
+                }
+                Ok(edits) => {
+                    let file_count = edits.iter().map(|e| &e.url).collect::<HashSet<_>>().len();
+                    let edit_count = edits.len();
+                    let workspace_edit =
+                        editor_preview::editing::create_workspace_edit_from_single_text_edits(
+                            edits,
+                        );
+                    apply_host_language_edits(
+                        &server_notifier,
+                        workspace_edit,
+                        edit_count,
+                        file_count,
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    show_warning(
+                        &server_notifier,
+                        format!(
+                            "Slint rename applied; host-language scan failed: {e}. \
+                             Rust/C++ accessor identifiers were not replaced."
+                        ),
+                    );
+                }
+            }
+        }
+        Some(title) if title == action_never => {
+            dont_ask_again.set(true);
+            show_info(
+                &server_notifier,
+                "Slint rename applied; skipping host-language rewrite (won't ask again this session).",
+            );
+        }
+        _ => {
+            show_info(
+                &server_notifier,
+                "Slint rename applied; host-language Rust/C++ accessors were not rewritten.",
+            );
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn apply_host_language_edits(
+    server_notifier: &crate::ServerNotifier,
+    edit: lsp_types::WorkspaceEdit,
+    edit_count: usize,
+    file_count: usize,
+) {
+    let request = match server_notifier.send_request::<lsp_types::request::ApplyWorkspaceEdit>(
+        lsp_types::ApplyWorkspaceEditParams {
+            label: Some("Search & Replace Rust/C++ accessors for Slint rename".into()),
+            edit,
+        },
+    ) {
+        Ok(fut) => fut,
+        Err(e) => {
+            show_warning(
+                server_notifier,
+                format!("Failed to send host-language WorkspaceEdit: {e}."),
+            );
+            return;
+        }
+    };
+    match request.await {
+        Ok(response) if response.applied => {
+            show_info(
+                server_notifier,
+                format!(
+                    "Replaced {edit_count} Rust/C++ accessor occurrence{} across {file_count} file{}.",
+                    if edit_count == 1 { "" } else { "s" },
+                    if file_count == 1 { "" } else { "s" },
+                ),
+            );
+        }
+        Ok(_) => {
+            show_warning(
+                server_notifier,
+                "Client refused to apply the host-language rename WorkspaceEdit.",
+            );
+        }
+        Err(e) => {
+            show_warning(
+                server_notifier,
+                format!("Failed to apply host-language WorkspaceEdit: {e}."),
+            );
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn show_info(server_notifier: &crate::ServerNotifier, message: impl Into<String>) {
+    let _ = server_notifier.send_notification::<lsp_types::notification::ShowMessage>(
+        lsp_types::ShowMessageParams { typ: lsp_types::MessageType::INFO, message: message.into() },
+    );
+}
+
+fn show_warning(server_notifier: &crate::ServerNotifier, message: impl Into<String>) {
+    let _ = server_notifier.send_notification::<lsp_types::notification::ShowMessage>(
+        lsp_types::ShowMessageParams {
+            typ: lsp_types::MessageType::WARNING,
+            message: message.into(),
+        },
+    );
+}
+
+/// return the token, and the offset within the file
+fn token_descr(
+    document_cache: &editor_preview::DocumentCache,
+    text_document_uri: &Url,
+    pos: &Position,
+) -> Option<(SyntaxToken, TextSize)> {
+    let (doc, o) = document_cache.get_document_and_offset(text_document_uri, pos)?;
+    let node = doc.node.as_ref()?;
+
+    let token = token_at_offset(node, o)?;
+    Some((token, o))
+}
+
+/// Return the token that matches best the token at cursor position
+pub fn token_at_offset(doc: &syntax_nodes::Document, offset: TextSize) -> Option<SyntaxToken> {
+    let mut taf = doc.token_at_offset(offset);
+    let token = match (taf.next(), taf.next()) {
+        (None, _) => doc.last_token()?,
+        (Some(t), None) => t,
+        (Some(l), Some(r)) => match (l.kind(), r.kind()) {
+            // Prioritize identifier
+            (SyntaxKind::Identifier, _) => l,
+            (_, SyntaxKind::Identifier) => r,
+            // then the dot
+            (SyntaxKind::Dot, _) => l,
+            (_, SyntaxKind::Dot) => r,
+            // de-prioritize the white spaces
+            (SyntaxKind::Whitespace, _) => r,
+            (SyntaxKind::Comment, _) => r,
+            (_, SyntaxKind::Whitespace) => l,
+            (_, SyntaxKind::Comment) => l,
+            _ => l,
+        },
+    };
+    Some(token)
+}
+
+fn get_document_color(
+    document_cache: &mut editor_preview::DocumentCache,
+    text_document: &lsp_types::TextDocumentIdentifier,
+) -> Option<Vec<ColorInformation>> {
+    let mut result = Vec::new();
+    let doc = document_cache.get_document(&text_document.uri)?;
+    let root_node = doc.node.as_ref()?;
+    let mut token = root_node.first_token()?;
+    loop {
+        if token.kind() == SyntaxKind::ColorLiteral {
+            (|| -> Option<()> {
+                let range = util::token_to_lsp_range(&token, document_cache.format);
+                let col = i_slint_common::color_parsing::parse_color_literal(token.text())?;
+                let shift = |s: u32| -> f32 { ((col >> s) & 0xff) as f32 / 255. };
+                result.push(ColorInformation {
+                    range,
+                    color: Color {
+                        alpha: shift(24),
+                        red: shift(16),
+                        green: shift(8),
+                        blue: shift(0),
+                    },
+                });
+                Some(())
+            })();
+        }
+        token = match token.next_token() {
+            Some(token) => token,
+            None => break Some(result),
+        }
+    }
+}
+
+/// Retrieve the document outline
+fn get_document_symbols(
+    document_cache: &mut editor_preview::DocumentCache,
+    text_document: &lsp_types::TextDocumentIdentifier,
+) -> Option<DocumentSymbolResponse> {
+    let doc = document_cache.get_document(&text_document.uri)?;
+
+    // DocumentSymbol doesn't implement default and some field depends on features or are deprecated
+    let ds: DocumentSymbol = serde_json::from_value(
+        serde_json::json!({ "name" : "", "kind": 255, "range" : lsp_types::Range::default(), "selectionRange" : lsp_types::Range::default() })
+    )
+    .unwrap();
+
+    let inner_components = doc.inner_components.clone();
+    let inner_types = doc.inner_types.clone();
+
+    let mut r = inner_components
+        .iter()
+        .filter_map(|c| {
+            let root_element = c.root_element.borrow();
+            let element_node = &root_element.debug.first()?.node;
+            let component_node = syntax_nodes::Component::new(element_node.parent()?)?;
+            let selection_range = util::node_to_lsp_range(
+                &component_node.DeclaredIdentifier(),
+                document_cache.format,
+            );
+            if c.id.is_empty() {
+                // Symbols with empty names are invalid
+                return None;
+            }
+
+            Some(DocumentSymbol {
+                range: util::node_to_lsp_range(&component_node, document_cache.format),
+                selection_range,
+                name: c.id.to_string(),
+                kind: if c.is_global() {
+                    lsp_types::SymbolKind::OBJECT
+                } else {
+                    lsp_types::SymbolKind::CLASS
+                },
+                children: gen_children(&c.root_element, &ds, document_cache.format),
+                ..ds.clone()
+            })
+        })
+        .collect::<Vec<_>>();
+
+    r.extend(inner_types.iter().filter_map(|c| {
+        match c {
+            Type::Struct(s) => s
+                .node()
+                .and_then(|n| crate::editor_preview::token_info::node_for_decl(document_cache, n))
+                .and_then(|node| {
+                    Some(DocumentSymbol {
+                        range: util::node_to_lsp_range(&node, document_cache.format),
+                        selection_range: util::node_to_lsp_range(
+                            &node.child_node(SyntaxKind::DeclaredIdentifier)?,
+                            document_cache.format,
+                        ),
+                        name: s.name.slint_name().unwrap().to_string(),
+                        kind: lsp_types::SymbolKind::STRUCT,
+                        ..ds.clone()
+                    })
+                }),
+            Type::Enumeration(enumeration) => enumeration
+                .node
+                .as_ref()
+                .and_then(|n| crate::editor_preview::token_info::node_for_decl(document_cache, n))
+                .map(|node| {
+                    let node = i_slint_compiler::parser::syntax_nodes::EnumDeclaration::from(node);
+                    DocumentSymbol {
+                        range: util::node_to_lsp_range(&node, document_cache.format),
+                        selection_range: util::node_to_lsp_range(
+                            &node.DeclaredIdentifier(),
+                            document_cache.format,
+                        ),
+                        name: enumeration.name.to_string(),
+                        kind: lsp_types::SymbolKind::ENUM,
+                        ..ds.clone()
+                    }
+                }),
+            _ => None,
+        }
+    }));
+
+    fn gen_children(
+        elem: &ElementRc,
+        ds: &DocumentSymbol,
+        format: editor_preview::ByteFormat,
+    ) -> Option<Vec<DocumentSymbol>> {
+        let r = elem
+            .borrow()
+            .children
+            .iter()
+            .filter_map(|child| {
+                let e = child.borrow();
+                let element_node = &e.debug.first()?.node;
+                let sub_element_node = element_node.parent()?;
+                debug_assert_eq!(sub_element_node.kind(), SyntaxKind::SubElement);
+                Some(DocumentSymbol {
+                    range: util::node_to_lsp_range(&sub_element_node, format),
+                    selection_range: util::node_to_lsp_range(
+                        element_node.QualifiedName().as_ref()?,
+                        format,
+                    ),
+                    name: e.base_type.to_string(),
+                    detail: (!e.id.is_empty()).then(|| e.id.to_string()),
+                    kind: lsp_types::SymbolKind::VARIABLE,
+                    children: gen_children(child, ds, format),
+                    ..ds.clone()
+                })
+            })
+            .collect::<Vec<_>>();
+        (!r.is_empty()).then_some(r)
+    }
+
+    r.sort_by_key(|a| a.range.start);
+
+    #[cfg(debug_assertions)]
+    fn check_ranges(r: &[DocumentSymbol]) {
+        // Make sure that the selection range is inside the range as this causes JS error in vscode
+        for s in r {
+            assert!(
+                s.range.start <= s.selection_range.start && s.range.end >= s.selection_range.end,
+                "Invalid range for {s:?}",
+            );
+            if let Some(children) = &s.children {
+                check_ranges(children);
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    check_ranges(&r);
+
+    Some(r.into())
+}
+
+fn get_code_lenses(
+    document_cache: &mut editor_preview::DocumentCache,
+    text_document: &lsp_types::TextDocumentIdentifier,
+) -> Option<Vec<CodeLens>> {
+    let doc = document_cache.get_document(&text_document.uri)?;
+    let version = document_cache.document_version(&text_document.uri);
+
+    let mut result = Vec::new();
+
+    if cfg!(any(feature = "preview-builtin", feature = "preview-external")) {
+        let inner_components = doc.inner_components.clone();
+
+        // Handle preview lens
+        result.extend(inner_components.iter().filter(|c| !c.is_global()).filter_map(|c| {
+            let component_node = c.root_element.borrow().debug.first()?.node.parent()?;
+            let range = match component_node.parent() {
+                Some(parent) if parent.kind() == SyntaxKind::ExportsList => {
+                    util::node_to_lsp_range(&parent, document_cache.format)
+                }
+                _ => util::node_to_lsp_range(&component_node, document_cache.format),
+            };
+            let command =
+                Some(create_show_preview_command(true, &text_document.uri, c.id.as_str()));
+            Some(CodeLens { range, command, data: None })
+        }));
+    }
+
+    if let Some(node) = &doc.node {
+        let has_non_ws_token = node
+            .children_with_tokens()
+            .any(|nt| nt.kind() != SyntaxKind::Whitespace && nt.kind() != SyntaxKind::Eof);
+        if !has_non_ws_token
+            && let Some(range) = populate_command_range(node, document_cache.format)
+        {
+            result.push(CodeLens {
+                range,
+                command: Some(create_populate_command(
+                    text_document.uri.clone(),
+                    version,
+                    "Start with Hello World!".to_string(),
+                    r#"import { AboutSlint, VerticalBox } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    VerticalBox {
+        Text {
+            text: "Hello World!";
+        }
+        AboutSlint {
+            preferred-height: 150px;
+        }
+    }
+}
+"#
+                    .to_string(),
+                )),
+                data: None,
+            });
+        }
+    }
+
+    (!result.is_empty()).then_some(result)
+}
+
+/// Returns the list of DocumentHighlights, plus a LspToPreviewMessage::HighlightFromEditor  for the
+/// given position
+/// The list of DocumentHighlights will be empty if there is no highlight to show in the editor
+/// The HighlightFromEditor will have url=None if there is no highlight to show in the preview
+fn get_highlights_for_position(
+    ctx: &Context,
+    params: &TextDocumentPositionParams,
+) -> (Vec<lsp_types::DocumentHighlight>, LspToPreviewMessage) {
+    let uri = params.text_document.uri.clone();
+    if let Some((token, _)) = token_descr(&ctx.session.document_cache, &uri, &params.position) {
+        let parent = token.parent();
+        let grand_parent = parent.parent();
+
+        if parent.kind() == SyntaxKind::DeclaredIdentifier
+            && grand_parent.as_ref().is_some_and(|n| n.kind() == SyntaxKind::Component)
+        {
+            let element = grand_parent.as_ref().unwrap().child_node(SyntaxKind::Element).unwrap();
+
+            let preview_highlight = LspToPreviewMessage::HighlightFromEditor {
+                url: Some(uri),
+                offset: element.text_range().start().into(),
+            };
+
+            let range = util::node_to_lsp_range(&parent, ctx.session.document_cache.format);
+            return (vec![lsp_types::DocumentHighlight { range, kind: None }], preview_highlight);
+        }
+
+        if parent.kind() == SyntaxKind::QualifiedName
+            && grand_parent.as_ref().is_some_and(|n| n.kind() == SyntaxKind::Element)
+        {
+            let great_grand_parent = grand_parent.as_ref().unwrap().parent();
+            let should_highlight_preview =
+                great_grand_parent.as_ref().is_some_and(|n| n.kind() != SyntaxKind::Component);
+            let preview_highlight = LspToPreviewMessage::HighlightFromEditor {
+                url: should_highlight_preview.then_some(uri),
+                offset: grand_parent.unwrap().text_range().start().into(),
+            };
+            let range = util::node_to_lsp_range(&parent, ctx.session.document_cache.format);
+
+            return (vec![lsp_types::DocumentHighlight { range, kind: None }], preview_highlight);
+        }
+
+        if let Some(value) =
+            editor_preview::editing::rename_element_id::find_element_ids(&token, &parent)
+        {
+            let preview_highlight =
+                LspToPreviewMessage::HighlightFromEditor { url: None, offset: 0 };
+            let document_highlight = value
+                .into_iter()
+                .map(|r| lsp_types::DocumentHighlight {
+                    range: util::text_range_to_lsp_range(
+                        &parent.source_file,
+                        r,
+                        ctx.session.document_cache.format,
+                    ),
+                    kind: None,
+                })
+                .collect();
+            return (document_highlight, preview_highlight);
+        }
+    }
+    (vec![], LspToPreviewMessage::HighlightFromEditor { url: None, offset: 0 })
+}
+
+pub async fn startup_lsp(ctx: &mut Context) -> editor_preview::Result<()> {
+    register_file_watcher(ctx).await?;
+    register_formatting(ctx).await?;
+    load_configuration(ctx).await
+}
+
+/// Returns the overrides and warnings about the settings it ignores.
+fn parse_configuration(
+    workspace_config: Vec<serde_json::Value>,
+) -> (SessionConfigOverrides, Vec<String>) {
+    let mut hide_ui = None;
+    let mut include_paths = None;
+    let mut library_paths = None;
+    let mut style = None;
+    let mut experimental = None;
+    let mut edition = None;
+    let mut warnings = Vec::new();
+
+    for config_value in workspace_config {
+        if let Some(config_object) = config_value.as_object() {
+            if let Some(include_path_values) =
+                config_object.get("includePaths").and_then(|value| value.as_array())
+                && !include_path_values.is_empty()
+            {
+                include_paths = Some(
+                    include_path_values
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(PathBuf::from)
+                        .collect(),
+                );
+            }
+            if let Some(library_path_values) =
+                config_object.get("libraryPaths").and_then(|value| value.as_object())
+                && !library_path_values.is_empty()
+            {
+                library_paths = Some(
+                    library_path_values
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            value.as_str().map(|path| (key.to_string(), PathBuf::from(path)))
+                        })
+                        .collect(),
+                );
+            }
+            if let Some(s) =
+                config_object.get("preview").and_then(|v| v.as_object()?.get("style")?.as_str())
+                && !s.is_empty()
+            {
+                style = Some(s.to_string());
+            }
+            hide_ui =
+                config_object.get("preview").and_then(|v| v.as_object()?.get("hide_ui")?.as_bool());
+            if let Some(value) = config_object.get("experimental") {
+                let all = i_slint_compiler::ExperimentalFeatures::all();
+                let names: Option<Vec<_>> = value
+                    .as_array()
+                    .and_then(|names| names.iter().map(serde_json::Value::as_str).collect());
+                if let Some(names) = names {
+                    let (features, unknown) =
+                        i_slint_compiler::ExperimentalFeatures::parse_names(names);
+                    warnings.extend(unknown.into_iter().map(|name| {
+                        format!(
+                            "Ignoring the unknown experimental feature '{name}'. Use one of [{all}]"
+                        )
+                    }));
+                    experimental = Some(features);
+                } else {
+                    warnings.push(format!(
+                        "Ignoring the 'experimental' setting {value}. Set it to a list of feature names from [{all}]"
+                    ));
+                }
+            }
+            // SlintPad sets it for files without a project file.
+            // Elsewhere, the project file decides, as it does for the build.
+            if cfg!(any(target_arch = "wasm32", test))
+                && let Some(value) = config_object.get("edition")
+            {
+                use i_slint_compiler::project_file::SlintEdition;
+                let parsed = value
+                    .as_str()
+                    .ok_or_else(|| format!("{value} is not a string"))
+                    .and_then(str::parse::<SlintEdition>);
+                let too_old = parsed.as_ref().is_ok_and(|edition| *edition < SlintEdition::FIRST);
+                let fallback = if too_old { SlintEdition::FIRST } else { SlintEdition::current() };
+                edition = Some(parsed.and_then(SlintEdition::supported).unwrap_or_else(|error| {
+                    tracing::warn!("Using edition {fallback}: {error}");
+                    fallback
+                }));
+            }
+        }
+    }
+    let overrides = SessionConfigOverrides {
+        hide_ui,
+        default_edition: edition,
+        compiler: i_slint_compiler::project_file::Overrides {
+            project: i_slint_compiler::project_file::ProjectFileData {
+                include_paths,
+                library_paths,
+                experimental_features: experimental,
+                ..Default::default()
+            },
+            style,
+            ..Default::default()
+        },
+    };
+    (overrides, warnings)
+}
+
+pub async fn load_configuration(ctx: &mut Context) -> editor_preview::Result<()> {
+    tracing::debug!("Loading configuration from client");
+
+    if !ctx
+        .init_param
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|w| w.configuration)
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+
+    let workspace_config = ctx
+        .server_notifier
+        .send_request::<lsp_types::request::WorkspaceConfiguration>(
+            lsp_types::ConfigurationParams {
+                items: vec![lsp_types::ConfigurationItem {
+                    scope_uri: None,
+                    section: Some("slint".into()),
+                }],
+            },
+        )?
+        .await?;
+
+    let (config_overrides, warnings) = parse_configuration(workspace_config);
+    for message in warnings {
+        tracing::warn!("{message}");
+        show_warning(&ctx.server_notifier, message);
+    }
+    tracing::debug!("Loaded configuration: {config_overrides:?}");
+    let diagnostics = ctx.session.set_workspace_config_overrides(config_overrides).await?;
+    crate::lsp_to_editor::publish_diagnostics(&ctx.server_notifier, diagnostics);
+
+    tracing::debug!("Loaded configuration from client");
+
+    Ok(())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::test;
+    use super::*;
+
+    use crate::language::test::{
+        complex_document_cache, loaded_document_cache, loaded_document_cache_with_file_name,
+    };
+    use lsp_server::{Message, Request, Response};
+    use lsp_types::{
+        ApplyWorkspaceEditResponse, MessageActionItem, WorkspaceEdit, WorkspaceFolder,
+    };
+    use std::{collections::HashMap, path::PathBuf, rc::Rc};
+
+    struct TestLspClient {
+        receiver: crossbeam_channel::Receiver<Message>,
+        queue: crate::OutgoingRequestQueue,
+    }
+
+    impl TestLspClient {
+        fn next_request(&self, expected_method: &str) -> Request {
+            let message = self
+                .receiver
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("expected an LSP request");
+            let Message::Request(request) = message else {
+                panic!("expected request, got {message:?}");
+            };
+            assert_eq!(request.method, expected_method);
+            request
+        }
+
+        fn respond(&self, request: Request, result: impl serde::Serialize) {
+            let response = Response::new_ok(request.id, serde_json::to_value(result).unwrap());
+            assert!(crate::complete_request(&self.queue, response), "unknown request");
+        }
+
+        fn next_show_message(&self) -> lsp_types::ShowMessageParams {
+            let message = self
+                .receiver
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("expected a show-message notification");
+            let Message::Notification(notification) = message else {
+                panic!("expected notification, got {message:?}");
+            };
+            assert_eq!(notification.method, "window/showMessage");
+            serde_json::from_value(notification.params).unwrap()
+        }
+    }
+
+    fn test_lsp_client() -> (crate::ServerNotifier, TestLspClient) {
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        let queue = crate::OutgoingRequestQueue::default();
+        (crate::ServerNotifier::new(sender, queue.clone()), TestLspClient { receiver, queue })
+    }
+
+    fn poll_future<F: Future>(future: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
+        let waker = std::task::Waker::noop();
+        let mut context = std::task::Context::from_waker(waker);
+        future.poll(&mut context)
+    }
+
+    #[test]
+    fn configuration_parser_keeps_known_experimental_features() {
+        let (overrides, warnings) =
+            parse_configuration(vec![serde_json::json!({"experimental": ["match", "interface"]})]);
+        assert_eq!(
+            overrides.compiler.project.experimental_features,
+            Some(i_slint_compiler::ExperimentalFeature::Match.into())
+        );
+        let [warning] = warnings.as_slice() else { panic!("{warnings:?}") };
+        assert!(warning.starts_with("Ignoring the unknown experimental feature 'interface'."));
+
+        for value in [serde_json::json!(true), serde_json::json!(["match", 1])] {
+            let (overrides, warnings) =
+                parse_configuration(vec![serde_json::json!({ "experimental": value })]);
+            assert_eq!(overrides.compiler.project.experimental_features, None);
+            let [warning] = warnings.as_slice() else { panic!("{warnings:?}") };
+            assert!(warning.starts_with(&format!("Ignoring the 'experimental' setting {value}.")));
+        }
+    }
+
+    #[test]
+    fn configuration_parser_ignores_empty_collections_and_preserves_empty_features() {
+        for configuration in [
+            serde_json::json!({"experimental": []}),
+            serde_json::json!({"includePaths": [], "libraryPaths": {}, "experimental": []}),
+        ] {
+            let (overrides, warnings) = parse_configuration(vec![configuration]);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(overrides.compiler.project.include_paths, None);
+            assert_eq!(overrides.compiler.project.library_paths, None);
+            assert_eq!(overrides.compiler.project.experimental_features, Some(Default::default()));
+            for paths in ["startup", "project"] {
+                let mut compiler_configuration = i_slint_compiler::CompilerConfiguration::new(
+                    i_slint_compiler::generator::OutputFormat::Interpreter,
+                );
+                compiler_configuration.include_paths = vec![PathBuf::from(paths)];
+                compiler_configuration.library_paths =
+                    HashMap::from([(paths.into(), PathBuf::from(paths))]);
+                overrides.compiler.apply(None, &mut compiler_configuration);
+                assert_eq!(compiler_configuration.include_paths, vec![PathBuf::from(paths)]);
+                assert_eq!(
+                    compiler_configuration.library_paths,
+                    HashMap::from([(paths.into(), PathBuf::from(paths))])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn configuration_parser_reads_the_edition() {
+        use i_slint_compiler::project_file::SlintEdition;
+        let newer =
+            SlintEdition { minor: SlintEdition::current().minor + 1, ..SlintEdition::current() };
+        let (overrides, warnings) = parse_configuration(vec![serde_json::json!({})]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(overrides.default_edition, None);
+        for (value, expected) in [
+            (serde_json::json!("1.18"), Some(SlintEdition { major: 1, minor: 18 })),
+            (serde_json::json!("1.10"), Some(SlintEdition::FIRST)),
+            (serde_json::json!("1.18.1"), Some(SlintEdition::current())),
+            (serde_json::json!(newer.to_string()), Some(SlintEdition::current())),
+            (serde_json::json!(1.18), Some(SlintEdition::current())),
+        ] {
+            let (overrides, warnings) =
+                parse_configuration(vec![serde_json::json!({ "edition": value })]);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(overrides.default_edition, expected, "{value}");
+            assert_eq!(overrides.compiler.project.edition, None);
+        }
+    }
+
+    #[test]
+    fn configuration_parser_filters_nonempty_collections_before_replacement() {
+        for (configuration, expected_paths, expected_libraries) in [
+            (
+                serde_json::json!({"includePaths": ["workspace", 1], "libraryPaths": {"workspace": "lib", "invalid": 1}}),
+                vec![PathBuf::from("workspace")],
+                HashMap::from([("workspace".into(), PathBuf::from("lib"))]),
+            ),
+            (
+                serde_json::json!({"includePaths": [1], "libraryPaths": {"invalid": 1}}),
+                vec![],
+                HashMap::new(),
+            ),
+        ] {
+            let (overrides, warnings) = parse_configuration(vec![configuration]);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(overrides.compiler.project.include_paths, Some(expected_paths));
+            assert_eq!(overrides.compiler.project.library_paths, Some(expected_libraries));
+        }
+    }
+
+    #[test]
+    fn host_language_followup_can_disable_prompts_for_the_session() {
+        let (notifier, client) = test_lsp_client();
+        let dont_ask_again = Rc::new(Cell::new(false));
+        let info = editor_preview::editing::rename_component::HostLanguageRenameInfo {
+            kind: i_slint_compiler::generator::accessor_names::DeclarationKind::Property,
+            old_name: "count".into(),
+        };
+        let mut future = Box::pin(run_host_language_rename_followup(
+            notifier,
+            dont_ask_again.clone(),
+            Vec::new(),
+            editor_preview::ByteFormat::Utf16,
+            info,
+            "total".into(),
+        ));
+
+        assert!(poll_future(future.as_mut()).is_pending());
+        let request = client.next_request("window/showMessageRequest");
+        let params: lsp_types::ShowMessageRequestParams =
+            serde_json::from_value(request.params.clone()).unwrap();
+        let actions: Vec<_> = params.actions.unwrap().into_iter().map(|a| a.title).collect();
+        assert_eq!(
+            actions,
+            ["🔍 Search & Replace Rust/C++ accessors", "⏩ Skip", "⏭️ Skip and don't ask again"]
+        );
+        client.respond(
+            request,
+            Some(MessageActionItem {
+                title: "⏭️ Skip and don't ask again".into(),
+                properties: Default::default(),
+            }),
+        );
+
+        assert!(poll_future(future.as_mut()).is_ready());
+        assert!(dont_ask_again.get());
+        assert!(client.next_show_message().message.contains("won't ask again this session"));
+    }
+
+    #[test]
+    fn session_suppression_prevents_a_later_prompt() {
+        let (document_cache, url, diagnostics) =
+            loaded_document_cache("export component App { in property <int> count; }".into());
+        assert!(diagnostics.get(&url).unwrap().is_empty());
+        let document = document_cache.get_document(&url).unwrap().node.as_ref().unwrap();
+        let offset = document.text().to_string().find("count").unwrap() as u32;
+        let token = document
+            .token_at_offset(offset.into())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+            .unwrap();
+        let declaration = editor_preview::editing::rename_component::find_declaration_node(
+            &document_cache,
+            &token,
+        )
+        .unwrap();
+        let (notifier, client) = test_lsp_client();
+        let mut context = test::mock_context_with_document_cache(document_cache);
+        context.server_notifier = notifier;
+        context.host_language_rename_dont_ask_again.set(true);
+
+        schedule_host_language_rename_followup(&context, &declaration, "total");
+
+        assert!(matches!(
+            client.receiver.recv_timeout(std::time::Duration::from_millis(50)),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+        ));
+    }
+
+    #[test]
+    fn host_language_followup_requests_and_reports_the_second_workspace_edit() {
+        let path = std::env::temp_dir().join(format!(
+            "slint-lsp-followup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("main.rs"), "obj.get_count();").unwrap();
+        let folders =
+            vec![WorkspaceFolder { uri: Url::from_file_path(&path).unwrap(), name: "test".into() }];
+        let (notifier, client) = test_lsp_client();
+        let info = editor_preview::editing::rename_component::HostLanguageRenameInfo {
+            kind: i_slint_compiler::generator::accessor_names::DeclarationKind::Property,
+            old_name: "count".into(),
+        };
+        let mut future = Box::pin(run_host_language_rename_followup(
+            notifier,
+            Rc::new(Cell::new(false)),
+            folders,
+            editor_preview::ByteFormat::Utf16,
+            info,
+            "total".into(),
+        ));
+
+        assert!(poll_future(future.as_mut()).is_pending());
+        let prompt = client.next_request("window/showMessageRequest");
+        client.respond(
+            prompt,
+            Some(MessageActionItem {
+                title: "🔍 Search & Replace Rust/C++ accessors".into(),
+                properties: Default::default(),
+            }),
+        );
+        assert!(poll_future(future.as_mut()).is_pending());
+        let apply = client.next_request("workspace/applyEdit");
+        let params: lsp_types::ApplyWorkspaceEditParams =
+            serde_json::from_value(apply.params.clone()).unwrap();
+        assert_eq!(
+            params.label.as_deref(),
+            Some("Search & Replace Rust/C++ accessors for Slint rename")
+        );
+        assert!(serde_json::to_string(&params.edit).unwrap().contains("get_total"));
+        client.respond(
+            apply,
+            ApplyWorkspaceEditResponse { applied: true, failure_reason: None, failed_change: None },
+        );
+
+        assert!(poll_future(future.as_mut()).is_ready());
+        assert_eq!(
+            client.next_show_message().message,
+            "Replaced 1 Rust/C++ accessor occurrence across 1 file."
+        );
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn refused_host_language_workspace_edit_is_reported() {
+        let (notifier, client) = test_lsp_client();
+        let mut future =
+            Box::pin(apply_host_language_edits(&notifier, WorkspaceEdit::default(), 1, 1));
+
+        assert!(poll_future(future.as_mut()).is_pending());
+        let apply = client.next_request("workspace/applyEdit");
+        client.respond(
+            apply,
+            ApplyWorkspaceEditResponse {
+                applied: false,
+                failure_reason: Some("no".into()),
+                failed_change: None,
+            },
+        );
+
+        assert!(poll_future(future.as_mut()).is_ready());
+        let message = client.next_show_message();
+        assert_eq!(message.typ, lsp_types::MessageType::WARNING);
+        assert!(message.message.contains("Client refused"));
+    }
+
+    #[test]
+    fn current_workspace_folders_queries_capable_clients() {
+        let (notifier, client) = test_lsp_client();
+        let expected = WorkspaceFolder {
+            uri: Url::parse("file:///current-workspace").unwrap(),
+            name: "current".into(),
+        };
+        let mut init = InitializeParams::default();
+        init.capabilities.workspace = Some(lsp_types::WorkspaceClientCapabilities {
+            workspace_folders: Some(true),
+            ..Default::default()
+        });
+        let mut future =
+            Box::pin(crate::host_language_search::current_workspace_folders(&notifier, &init));
+
+        assert!(poll_future(future.as_mut()).is_pending());
+        let request = client.next_request("workspace/workspaceFolders");
+        client.respond(request, Some(vec![expected.clone()]));
+
+        assert_eq!(poll_future(future.as_mut()), std::task::Poll::Ready(vec![expected]));
+    }
+
+    #[cfg(any(feature = "preview-external", feature = "preview-engine"))]
+    fn mock_context_with_preview_capture()
+    -> (Context, crate::editor_preview::test::CapturedPreviewMessages) {
+        let (capture, messages) = test::preview_capture();
+        let mut ctx = test::mock_context();
+        ctx.session.replace_preview_transport(0, capture);
+        (ctx, messages)
+    }
+
+    #[test]
+    fn test_load_document_invalid_contents() {
+        let (_, url, diag) = loaded_document_cache("This is not valid!".into());
+
+        assert!(diag.len() == 1); // Only one URL is known
+
+        let diagnostics = diag.get(&url).expect("URL not found in result");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].severity, Some(lsp_types::DiagnosticSeverity::ERROR));
+    }
+
+    #[test]
+    fn test_load_document_valid_contents() {
+        let (_, url, diag) =
+            loaded_document_cache(r#"export component Main inherits Rectangle { }"#.into());
+
+        assert_eq!(diag.len(), 1); // Only one URL is known
+        let diagnostics = diag.get(&url).expect("URL not found in result");
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn test_load_document_redundant_binding() {
+        let (_, url, diag) = loaded_document_cache(
+            r#"export component Main inherits Rectangle { visible: true; }"#.into(),
+        );
+
+        let diagnostics = diag.get(&url).expect("URL not found in result");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].severity, Some(lsp_types::DiagnosticSeverity::INFORMATION));
+    }
+
+    #[test]
+    fn test_reload_invalid_url() {
+        // An invalid URL may be reloaded if the file has been deleted on disk.
+        //
+        // In that case, make sure we do not return an error, as that would crash the LSP.
+        // The reload_document function is a best-effort anyway.
+        let mut ctx = test::mock_context();
+        i_slint_compiler::poll_ready(
+            ctx.session.reload_document(Url::parse("file:///non/existent/file.slint").unwrap()),
+        )
+        .expect("reload_document failed");
+    }
+
+    #[test]
+    fn test_text_document_color_no_color_set() {
+        let (mut dc, uri, _) = loaded_document_cache(
+            r#"
+            component Main inherits Rectangle { }
+            "#
+            .into(),
+        );
+
+        let result = get_document_color(&mut dc, &lsp_types::TextDocumentIdentifier { uri })
+            .expect("Color Vec was returned");
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn test_text_document_color_rgba_color() {
+        let (mut dc, uri, _) = loaded_document_cache(
+            r#"
+            component Main inherits Rectangle {
+                background: #1200FF80;
+            }
+            "#
+            .into(),
+        );
+
+        let result = get_document_color(&mut dc, &lsp_types::TextDocumentIdentifier { uri })
+            .expect("Color Vec was returned");
+
+        assert_eq!(result.len(), 1);
+
+        let start = &result[0].range.start;
+        assert_eq!(start.line, 2);
+        assert_eq!(start.character, 28); // TODO: Why is this not 30?
+
+        let end = &result[0].range.end;
+        assert_eq!(end.line, 2);
+        assert_eq!(end.character, 37); // TODO: Why is this not 39?
+
+        let color = &result[0].color;
+        assert_eq!(f64::trunc(color.red as f64 * 255.0), 18.0);
+        assert_eq!(f64::trunc(color.green as f64 * 255.0), 0.0);
+        assert_eq!(f64::trunc(color.blue as f64 * 255.0), 255.0);
+        assert_eq!(f64::trunc(color.alpha as f64 * 255.0), 128.0);
+    }
+
+    #[test]
+    fn test_document_symbols() {
+        let (mut dc, uri, _) = complex_document_cache();
+
+        let result =
+            get_document_symbols(&mut dc, &lsp_types::TextDocumentIdentifier { uri }).unwrap();
+
+        if let DocumentSymbolResponse::Nested(result) = result {
+            assert_eq!(result.len(), 1);
+
+            let first = result.first().unwrap();
+            assert_eq!(&first.name, "MainWindow");
+        } else {
+            unreachable!();
+        }
+    }
+
+    #[test]
+    fn test_document_symbols_hello_world() {
+        let (mut dc, uri, _) = loaded_document_cache(
+            r#"import { Button, VerticalBox } from "std-widgets.slint";
+component Demo {
+    VerticalBox {
+        alignment: start;
+        Text {
+            text: "Hello World!";
+            font-size: 24px;
+            horizontal-alignment: center;
+        }
+        Image {
+            source: @image-url("https://slint.dev/logo/slint-logo-full-light.svg");
+            height: 100px;
+        }
+        HorizontalLayout { alignment: center; Button { text: "OK!"; } }
+    }
+}
+            "#
+            .into(),
+        );
+        let result =
+            get_document_symbols(&mut dc, &lsp_types::TextDocumentIdentifier { uri }).unwrap();
+
+        if let DocumentSymbolResponse::Nested(result) = result {
+            assert_eq!(result.len(), 1);
+
+            let first = result.first().unwrap();
+            assert_eq!(&first.name, "Demo");
+        } else {
+            unreachable!();
+        }
+    }
+
+    #[test]
+    fn test_document_symbols_no_empty_names() {
+        // issue #3979
+        let (mut dc, uri, _) = loaded_document_cache(
+            r#"import { Button, VerticalBox } from "std-widgets.slint";
+struct Foo {}
+enum Bar {}
+export component Yo { Rectangle {} }
+export component {}
+struct {}
+enum {}
+            "#
+            .into(),
+        );
+        let result =
+            get_document_symbols(&mut dc, &lsp_types::TextDocumentIdentifier { uri }).unwrap();
+
+        if let DocumentSymbolResponse::Nested(result) = result {
+            assert_eq!(result.len(), 3);
+            assert_eq!(result[0].name, "Foo");
+            assert_eq!(result[1].name, "Bar");
+            assert_eq!(result[2].name, "Yo");
+        } else {
+            unreachable!();
+        }
+    }
+
+    #[test]
+    fn test_document_symbols_positions() {
+        let source = r#"import { Button } from "std-widgets.slint";
+
+        enum TheEnum {
+            Abc, Def
+        }/*TheEnum*/
+
+        component FooBar {
+            in property <TheEnum> the-enum;
+            HorizontalLayout {
+                btn := Button {}
+                Rectangle {
+                    ta := TouchArea {}
+                    Image {
+                    }
+                }
+            }/*HorizontalLayout*/
+        }/*FooBar*/
+
+        struct Str { abc: string }
+
+        export global SomeGlobal {
+            in-out property<Str> prop;
+        }/*SomeGlobal*/
+
+        export component TestWindow inherits Window {
+            FooBar {}
+        }/*TestWindow*/
+        "#;
+
+        let (mut dc, uri, _) = test::loaded_document_cache(source.into());
+
+        let result =
+            get_document_symbols(&mut dc, &lsp_types::TextDocumentIdentifier { uri: uri.clone() })
+                .unwrap();
+
+        let check_start_with = |pos, str: &str| {
+            let (_, offset) = dc.get_document_and_offset(&uri, &pos).unwrap();
+            assert_eq!(&source[usize::from(offset)..][..str.len()], str);
+        };
+
+        let DocumentSymbolResponse::Nested(result) = result else {
+            panic!("not nested {result:?}")
+        };
+
+        assert_eq!(result.len(), 5);
+        assert_eq!(result[0].name, "TheEnum");
+        check_start_with(result[0].range.start, "enum TheEnum {");
+        check_start_with(result[0].range.end, "/*TheEnum*/");
+        check_start_with(result[0].selection_range.start, "TheEnum {");
+        check_start_with(result[0].selection_range.end, " {");
+        assert_eq!(result[1].name, "FooBar");
+        check_start_with(result[1].range.start, "component FooBar {");
+        check_start_with(result[1].range.end, "/*FooBar*/");
+        check_start_with(result[1].selection_range.start, "FooBar {");
+        check_start_with(result[1].selection_range.end, " {");
+        assert_eq!(result[2].name, "Str");
+        check_start_with(result[2].range.start, "struct Str {");
+        check_start_with(result[2].range.end, "\n");
+        check_start_with(result[2].selection_range.start, "Str {");
+        check_start_with(result[2].selection_range.end, " {");
+        assert_eq!(result[3].name, "SomeGlobal");
+        check_start_with(result[3].range.start, "global SomeGlobal");
+        check_start_with(result[3].range.end, "/*SomeGlobal*/");
+        check_start_with(result[3].selection_range.start, "SomeGlobal {");
+        check_start_with(result[3].selection_range.end, " {");
+        assert_eq!(result[4].name, "TestWindow");
+        check_start_with(result[4].range.start, "component TestWindow inherits Window {");
+        check_start_with(result[4].range.end, "/*TestWindow*/");
+        check_start_with(result[4].selection_range.start, "TestWindow inherits");
+        check_start_with(result[4].selection_range.end, " inherits");
+
+        macro_rules! tree {
+                ($root:literal $($more:literal)*) => {
+                    result[$root] $(.children.as_ref().unwrap()[$more])*
+                };
+            }
+        assert_eq!(tree!(1 0).name, "HorizontalLayout");
+        check_start_with(tree!(1 0).range.start, "HorizontalLayout {");
+        check_start_with(tree!(1 0).range.end, "/*HorizontalLayout*/");
+        assert_eq!(tree!(1 0 0).name, "Button");
+        assert_eq!(tree!(1 0 0).detail, Some("btn".into()));
+        check_start_with(tree!(1 0 0).range.start, "btn := Button");
+
+        assert_eq!(tree!(1 0 1 0).name, "TouchArea");
+        assert_eq!(tree!(1 0 1 0).detail, Some("ta".into()));
+        check_start_with(tree!(1 0 1 0).range.start, "ta := TouchArea");
+    }
+
+    #[test]
+    fn test_document_symbols_syntax_error() {
+        let (mut dc, uri, _) =
+            loaded_document_cache(r#"component foo { xxx := {} /*--*/ yyy := }"#.into());
+        let result =
+            get_document_symbols(&mut dc, &lsp_types::TextDocumentIdentifier { uri }).unwrap();
+        let mk_range = |r: std::ops::Range<u32>| {
+            lsp_types::Range::new(Position::new(0, r.start), Position::new(0, r.end))
+        };
+
+        if let DocumentSymbolResponse::Nested(result) = result {
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0].name, "foo");
+            assert_eq!(result[0].range, mk_range(0..41));
+            assert_eq!(result[0].selection_range, mk_range(10..13));
+            let children = result[0].children.as_ref().unwrap();
+            assert_eq!(children.len(), 2);
+            assert_eq!(children[0].name, "<error>");
+            assert_eq!(children[0].range, mk_range(16..25));
+            assert_eq!(children[0].detail, Some("xxx".into()));
+            assert_eq!(children[0].selection_range, mk_range(23..23));
+            assert_eq!(children[1].name, "<error>");
+            assert_eq!(children[1].range, mk_range(33..40));
+            assert_eq!(children[1].detail, Some("yyy".into()));
+            assert_eq!(children[1].selection_range, mk_range(40..40));
+        } else {
+            unreachable!();
+        }
+    }
+
+    #[cfg(any(feature = "preview-external", feature = "preview-engine"))]
+    #[test]
+    fn send_requested_state_sends_configuration_and_skips_absent_user_settings() {
+        let (mut ctx, messages) = mock_context_with_preview_capture();
+        ctx.session.preview_config = i_slint_live_preview::protocol::PreviewConfig {
+            hide_ui: Some(true),
+            default_edition: Some(i_slint_compiler::project_file::SlintEdition::V1_19),
+            overrides: i_slint_compiler::project_file::Overrides {
+                style: Some("custom-style".into()),
+                project: i_slint_compiler::project_file::ProjectFileData {
+                    include_paths: Some(vec![PathBuf::from("/includes")]),
+                    library_paths: Some(HashMap::from([(
+                        "widgets".into(),
+                        PathBuf::from("/libraries/widgets"),
+                    )])),
+                    experimental_features: Some(
+                        i_slint_compiler::ExperimentalFeature::Match.into(),
+                    ),
+                    edition: Some(i_slint_compiler::project_file::SlintEdition::V1_19),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            rust_macro_editions: Default::default(),
+            format_utf8: false,
+        };
+
+        // Configuration flows independently of user settings; a settings file
+        // the store does not have must not produce a SetUserSettings message.
+        send_requested_state_to_preview(&ctx, &[], &["does-not-exist-xyz.json".to_string()]);
+
+        let messages = messages.borrow();
+        assert!(messages.iter().any(|m| matches!(
+            m,
+            LspToPreviewMessage::SetConfiguration { config } if config == &ctx.session.preview_config
+        )));
+        assert!(!messages.iter().any(|m| matches!(m, LspToPreviewMessage::SetUserSettings { .. })));
+    }
+
+    #[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+    #[test]
+    fn preview_root_follows_discovery_and_replays_state_after_deletion() {
+        let directory = tempfile::tempdir().unwrap();
+        let outer_root = directory.path();
+        let nested_root = outer_root.join("ui");
+        std::fs::create_dir(&nested_root).unwrap();
+        let outer_manifest = outer_root.join("slint-project.json");
+        let nested_manifest = nested_root.join("slint-project.json");
+        std::fs::write(&outer_manifest, r#"{"edition":"1.20"}"#).unwrap();
+        std::fs::write(&nested_manifest, r#"{"edition":"1.20"}"#).unwrap();
+        let source_path = nested_root.join("main.slint");
+        let outer_source_path = outer_root.join("root.slint");
+        let source = "export component Main inherits Window {}";
+        std::fs::write(&source_path, source).unwrap();
+        std::fs::write(&outer_source_path, source).unwrap();
+        let source_url = Url::from_file_path(&source_path).unwrap();
+        let outer_source_url = Url::from_file_path(&outer_source_path).unwrap();
+        let outer_manifest_url = Url::from_file_path(&outer_manifest).unwrap();
+        let nested_manifest_url = Url::from_file_path(&nested_manifest).unwrap();
+        let (mut context, messages) = mock_context_with_preview_capture();
+        context.session.set_workspace_roots(vec![SourcePath::new(outer_root)]);
+        i_slint_compiler::poll_ready(context.session.load_document(
+            source.into(),
+            outer_source_url,
+            None,
+        ))
+        .unwrap();
+        i_slint_compiler::poll_ready(context.session.load_document(
+            source.into(),
+            source_url.clone(),
+            None,
+        ))
+        .unwrap();
+        messages.borrow_mut().clear();
+
+        show_preview_command(&[serde_json::to_value(&source_url).unwrap()], &mut context).unwrap();
+        let nested_root_url = Url::from_directory_path(&nested_root).unwrap();
+        let replay = messages.borrow();
+        assert!(
+            matches!(replay.first(), Some(LspToPreviewMessage::OpenProject { root: Some(root) })
+            if root == &nested_root_url)
+        );
+        let configuration_index = replay
+            .iter()
+            .position(|message| matches!(message, LspToPreviewMessage::SetConfiguration { .. }))
+            .unwrap();
+        for url in [&source_url, &outer_manifest_url, &nested_manifest_url] {
+            let contents_index = replay
+                .iter()
+                .position(|message| {
+                    matches!(message, LspToPreviewMessage::SetContents { url: sent, .. }
+                        if sent.url() == url)
+                })
+                .unwrap();
+            assert!(contents_index < configuration_index);
+        }
+        let component_index = replay
+            .iter()
+            .position(|message| {
+                matches!(message, LspToPreviewMessage::ShowPreview(component)
+                if component.url == source_url)
+            })
+            .unwrap();
+        assert!(configuration_index < component_index);
+        drop(replay);
+
+        std::fs::remove_file(&nested_manifest).unwrap();
+        i_slint_compiler::poll_ready(context.session.trigger_file_watcher(
+            nested_manifest_url,
+            i_slint_live_preview::file_watcher::FileChangeKind::Deleted,
+        ))
+        .unwrap();
+        messages.borrow_mut().clear();
+        sync_preview_project_root(&mut context.session).unwrap();
+        let outer_root_url = Url::from_directory_path(outer_root).unwrap();
+        assert!(matches!(
+            messages.borrow().first(),
+            Some(LspToPreviewMessage::OpenProject { root: Some(root) }) if root == &outer_root_url
+        ));
+        assert!(messages.borrow().iter().any(|message| {
+            matches!(message, LspToPreviewMessage::ShowPreview(component)
+                if component.url == source_url)
+        }));
+
+        std::fs::remove_file(&outer_manifest).unwrap();
+        i_slint_compiler::poll_ready(context.session.trigger_file_watcher(
+            outer_manifest_url,
+            i_slint_live_preview::file_watcher::FileChangeKind::Deleted,
+        ))
+        .unwrap();
+        messages.borrow_mut().clear();
+        sync_preview_project_root(&mut context.session).unwrap();
+        assert!(matches!(
+            messages.borrow().first(),
+            Some(LspToPreviewMessage::OpenProject { root: None })
+        ));
+
+        std::fs::write(&outer_manifest, r#"{"edition":"1.20"}"#).unwrap();
+        i_slint_compiler::poll_ready(context.session.reload_document(source_url)).unwrap();
+        messages.borrow_mut().clear();
+        sync_preview_project_root(&mut context.session).unwrap();
+        assert!(
+            matches!(messages.borrow().first(), Some(LspToPreviewMessage::OpenProject { root: Some(root) })
+            if root == &outer_root_url)
+        );
+    }
+
+    #[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+    #[test]
+    fn preview_root_does_not_reuse_an_active_project_above_its_boundary() {
+        let directory = tempfile::tempdir().unwrap();
+        let outer = directory.path().join("outer");
+        let inner = outer.join("inner");
+        let inner_source_directory = inner.join("ui");
+        std::fs::create_dir_all(&inner_source_directory).unwrap();
+        std::fs::write(outer.join("slint-project.json"), r#"{"edition":"1.20"}"#).unwrap();
+        let outer_source = outer.join("a.slint");
+        let inner_source = inner_source_directory.join("b.slint");
+        let code = "export component Main inherits Window {}";
+        for source in [&outer_source, &inner_source] {
+            std::fs::write(source, code).unwrap();
+        }
+        let outer_url = Url::from_file_path(&outer_source).unwrap();
+        let inner_url = Url::from_file_path(&inner_source).unwrap();
+        for workspace_roots in [vec![outer.clone(), inner.clone()], Vec::new()] {
+            let (mut context, _) = mock_context_with_preview_capture();
+            context
+                .session
+                .set_workspace_roots(workspace_roots.into_iter().map(SourcePath::new).collect());
+            for url in [&outer_url, &inner_url] {
+                i_slint_compiler::poll_ready(context.session.load_document(
+                    code.into(),
+                    url.clone(),
+                    None,
+                ))
+                .unwrap();
+            }
+            assert_eq!(
+                context.session.project_root_for(&SourcePath::new(&outer_source)).unwrap(),
+                Some(SourcePath::new(&outer))
+            );
+            assert_eq!(
+                context.session.project_root_for(&SourcePath::new(&inner_source)).unwrap(),
+                None
+            );
+        }
+    }
+
+    #[cfg(any(feature = "preview-builtin", feature = "preview-external"))]
+    #[test]
+    fn preview_root_of_a_url_is_its_open_project_file() {
+        let project_url = Url::parse("slintpad:/project/slint-project.json").unwrap();
+        let source_url = Url::parse("slintpad:/project/ui/main.slint").unwrap();
+        let (mut context, messages) = mock_context_with_preview_capture();
+        context.session.set_workspace_roots(vec![SourcePath::new("slintpad:/")]);
+        i_slint_compiler::poll_ready(context.session.open_document(
+            r#"{"edition":"1.19"}"#.into(),
+            project_url,
+            None,
+        ))
+        .unwrap();
+        messages.borrow_mut().clear();
+
+        show_preview_command(&[serde_json::to_value(&source_url).unwrap()], &mut context).unwrap();
+        let root_url = Url::parse("slintpad:/project/").unwrap();
+        assert!(matches!(
+            messages.borrow().first(),
+            Some(LspToPreviewMessage::OpenProject { root: Some(root) }) if root == &root_url
+        ));
+    }
+
+    #[cfg(all(unix, any(feature = "preview-builtin", feature = "preview-external")))]
+    #[test]
+    fn preview_root_lookup_errors_keep_the_current_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let manifest = directory.path().join("slint-project.json");
+        std::os::unix::fs::symlink(&manifest, &manifest).unwrap();
+        let source_url = Url::from_file_path(directory.path().join("main.slint")).unwrap();
+        let (mut context, messages) = mock_context_with_preview_capture();
+        let error =
+            show_preview_command(&[serde_json::to_value(&source_url).unwrap()], &mut context)
+                .unwrap_err();
+        assert!(matches!(error.code, LspErrorCode::RequestFailed));
+        assert!(error.message.contains(&source_url.to_file_path().unwrap().display().to_string()));
+        assert!(messages.borrow().is_empty());
+
+        let previous_root = SourcePath::new(directory.path());
+        context.session.show_preview(
+            0,
+            PreviewComponent { url: source_url, component: None },
+            Some(previous_root.clone()),
+        );
+        messages.borrow_mut().clear();
+        assert!(sync_preview_project_root(&mut context.session).is_err());
+        assert_eq!(context.session.primary_preview().project_root(), Some(&previous_root));
+        assert!(messages.borrow().is_empty());
+    }
+
+    #[test]
+    fn test_hello_world_code_lens_slint_file() {
+        // Empty slint document:
+        let (mut dc, url, _) = loaded_document_cache(
+            "
+  \t
+\t     \t
+
+"
+            .into(),
+        );
+
+        assert_eq!(
+            get_code_lenses(&mut dc, &lsp_types::TextDocumentIdentifier { uri: url.clone() }),
+            Some(vec![lsp_types::CodeLens {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(0, 0),
+                    lsp_types::Position::new(4, 0)
+                ),
+                command: Some(lsp_types::Command {
+                    title: "Start with Hello World!".to_string(),
+                    command: POPULATE_COMMAND.to_string(),
+                    arguments: Some(vec![
+                        serde_json::to_value(lsp_types::OptionalVersionedTextDocumentIdentifier {
+                            uri: url,
+                            version: Some(42)
+                        })
+                        .unwrap(),
+                        r#"import { AboutSlint, VerticalBox } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    VerticalBox {
+        Text {
+            text: "Hello World!";
+        }
+        AboutSlint {
+            preferred-height: 150px;
+        }
+    }
+}
+"#
+                        .into()
+                    ]),
+                }),
+                data: None,
+            }])
+        );
+    }
+
+    #[test]
+    fn test_hello_world_code_lens_rust_file() {
+        // Empty slint document in rust macro:
+        let (mut dc, url, _) = loaded_document_cache_with_file_name(
+            "
+use slint::Model;
+
+slint!(\t
+  \t
+\t       \t
+
+)
+
+fn main() {{
+    println!(\"Hello World\");
+}}
+"
+            .into(),
+            "bar.rs",
+        );
+
+        assert_eq!(
+            get_code_lenses(&mut dc, &lsp_types::TextDocumentIdentifier { uri: url.clone() }),
+            Some(vec![lsp_types::CodeLens {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(3, 7),
+                    lsp_types::Position::new(7, 0)
+                ),
+                command: Some(lsp_types::Command {
+                    title: "Start with Hello World!".to_string(),
+                    command: POPULATE_COMMAND.to_string(),
+                    arguments: Some(vec![
+                        serde_json::to_value(lsp_types::OptionalVersionedTextDocumentIdentifier {
+                            uri: url,
+                            version: Some(42)
+                        })
+                        .unwrap(),
+                        r#"import { AboutSlint, VerticalBox } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    VerticalBox {
+        Text {
+            text: "Hello World!";
+        }
+        AboutSlint {
+            preferred-height: 150px;
+        }
+    }
+}
+"#
+                        .into()
+                    ]),
+                }),
+                data: None,
+            }])
+        );
+    }
+
+    #[cfg(any(feature = "preview-external", feature = "preview-engine"))]
+    #[test]
+    fn test_show_preview_code_lens() {
+        // Empty slint document:
+        let (mut dc, url, _) = loaded_document_cache(
+            r#"
+component Internal { }
+
+export component Test {
+   FooBar := Rectangle {}
+}
+
+global Xyz {}
+export { Global }
+"#
+            .into(),
+        );
+
+        assert_eq!(
+            get_code_lenses(&mut dc, &lsp_types::TextDocumentIdentifier { uri: url.clone() }),
+            Some(vec![
+                lsp_types::CodeLens {
+                    range: lsp_types::Range::new(
+                        lsp_types::Position::new(1, 0),
+                        lsp_types::Position::new(1, 22)
+                    ),
+                    command: Some(lsp_types::Command {
+                        title: "▶ Show Preview".to_string(),
+                        command: SHOW_PREVIEW_COMMAND.to_string(),
+                        arguments: Some(vec![
+                            serde_json::to_value(url.clone()).unwrap(),
+                            "Internal".into()
+                        ]),
+                    }),
+                    data: None,
+                },
+                lsp_types::CodeLens {
+                    range: lsp_types::Range::new(
+                        lsp_types::Position::new(3, 0),
+                        lsp_types::Position::new(5, 1)
+                    ),
+                    command: Some(lsp_types::Command {
+                        title: "▶ Show Preview".to_string(),
+                        command: SHOW_PREVIEW_COMMAND.to_string(),
+                        arguments: Some(vec![
+                            serde_json::to_value(url.clone()).unwrap(),
+                            "Test".into()
+                        ])
+                    }),
+                    data: None,
+                }
+            ])
+        );
+    }
+}

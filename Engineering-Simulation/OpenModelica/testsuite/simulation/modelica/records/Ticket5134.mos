@@ -1,0 +1,15 @@
+// name:     Ticket5134.mos
+// keywords: record passed by reference!
+// status:   correct
+// teardown_command: rm -rf RecordPassedToFunction* output.log
+
+loadFile("Ticket5134.mo"); getErrorString();
+buildModel(RecordPassedToFunction); getErrorString();
+
+// Result:
+// true
+// ""
+// {"RecordPassedToFunction", "RecordPassedToFunction_init.xml"}
+// "[simulation/modelica/records/Ticket5134.mo:3:3-5:8:writable] Warning: The C struct of record RecordPassedToFunction.R is assumed to have the components of the record in the same order. This is deprecated: give the record an Include annotation that defines the struct.
+// "
+// endResult

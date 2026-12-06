@@ -1,0 +1,605 @@
+CHANGES
+========
+
+Unreleased
+----------
+
+### Bug fixes
+
+* `as_upload()`, `as_full_upload()` and `as_list_blocks_of_type()` now contact the PLC. Since 3.0.0 they returned 0
+  without doing anything. Like the other `as_*` methods they finish before they return. If the result does not fit in
+  the buffer, `as_upload()` and `as_list_blocks_of_type()` store what fits and raise `S7Error` with code `0x02100000`
+  (`errCliPartialDataRead`) (#1014).
+* The callback from `set_as_callback()` is now called with the native Snap7 operation code and 0 each time an `as_*`
+  method succeeds. Since 3.0.0 it was stored but never called. It runs before the method returns, and not when the method
+  raises (#1015).
+* Reads and writes whose start or last element does not fit the 24-bit address field of an S7 request now raise
+  `ValueError` before anything is sent: a byte address above 2097151 (0x1FFFFF), or a counter or timer number above
+  16777215 (0xFFFFFF). Before, the top bits were dropped and the request read or wrote a different address. This
+  covers `read_area()`, `write_area()`, the `db_*`, `mb_*`, `eb_*`, `ab_*`, `ct_*` and `tm_*` helpers,
+  `read_multi_vars()` and `write_multi_vars()` on `Client` and `AsyncClient`; a chunked transfer or multi-variable
+  call is checked as a whole, so no part of it is sent (#1017).
+* `get_bool()` and `set_bool()` now raise `ValueError` for a bit index outside 0-7. Before, `get_bool()` returned
+  `False` for index 8 or more and `set_bool()` with `False` did nothing, so a wrong bit index went unnoticed. This
+  also applies to `Row`/`DB` `BOOL` fields such as `"10.8"`, to `db_read_bool()` and `db_write_bool()`, which now
+  check before they read from the PLC, to `BOOL` tags such as `DB1.DBX0.8:BOOL`, which now fail when parsed, and to
+  the CLI's `--bit` option (#1018).
+* `Client.read_multi_vars()` with the read optimizer on (two or more dict items) now reads counter (`Area.CT`) and
+  timer (`Area.TM`) items on their own with `read_area()`, so `size` counts counters or timers as it does with the
+  optimizer off. Before, the optimizer requested them as bytes at byte offset `start`, which returned the wrong data
+  (half the bytes, from the wrong place), and the 24-bit address check used the byte rule for them. Results keep the
+  order of the items (#1020).
+* `Client.read_multi_vars()` now reads each ctypes `S7DataItem` with its `WordLen`, as native Snap7 does: `Start` is
+  a bit address for `WordLen.Bit`, and `Amount` counts elements of the word length, so a `WordLen.Word` item with
+  `Amount` 2 fills four bytes of `pData`. Before, every item was read as `Amount` bytes from byte `Start`, and the
+  24-bit address check followed that byte rule. Counter and timer items are still read as counters and timers,
+  whatever their `WordLen`, as in native Snap7. Any other item with an invalid `WordLen` or a negative `Amount` now
+  raises `ValueError` before anything is sent, as in `write_multi_vars()` (#1019).
+* `Client.write_multi_vars()` now writes ctypes `S7DataItem` counter (`Area.CT`) and timer (`Area.TM`) items as
+  counters and timers whatever their `WordLen`, as native Snap7 does and as `read_multi_vars()` reads them. `Amount`
+  counts counters or timers, two bytes each, and `Start` is the counter or timer number. Before, a counter or timer
+  item with `WordLen.Byte` was sent with the byte transport size and a byte address, and `Amount` counted bytes;
+  code that relied on that must halve `Amount`, or it now writes twice as many bytes from `pData`. A counter or timer
+  item with `WordLen` 0 is now accepted (#1021).
+
+### Tests
+
+* `tests/test_lean_properties.py` checks python-snap7 against properties proved in the
+  [lean-s7](https://github.com/gijzelaerr/lean-s7) model: chunked `read_area()` and `write_area()` requests cover the
+  range in order without gaps or overlap and stay within the PDU budget, counter and timer chunks advance by numbers,
+  and the util getters and setters round trip at any offset without touching other bytes (#1016).
+
+### Tests
+
+* `tests/test_lean_properties.py` checks python-snap7 against properties proved in the
+  [lean-s7](https://github.com/gijzelaerr/lean-s7) model: chunked `read_area()` and `write_area()` requests cover the
+  range in order without gaps or overlap and stay within the PDU budget, counter and timer chunks advance by numbers,
+  and the util getters and setters round trip at any offset without touching other bytes (#1016).
+
+3.7.0
+-----
+
+### New features
+
+* U-SEND and U-RECV communication with up to 4 data blocks. Sending is performed using the function
+  `u_send(number of blocks)`. `b_recv()` and `as_b_recv()` process both b_send and u_send data. Since the payload of
+  u_send transmissions can be split into up to 4 parts, new helpers are required for the data buffers:
+   * `set_u_send_data(data_1, data_2, data_3, data_4)`.
+     The data_1 is shared with the data for b_send. Data 2-4 can be None when not needed.
+   * `get_u_recv_data()` returns a tuple with:
+     * data_1: Received data from b_send or u_send transmissions
+     * data_2: Received data from u_send transmissions
+     * data_3: Received data from u_send transmissions
+     * data_4: Received data from u_send transmissions
+     * datablock_count: 0 for b_send or 1-4 for u_send transmissions.
+
+  (#998)
+* `set_s5time()` writes an `S5TIME` value from a `timedelta`, or from the string that `get_s5time()` returns. It picks
+  the smallest time base that holds the value and truncates to that base's resolution, as STEP 7 does for an `S5T#`
+  constant. `S5TIME` tags can now be written with `write_tag` and `encode_tag`, and `Row` sets `S5TIME` fields.
+  Previously writing an `S5TIME` tag raised `ValueError` (#1002).
+
+### Bug fixes
+
+* `set_param(Parameter.RecvTimeout, ms)` sets how long `Client` and `AsyncClient` wait for a reply, before or after
+  connecting, and after an automatic reconnect. Previously the value was stored but never used: every reply wait was
+  5 seconds, while `get_param()` reported 3000. The default is now 5000 ms, the wait the clients already used, so a
+  client that never sets it behaves as before. A value of 0 or less raises `ValueError`. `connect_routed()` still waits
+  its `timeout` argument until `RecvTimeout` is set after connecting (#1011).
+* `get_cp_info()` reads SZL 0x0131 index 0x0001 and `get_protection()` SZL 0x0232 index 0x0004, the records Snap7
+  reads, and both decode them after the SZL header and record index. `S7CpInfo.MaxMpiRate` and `MaxBusRate` are
+  32-bit, as in the record. Previously `get_cp_info()` failed with 0xD402 on an S7-1500 (CPU 1511-1 PN FW V2.9,
+  1512SP F-1 PN FW V4.1), and against any real PLC both decoders returned the SZL header as the values (#1010).
+* Getters raise `BufferTooShortError` when the buffer holds fewer bytes than the value needs from `byte_index`, with
+  the setters' message (`2 bytes at index 0 do not fit in a buffer of 1 bytes`). Setters raise it too. It subclasses
+  `ValueError`, `IndexError` and `struct.error`, so code that caught what a getter raised before still catches it.
+  Previously getters raised one of those three depending on the type, and `get_s5time()`, `get_time()` and
+  `get_fstring()` returned a wrong value; `get_time()` could turn a negative `TIME` positive (#1008, #1009).
+* `get_s5time()` ignores bits 14 and 15 of the word, which are not part of an `S5TIME` value. Previously a value with
+  either bit set raised `ValueError: This value should not be greater than 3`. A count digit that is not BCD now
+  raises a `ValueError` that says so, instead of an `int()` parse error (#1005).
+* `get_ltime()` truncates a negative value towards zero to whole microseconds, as it already did for a positive one.
+  Previously `LTIME#-1500NS` read as -2 µs and `LTIME#-999NS` as -1 µs (#1006).
+* `Row` reads and writes `LINT`, `ULINT`, `LWORD`, `LTIME`, `LTOD` and `LDT` fields, and accepts `DT` as a short name for
+  `DATE_AND_TIME`, as tags already do. Previously a layout with one of these types raised a bare `ValueError` on read
+  and write, although the getters and setters exist (#1004).
+* `disconnect()` no longer sends a COTP disconnect request, in both clients. It closes its sending side of the TCP
+  connection, waits up to one second for the PLC to close its own, and then closes the socket; RFC 1006 releases a
+  connection that way. A CP 343-1 answered the disconnect request with a reset and kept the connection's resource
+  until the PLC restarted. The reporter confirmed on a CPU 313C behind a CP 343-1 that the resource is now
+  released (#972, #987).
+* get_status(): A lost connection drops the status from 2 (connected) to 1 (started). Previously, the status remained
+  at 2. (#1000).
+* `b_recv()` returns 1 and not -1 on a timeout, as documented (#1000).
+* `ISOTCPConnection._recv_exact()`: If a timeout occurs before the first byte of a frame, the connection remains
+  intact. If a frame is incomplete, an S7ConnectionError is raised and the connection state is reset (#1000).
+
+3.6.0
+-----
+
+### New features
+
+* `Server.register_area()` takes a `read_only` keyword. The server refuses a client write to a read-only area with
+  item return code `0x03`, "accessing the object not allowed", and no header error, as an S7-1214C V4.2 does for a
+  write-protected DB. Reads still work, and a block download is not refused (#992).
+
+* `b_send()`, `b_recv()`, `as_b_send()` and `as_b_recv()` now allow fragmentation into multiple network frames.
+  This enables transmissions of up to 65,534 bytes per request (#994).
+  A BSend that fits in one frame now carries an incrementing data-unit reference, as a CPU's own BSEND does in
+  captures from an S7-300 and an S7-1500; the rest of that frame is unchanged (#994).
+
+3.5.0
+-----
+
+### Bug fixes
+
+* `get_cpu_state()` now reads the CPU's operating state from SZL 0x0424, in both clients. Previously it sent a read
+  request with no address and returned `"S7CpuStatusRun"` whatever the PLC answered. Startup, HOLD and DEFECT are
+  reported as `"S7CpuStatusStop"`, as native Snap7 does. A PLC that refuses SZL 0x0424 now raises `S7ProtocolError`;
+  the heartbeat of the synchronous client counts such a refusal as a live connection. Not yet tested on hardware (#988).
+* The server answers SZL 0x0424 from its CPU state, and refuses a read request that has no address specification.
+  Previously it answered such a request with the first four bytes of DB1 (#988).
+* `read_tags` and `read_multi_vars` with a list of dicts now accept more than 20 items, in both clients. Previously
+  they raised `ValueError` over `MAX_VARS`, although the read optimizer already splits a read over several requests.
+  The optimizer now also puts at most 20 items in one request; `optimizer.packetize` takes a `max_items` argument
+  for this. The ctypes form of `read_multi_vars` and `write_multi_vars` keep the limit (#989).
+* `read_tags` now raises `NotImplementedError` for a symbolic tag, as `read_tag` does, in both clients (#989).
+
+3.4.0
+-----
+
+### New features
+
+* Add `snap7.tags.decode_tag` and `snap7.tags.encode_tag`, which convert between a tag's raw bytes and a Python
+  value, for applications that batch their own raw reads and writes. The private names in `snap7.client` still
+  work (#973).
+
+### Bug fixes
+
+* `set_wchar` now raises `ValueError` for a character above U+FFFF, as `set_wstring` does. Previously it grew the
+  buffer by two bytes, shifting every later field (#968).
+* Clock data with a milliseconds digit above 9 is now rejected, by the client when reading the clock and by the server
+  when setting it. Previously `12 a3` decoded to `.130` (#966).
+* `parse_tag` now raises `ValueError` under `strict=True`, the default, for a type with no known size, such as
+  `DB1.DBB0:STRING` without a length. Previously this failed only when `.size` was read. `S5TIME` now has a size
+  and can be read, but not yet written (#974).
+* `read_szl` and `list_blocks_of_type` now check the PDU reference of follow-up replies, in both clients. Previously a
+  stale fragment was added to the result (#967).
+* `disconnect()` now addresses its COTP disconnect request to the PLC's connection reference, in both clients.
+  Previously it used the client's own reference. The passive `Partner` now echoes the active partner's reference in
+  its connection confirm (#979). This does not fix #972: a capture with this change shows a CP 343-1 still keeping
+  each connection allocated until it is restarted.
+* All `snap7.util` setters now raise `ValueError` when the value doesn't fit in the buffer. Most of them silently grew
+  a short `bytearray`, which changed the length written to the PLC or shifted later fields, and `set_lreal`,
+  `set_string`, `set_bool` and the other single-byte setters raised `struct.error` or `IndexError` (#975).
+
+3.3.1
+-----
+
+### Bug fixes
+
+* The server now handles multi-item WRITE_VAR requests, such as a `PUT` with several areas. Previously only the
+  first item was written while the response still reported success; now every item is written and gets its own
+  return code (#959).
+
+3.3.0
+-----
+
+### New features
+
+* Add the typed DB accessors (`db_read_int`, `db_write_real`, `db_read_string`, ...,
+  `db_read_array`/`db_write_array`) and the tag helpers (`read_tag`, `write_tag`,
+  `read_tags`) to `AsyncClient`, matching the synchronous `Client`, as well as
+  `is_alive`, `connect_routed`, and `read_diagnostic_buffer`. (#922)
+
+### Bug fixes
+
+* `get_string` and `get_wstring` now raise `ValueError` when the buffer is shorter than the declared current length,
+  instead of silently returning a truncated value (#945).
+* USERDATA responses whose last-data-unit byte is neither `0x00` nor `0x01` are rejected with `S7ProtocolError`
+  instead of being treated as "more data" (#946).
+* `get_wstring` compared the declared maximum in bytes with the 16382-character limit, so any WSTRING with a
+  capacity of 8192 characters or more was rejected, including ones written by `set_wstring` (#923).
+* The get-block-info request now places the trailing `A` after the block number, as native Snap7 does
+  (`'0' type '00001' 'A'`), instead of before it. The bundled server parses the new layout (#929).
+* `set_plc_datetime` encoded the weekday as Monday=1, but S7 DATE_AND_TIME counts Sunday=1 .. Saturday=7, so every
+  day was off by one position. The bundled server's clock reply uses the same convention now (#932).
+* `set_plc_datetime` now raises `ValueError` for years outside 1990-2089 instead of silently sending a different
+  year, since the two-digit S7 year cannot represent them (#933).
+* `parse_get_clock_response` now accepts the ten-byte S7 clock reply (reserved, century, then the time with milliseconds)
+  that native Snap7 and PLCs send, and still accepts the legacy eight-byte form. The bundled server emits the
+  ten-byte form (#934).
+* `parse_response` now fails on any nonzero S7 header error word, as native Snap7 does, instead of only when the error
+  class is nonzero. Read and upload responses with error class 0 and a nonzero error code were previously treated as
+  successes while the write path rejected them (#930).
+* `parse_list_blocks_response` now requires exactly the seven four-byte block-type entries (28 bytes) that native Snap7
+  expects, with distinct, known type codes. Empty or partial tables and duplicate entries are rejected instead of being
+  reported as zero block counts (#939).
+* `set_plc_datetime` and the session-password calls now accept the null acknowledgement (return code 0x0A, no data) that
+  real PLCs send for services that return no data, instead of failing with "Object does not exist". The bundled
+  server acknowledges these services the same way (#940).
+* Compress now uses the PI service `_GARB` and copy RAM to ROM uses file system `EP` with `_MODU`, matching real
+  engineering tools and native Snap7, instead of the invented `_MSZL`. The bundled server recognises the new
+  requests (#941).
+* Read-SZL requests now carry the `0xFF`/octet-string data header and continuation requests the 12-byte parameter
+  block (method `0x12`) that real engineering tools send; both previously used the header of a request without data
+  and an 8-byte parameter block (#942).
+* `get_order_code` no longer keeps the trailing space padding of the order code on S7-1200/1500 CPUs, for example
+  `6ES7 212-1BE40-0XB0 ` is now `6ES7 212-1BE40-0XB0` (#949).
+
+### Documentation
+
+* Add a "Tested and Verified Hardware" section to the PLC support matrix, listing the CPUs, firmware versions and
+  python-snap7 versions the real-PLC acceptance suite has passed on (S7-1200 CPU 1212C V4.7.3, S7-1500 CPU 1511F-1 PN
+  V2.9.7). (#947)
+
+3.2.1
+-----
+
+Bug-fix and packaging release, with a few small additions.
+
+### Packaging
+
+* Include the full test suite (`tests/__init__.py`, `tests/conftest.py`, PLC setup
+  files), examples, docs, and `CHANGES.md` in the source distribution (#912, #913).
+* Remove leftover HarpoS7 test fixtures and transpiler from the S7CommPlus
+  split (#914).
+
+### New features
+
+* Add an `on_operation` callback to the synchronous and asynchronous clients,
+  invoked after each PLC operation with its name, duration, and whether it
+  raised, plus an example Prometheus metrics exporter (#843, #901).
+* Add a safe, Gherkin-based real-PLC acceptance program with restored scratch
+  writes and sanitized JSON/JUnit reports (#840, #892, #908).
+
+### Bug fixes
+
+* Match the classic Snap7 upload wire layout, collect every upload fragment, and
+  reject malformed, truncated, or mismatched S7/USERDATA responses (#903).
+* Use the PLC-driven request/response sequence for block download and match
+  classic S7 wire vectors for list-blocks-of-type, set clock, get block info,
+  and password requests (#904).
+* Fix the return type annotations of `snap7.util.get_byte` and `get_word`, which
+  return `int`, not `bytes`/`bytearray` (#910).
+
+3.2.0
+-----
+
+Feature and robustness release for the classic S7 protocol implementation.
+
+### Packaging
+
+* Move S7CommPlus support to the standalone
+  [`s7commplus`](https://github.com/gijzelaerr/s7commplus) package. The `s7`
+  import remains available as an alias for the classic `snap7` package.
+
+### New features
+
+* Add configurable request rate limiting to synchronous and asynchronous
+  clients, including fixed-interval and token-bucket modes (#823).
+* Add synchronous and asynchronous APIs for forcing I/O bits, cancelling
+  forces, and reading the PLC force table (#796, #800).
+* Add synchronous and asynchronous session password set/clear APIs for
+  password-protected PLCs (#792, #799).
+* Support LOGO reconnection, heartbeat, rate-limiting, and connection callback
+  options while preserving explicit TSAPs (#875).
+* Add an experimental serial PPI client for S7-200 PLCs, including V-memory,
+  system-memory, I/O, counter, and timer access (#824).
+
+### Bug fixes
+
+* Parse structured and flat SZL 0x0011 records correctly when reading order
+  codes and firmware versions from S7-1500 and classic PLCs (#783, #789).
+* Dispatch server callbacks and queue protocol events for client requests
+  instead of reporting only the server start event (#853, #856).
+* Validate classic S7 TPKT bounds and COTP Class 0 headers in synchronous and
+  asynchronous clients (#874).
+* Reject incomplete reads and mismatched or missing read/write
+  acknowledgements (#874).
+* Size read/write chunks in whole elements and preserve ctypes write
+  datatypes; correct BIT lengths and timer/counter index addressing (#874).
+* Validate `write_multi_vars()` inputs consistently and preserve each item's
+  declared datatype (#855, #874).
+* Echo the calling and called TSAP values in server connection confirmations,
+  and restart the receive deadline after each complete TPKT header (#893).
+* Return S7 item errors for reads from unregistered server areas or addresses
+  outside registered memory instead of returning fabricated data (#896).
+
+3.1.2
+-----
+
+Corrective bug fix and robustness release replacing the yanked 3.1.1 release.
+
+### Corrections
+
+* Withdraw the vulnerability and CWE characterizations published with 3.1.1.
+  Independent review found that those descriptions overstated or incorrectly
+  described the affected code paths.
+
+### Robustness fixes
+
+* Bound the server to 64 simultaneous clients by default, enforce the existing
+  `MaxClients` parameter, and allow `max_clients` configuration.
+* Validate block-download targets and declared sizes before allocating transfer
+  state, cap accumulated data at the declared size and registered area's
+  capacity, and clean up abandoned upload/download state on disconnect.
+* Correct block-download address parsing so the requested DB number is used
+  instead of silently falling back to DB1.
+* Bound COTP request reassembly to 1 MiB and apply one absolute deadline across
+  all fragments of a request.
+* Apply COTP TPDU-size validation consistently to sync and async clients.
+* Add regression tests for invalid PDU negotiation, TPDU-size validation,
+  connection limits, request reassembly, and block-download limits.
+
+3.1.1 (yanked)
+----------------
+
+This release was yanked because its security descriptions were inaccurate and
+some of its input-hardening changes were incomplete. Use 3.1.2 instead.
+
+### Robustness changes
+
+* Validate COTP TPDU-size encodings in the synchronous client.
+* Normalize implausibly small negotiated PDU lengths and ensure read/write
+  chunk sizes remain positive.
+* Stop finalizing downloads into unregistered server memory areas. This did not
+  bound the download accumulator and was completed in 3.1.2.
+
+### Bug fixes
+
+* Fix `connection_type` not applied in TSAP composition during
+  `connect()` (#766)
+* Fix auto-reconnect not triggered on multi-block read path (#787)
+* Support multi-byte string encodings (GBK, UTF-8) in `get_string`,
+  `set_string`, `get_fstring`, `set_fstring` (#788)
+* Thread encoding parameter through `read_tag` / `write_tag` /
+  `read_tags` (#786)
+* Server: reassemble COTP-fragmented requests; include TPDU size
+  parameter in Connection Confirm so clients don't fall back to the
+  128-byte ISO 8073 default (#804)
+* Server: fix `INT` and `DINT` word lengths returning wrong byte count
+  in read requests (#804)
+
+### Thanks
+
+* [@b1163646804](https://github.com/b1163646804) — multi-byte encoding
+  support and testing (#788)
+* [@domelg](https://github.com/domelg) — server COTP fragmentation and
+  INT/DINT byte count bug reports (#804)
+
+3.1.0
+-----
+
+Feature and bug fix release for the pure Python S7 communication library.
+
+### New features
+
+* **AsyncClient** for `asyncio` support (#593)
+* **Unified Tag API**: `client.read_tag("DB1.DBD0:REAL")` with PLC4X /
+  Siemens STEP7 syntax (#697)
+* **Dual-dialect tag parsing**: PLC4X and nodeS7 tag formats with
+  auto-detection (#701)
+* **Multi-variable read optimizer** with parallel dispatch (experimental, #641)
+* **S7 routing** for multi-subnet PLC access (experimental, #639)
+* **Heartbeat monitoring** and auto-reconnect with exponential backoff (#635)
+* **Structured logging** with PLC connection context (`snap7.log`, #688)
+* **PROFINET DCP** network discovery (#634)
+* **CLI tools** for PLC interaction (`pip install "python-snap7[cli]"`, #631)
+* **Demo server** exposing real host metrics (#704)
+* Typed DB access methods (`db_read_bool`, `db_read_int`, etc., #632)
+* Symbolic addressing — read/write by tag name (experimental, #638)
+* Diagnostic buffer reading (#690)
+* Array read/write helpers (`db_read_array`, `db_write_array`, #693)
+* Missing data type setters: `set_lint`, `set_ulint`, `set_ltime`, `set_ltod`, `set_ldt` (#693)
+* Property-based testing with Hypothesis (#636)
+
+### Bug fixes
+
+* Fix `AttributeError` from `__del__` during interpreter shutdown (#707)
+* Fix server SZL 0x001C response to match real PLC format (#694)
+* Fix `connection_type` in TSAP composition during connect (#766)
+* Accept `memoryview` in setter and getter type annotations (#647)
+* Zero-pad milliseconds in `get_time` (#716)
+* Fix PI service PDU format for PLC control commands (#743)
+* Fix `get_cpu_info` and `S7SZL.__str__` (#692)
+* Fix partner S7 Communication Setup and bsend/brecv PDU format (#669)
+* Fix `get_dtl` microsecond parsing (4-byte nanosecond field)
+* Fix `set_date` unsigned short for day count
+* Fix `set_tod` float precision loss
+* Validate BMP range in `set_wstring`
+* Fix async `get_cpu_info` SZL offsets (#702)
+* Fix demo primary-IP guess with VPN/tunnel interfaces (#708)
+* Fix mypy errors in server SZL list (#695)
+* Robustness: 210+ S7 error codes, auto PDU splitting, stale packet retry (#580)
+
+### Improvements
+
+* Set `TCP_NODELAY` and `SO_KEEPALIVE` on all sockets (#677)
+* Export `get_ulint`, `get_lint`, `get_date_time_object` from `snap7.util` (#652)
+* Documentation restructured: API Reference + Internals sections
+
+### Thanks
+
+* [@hs2bws-hash](https://github.com/hs2bws-hash) — extensive real PLC testing of Partner BSend/BRecv (#668)
+* [@QuakeString](https://github.com/QuakeString) — read optimizer inspiration via python-snap7-optimized fork
+
+3.0.0
+-----
+
+Major release: python-snap7 is now a pure Python S7 communication library.
+This version completely breaks with the previous approach of wrapping the C snap7
+shared library. The entire S7 protocol stack is now implemented in pure Python,
+greatly improving portability and making it easier to install and extend.
+
+* **Breaking**: The C snap7 library is no longer required or used
+* Complete rewrite of the S7 protocol stack in pure Python
+* Native Python implementation of TPKT (RFC 1006) and COTP (ISO 8073) layers
+* Native S7 protocol PDU encoding/decoding
+* Pure Python server implementation for testing and simulation
+* No platform-specific binary dependencies — works on any platform that runs Python
+* Improved error handling and connection management
+* Full type annotations with mypy strict mode
+* CLI interface for running an S7 server emulator (`pip install "python-snap7[cli]"`)
+
+If you experience issues with 3.0, please report them on the
+[issue tracker](https://github.com/gijzelaerr/python-snap7/issues) with a clear
+description and the version you are using. As a workaround, pin to the last
+pre-3.0 release:
+
+    $ pip install "python-snap7<3"
+
+### Thanks
+
+Special thanks to the following people for testing, reporting issues, and providing
+feedback during the 3.0 development:
+
+* [@lupaulus](https://github.com/lupaulus) — extensive testing and bug reports
+* [@spreeker](https://github.com/spreeker) — testing and feedback
+* [@nikteliy](https://github.com/nikteliy) — review and feedback on the rewrite
+* [@amorelettronico](https://github.com/amorelettronico) — testing
+* [@razour08](https://github.com/razour08) — testing
+* [@core-engineering](https://github.com/core-engineering) — bug reports (#553)
+* [@AndreasScharf](https://github.com/AndreasScharf) — bug reports (#572)
+* [@Robatronic](https://github.com/Robatronic) — bug reports (#574)
+* [@hirotasoshu](https://github.com/hirotasoshu) — feedback (#545)
+* [@PoitrasJ](https://github.com/PoitrasJ) — bug reports (#479)
+
+1.2
+---
+
+* fix wheel tag for linux x86_64 by @nikteliy in https://github.com/gijzelaerr/python-snap7/pull/297
+* Fixed typo area doesn't exist areas does by @Ofloo in https://github.com/gijzelaerr/python-snap7/pull/306
+* add get_time and set_time in util by @Yingliangzhe in https://github.com/gijzelaerr/python-snap7/pull/308
+* modification of TIME data type by @Yingliangzhe in https://github.com/gijzelaerr/python-snap7/pull/311
+* added DATE_AND_TIME Value as Datetime object by @zsisamci in https://github.com/gijzelaerr/python-snap7/pull/312
+* #273 by @nikteliy in https://github.com/gijzelaerr/python-snap7/pull/321
+* Add byte type parsing to DB_Row API + set parsing case insensitive by @LoicGRENON in https://github.com/gijzelaerr/python-snap7/pull/315
+* added missing types in  WordLen by @zsisamci in https://github.com/gijzelaerr/python-snap7/pull/326
+* Add support for read/write unsigned value from bytearray by @LoicGRENON in https://github.com/gijzelaerr/python-snap7/pull/316
+* fixing ip string paramters to c function by @zsisamci in https://github.com/gijzelaerr/python-snap7/pull/329
+* Add py.typed marker file by @mthuurne in https://github.com/gijzelaerr/python-snap7/pull/342
+* require correct package name, fixes issue #344 by @gijzelaerr in https://github.com/gijzelaerr/python-snap7/pull/345
+* Fix warnings by @nikteliy in https://github.com/gijzelaerr/python-snap7/pull/350
+* Update license identifier by @Shortfinga in https://github.com/gijzelaerr/python-snap7/pull/349
+* Update client db_write docs by @pwablito in https://github.com/gijzelaerr/python-snap7/pull/352
+* Fix db_offset calculation error by @lubbbert in https://github.com/gijzelaerr/python-snap7/pull/351
+* fix #355 by @swamper123 in https://github.com/gijzelaerr/python-snap7/pull/359
+* fix #272 by @swamper123 in https://github.com/gijzelaerr/python-snap7/pull/360
+* fix get_time for small values by @swamper123 in https://github.com/gijzelaerr/python-snap7/pull/358
+* add more getter methods for utils by @swamper123 in https://github.com/gijzelaerr/python-snap7/pull/357
+* Prepare for 1.2 by @gijzelaerr in https://github.com/gijzelaerr/python-snap7/pull/364
+
+### New Contributors
+
+* @Ofloo made their first contribution in https://github.com/gijzelaerr/python-snap7/pull/306
+* @zsisamci made their first contribution in https://github.com/gijzelaerr/python-snap7/pull/312
+* @LoicGRENON made their first contribution in https://github.com/gijzelaerr/python-snap7/pull/315
+* @mthuurne made their first contribution in https://github.com/gijzelaerr/python-snap7/pull/342
+* @Shortfinga made their first contribution in https://github.com/gijzelaerr/python-snap7/pull/349
+* @pwablito made their first contribution in https://github.com/gijzelaerr/python-snap7/pull/352
+* @lubbbert made their first contribution in https://github.com/gijzelaerr/python-snap7/pull/351
+
+**Full Changelog**: https://github.com/gijzelaerr/python-snap7/compare/1.1...1.2
+
+1.1
+---
+
+* Make a binary wheel for all platforms (#232)
+* Improve doc strings of all functions (#242)
+
+Special thanks for this release to
+ * Fabian Beitler
+ * Nikteliy
+ * Lautaro Nahuel Dapino
+
+1.0
+---
+
+ *  Drop python 2 support  (#214)
+ *  Feature request: ReadSZL()  (#196)
+ *  Keep argument format across the functions  (#193)
+ *  Drop Python2 Tests  (#167)
+ *  Support for S5TIME  (#163)
+ *  Add type annotations  (#157)
+ *  client.full_upload() return bytearray size 65536  (#127)
+ *  Some client tests segfault on Linux  (#26)
+ *  Not all functions are implemented yet  (#25)
+
+special thanks to [Fabian Beitler](https://github.com/swamper123) and
+[Nikteliy](https://github.com/nikteliy>) for their contributions to the 1.0 release!
+
+
+
+
+0.11
+----
+
+ * Update read_multi.py (#132)
+ * Added fixes to snap7/client.py read_area function to allow for Counter and Timer Reads  (#121)
+ * Post to a public docker repository? (#119)
+ * Implementation of Cli_SetDateTime, Cli_GetDateTime enhancement (#114)
+
+
+0.10
+----
+
+ * Fix OSX travis build #99
+ * util.get_int() broken #101
+ * Compatibility issue with Python3 #109
+ * Logo 8 improvements bug #105
+
+
+0.7
+---
+
+* util.get_int() broken (#65, #71)
+* fix Add files via upload bug (#59)
+
+Special thanks to Pelle van der Heide for solving issues
+
+
+0.6
+---
+
+* Add __del__ to client, server and partner (#69)
+* Add files via upload (#59)
+
+Special thanks to xybsoft for solving issues
+
+0.5
+---
+
+* adding some missing functions
+* fixing Python3 support (issue #43)
+* improving the documentation
+
+0.4
+---
+
+More functions added:
+
+* client.plc_stop
+* client.plc_cold_start
+* client.plc_hot_start
+* client.read_multi_vars
+
+0.2.1
+-----
+
+Small fix, README.rst was not included in sdist
+
+
+0.2
+---
+
+- Add support for Windows
+- Add functions added in Snap7 1.1.0
+- Add missing client functions
+- fix some partner functions
+- simplified API
+
+0.1
+---
+
+- Initial release.

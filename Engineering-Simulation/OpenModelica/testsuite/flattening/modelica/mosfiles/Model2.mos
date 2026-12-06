@@ -1,0 +1,23 @@
+//name:        Model2.mos Test for BUG 1238
+//keyword:     handling modifications
+//status:      correct
+//
+// instantiate/check model example
+// Many of these models use parameters with unknown dimensions, so it's not
+// possible to instantiate them.
+//
+
+loadModel(Modelica);
+loadFile("Model2.mo"); getErrorString();
+checkModel(Model2); getErrorString();
+
+
+// Result:
+// true
+// true
+// ""
+// "Check of Model2 completed successfully.
+// The model is globally balanced with 1732 equation(s) and variable(s).
+// 1377 of these are trivial equation(s)."
+// ""
+// endResult

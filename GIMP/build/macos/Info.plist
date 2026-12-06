@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleAllowMixedLocalizations</key>
+    <true/>
+    <key>CFBundleLocalizations</key>
+    <array>
+      <string>en</string>
+      %LOCALIZATIONS%
+    </array>
+    <key>CFBundleExecutable</key>
+    <string>gimp-%GIMP_APP_VERSION%</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>%BUNDLE_IDENTIFIER%</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>%BUNDLE_NAME%</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+      <string>MacOSX</string>
+    </array>
+    <key>CFBundleShortVersionString</key>
+    <string>%GIMP_VERSION%</string>
+    <key>CFBundleSignature</key>
+    <string>GIMP</string>
+    <key>CFBundleVersion</key>
+    <string>%GIMP_VERSION%</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>© The GIMP Team</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.photography</string>
+    <!--keep LSMinimumSystemVersion consistent with devel-docs/os-support.txt-->
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSRequiresAquaSystemAppearance</key>
+    <false/>
+    <key>NLSRequiresNativeExecution</key>
+    <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>This will let you receive notifications about package updates. You can change this later in System Settings.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>This will let you use the mail plug-in. You can change this later in System Settings.</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+      <dict>
+        <key>CFBundleTypeExtensions</key>
+        <array>
+          <string>xcf</string>
+          <string>XCF</string>
+        </array>
+        <key>CFBundleTypeMIMETypes</key>
+        <array>
+          <string>image/x-xcf</string>
+        </array>
+        <key>CFBundleTypeIconFile</key>
+        <string>fileicon-xcf.icns</string>
+        <key>CFBundleTypeName</key>
+        <string>eXperimental Computing Facility file</string>
+        <key>CFBundleTypeRole</key>
+        <string>Editor</string>
+        <key>LSHandlerRank</key>
+        <string>Default</string>
+      </dict>
+      %FILE_TYPES%
+    </array>
+  </dict>
+</plist>

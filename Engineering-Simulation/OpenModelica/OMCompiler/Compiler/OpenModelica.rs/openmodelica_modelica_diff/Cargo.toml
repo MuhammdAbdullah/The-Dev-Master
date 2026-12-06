@@ -1,0 +1,9 @@
+[package]
+name = "openmodelica_modelica_diff"
+version = "0.1.0"
+edition = "2024"
+workspace = ".."
+
+# diffModelicaFileListings: merges a listing of an edited class into the original
+# text.
+[dependencies]

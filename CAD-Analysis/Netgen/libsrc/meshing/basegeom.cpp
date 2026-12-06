@@ -1,0 +1,1832 @@
+#include <set>
+
+#include <mystdlib.h>
+#include "meshing.hpp"
+#include <regex>
+#include "boundarylayer.hpp"
+#include <core/register_archive.hpp>
+
+namespace netgen
+{
+  struct PointTree
+  {
+      std::map<int, BoxTree<3, PointIndex>> tree;
+      Box<3> bounding_box;
+
+      PointTree( Box<3> bb ) : bounding_box(bb) {}
+
+      void Insert(Point<3> p, PointIndex n, int index)
+      {
+        if(tree.count(index) == 0)
+          tree.emplace(index, bounding_box);
+        tree.at(index).Insert(p, p, n);
+      }
+
+      PointIndex Find(Point<3> p, int index) const
+      {
+          ArrayMem<PointIndex, 1> points;
+          tree.at(index).GetIntersecting(p, p, points);
+          if(points.Size()==0)
+              throw Exception("cannot find mapped point " + ToString(p));
+          return points[0];
+      }
+  };
+
+  void ShapeProperties :: DoArchive( Archive & ar )
+  {
+      ar & name & col & maxh & hpref & layer;
+      if(ar.GetVersion("netgen") > "v6.2.2506-14")
+          ar & partition & quad_dominated;
+      if(ar.GetVersion("netgen") > "v6.2.2608-127")
+          ar & hpref_into;
+  }
+
+  NetgenGeometry::HPRefMarks NetgenGeometry :: ComputeHPRefinement() const
+  {
+    HPRefMarks marks;
+    marks.vertex.SetSize(vertices.Size());
+    marks.edge_left.SetSize(edges.Size());
+    marks.edge_right.SetSize(edges.Size());
+    for (auto i : Range(vertices))
+      marks.vertex[i] = vertices[i]->properties.hpref;
+
+    auto into = [&] (const GeometryEdge & e, int dom) -> double
+    {
+      double h = e.properties.hpref;
+      if (h == 0 || !e.properties.hpref_into || dimension != 2)
+        return h;
+      if (dom < 0 || dom >= faces.Size())
+        return 0;
+      return std::regex_match(faces[dom]->properties.GetName(),
+                              std::regex(*e.properties.hpref_into)) ? h : 0;
+    };
+    for (auto i : Range(edges))
+      {
+        marks.edge_left[i] = into(*edges[i], edges[i]->domin);
+        marks.edge_right[i] = into(*edges[i], edges[i]->domout);
+      }
+
+    // identified edges are refined alike, into their own domains
+    for (auto i : Range(edges))
+      for (auto & ident : edges[i]->identifications)
+        for (auto other : { ident.from, ident.to })
+          {
+            auto j = other->nr;
+            if (j == i || j < 0 || j >= edges.Size()) continue;
+            double h = max(marks.edge_left[j], marks.edge_right[j]);
+            if (h == 0 || max(marks.edge_left[i], marks.edge_right[i]) > 0) continue;
+            if (edges[i]->domin >= 0) marks.edge_left[i] = h;
+            if (edges[i]->domout >= 0) marks.edge_right[i] = h;
+          }
+
+    if (dimension != 2)
+      return marks;
+
+    // a vertex needs a point singularity where a domain refined at it meets a
+    // meshed domain that is not, except inside a smooth layer: two edges
+    // between the same domains, refined into the same of them
+    Array<ArrayMem<int, 4>> at(vertices.Size());
+    for (auto i : Range(edges))
+      {
+        at[edges[i]->GetStartVertex().nr].Append(i);
+        if (&edges[i]->GetEndVertex() != &edges[i]->GetStartVertex())
+          at[edges[i]->GetEndVertex().nr].Append(i);
+      }
+    auto refined_into = [&] (int e, int dom)
+    {
+      return (edges[e]->domin == dom && marks.edge_left[e] > 0)
+        || (edges[e]->domout == dom && marks.edge_right[e] > 0);
+    };
+    auto same_layer = [&] (int e1, int e2)
+    {
+      auto d1 = minmax(edges[e1]->domin, edges[e1]->domout);
+      auto d2 = minmax(edges[e2]->domin, edges[e2]->domout);
+      return d1 == d2 && refined_into(e1, d1.first) == refined_into(e2, d1.first)
+        && refined_into(e1, d1.second) == refined_into(e2, d1.second);
+    };
+    for (auto v : Range(vertices))
+      {
+        double h = 0;
+        ArrayMem<int, 8> doms, refined;
+        for (auto e : at[v])
+          {
+            h = max(h, max(marks.edge_left[e], marks.edge_right[e]));
+            for (auto d : { edges[e]->domin, edges[e]->domout })
+              if (d >= 0)
+                {
+                  if (!doms.Contains(d)) doms.Append(d);
+                  if (refined_into(e, d) && !refined.Contains(d)) refined.Append(d);
+                }
+          }
+        if (h == 0 || refined.Size() == doms.Size()
+            || (at[v].Size() == 2 && same_layer(at[v][0], at[v][1])))
+          continue;
+        marks.vertex[v] = max(marks.vertex[v], h);
+      }
+
+    // identified vertices alike
+    for (auto v : Range(vertices))
+      for (auto & ident : vertices[v]->identifications)
+        for (auto other : { ident.from, ident.to })
+          if (other->nr >= 0 && other->nr < vertices.Size())
+            marks.vertex[v] = max(marks.vertex[v], marks.vertex[other->nr]);
+    return marks;
+  }
+
+  GeometryRegisterArray& GeometryRegister()
+  {
+    static GeometryRegisterArray geometryregister;
+    return geometryregister;
+  }
+
+  GeometryRegister :: ~GeometryRegister()
+  { ; }
+
+  bool GeometryShape :: IsMappedShape( const GeometryShape & other_, const Transformation<3> & trafo, double tol ) const
+  {
+      throw Exception("GeometryShape::IsMappedShape not implemented for class " + Demangle(typeid(this).name()));
+  }
+
+  bool GeometryVertex :: IsMappedShape( const GeometryShape & other_, const Transformation<3> & trafo, double tol ) const
+  {
+      const auto other_ptr = dynamic_cast<const GeometryVertex*>(&other_);
+      if(!other_ptr)
+          return false;
+
+      return Dist(trafo(GetPoint()), other_ptr->GetPoint()) < tol;
+  }
+
+  bool GeometryEdge :: IsMappedShape( const GeometryShape & other_, const Transformation<3> & trafo, double tol ) const
+  {
+      const auto other_ptr = dynamic_cast<const GeometryEdge*>(&other_);
+      if(!other_ptr)
+          return false;
+      auto & e = *other_ptr;
+      if (IsDegenerated(tol) || e.IsDegenerated(tol))
+        return false;
+
+      if(tol < Dist(trafo(GetCenter()), e.GetCenter()))
+          return false;
+
+      auto v0 = trafo(GetStartVertex().GetPoint());
+      auto v1 = trafo(GetEndVertex().GetPoint());
+      auto w0 = e.GetStartVertex().GetPoint();
+      auto w1 = e.GetEndVertex().GetPoint();
+
+      // have two closed edges, use midpoints to compare
+      if(Dist(v0,v1) < tol && Dist(w0,w1) < tol)
+      {
+          v1 = trafo(GetPoint(0.5));
+          w1 = other_ptr->GetPoint(0.5);
+      }
+
+      return( (Dist(v0, w0) < tol && Dist(v1, w1) < tol) ||
+              (Dist(v0, w1) < tol && Dist(v1, w0) < tol) );
+  }
+
+  bool GeometryFace :: IsMappedShape( const GeometryShape & other_, const Transformation<3> & trafo, double tol ) const
+  {
+      const auto other_ptr = dynamic_cast<const GeometryFace*>(&other_);
+      if(!other_ptr)
+          return false;
+      auto & f = *other_ptr;
+
+      if(tol < Dist(GetCenter(), f.GetCenter()))
+          return false;
+
+      // simple check: check if there is a bijective mapping of mapped edges
+      auto & other_edges = f.edges;
+      if(edges.Size() != other_edges.Size())
+          return false;
+
+      auto nedges = edges.Size();
+      Array<bool> is_mapped(nedges);
+      is_mapped = false;
+
+      for(auto e : edges)
+      {
+          int found_mapping = 0;
+          for(auto other_e : other_edges)
+              if(e->IsMappedShape(*other_e, trafo, tol))
+                  found_mapping++;
+          if(found_mapping != 1)
+              return false;
+      }
+
+      return true;
+  }
+
+  bool GeometryFace :: IsConnectingCloseSurfaces() const
+  {
+    std::map<const GeometryShape*, bool> verts;
+    for(const auto& edge : edges)
+      {
+        verts[&edge->GetStartVertex()] = false;
+        verts[&edge->GetEndVertex()] = false;
+      }
+    for(const auto& [v, is_mapped] : verts)
+      {
+        if(is_mapped)
+          continue;
+        for(const auto& v_ident : v->identifications)
+          {
+            const auto& other = v_ident.to == v ? v_ident.from : v_ident.to;
+            if(v_ident.type == Identifications::CLOSESURFACES &&
+               verts.count(other))
+              {
+                verts[v] = true;
+                verts[other] = true;
+              }
+          }
+      }
+    for(auto& [v, is_mapped] : verts)
+      if(!is_mapped)
+        return false;
+    return true;
+  }
+
+  void GeometryFace :: RestrictHTrig(Mesh& mesh,
+                                     const PointGeomInfo& gi0,
+                                     const PointGeomInfo& gi1,
+                                     const PointGeomInfo& gi2,
+                                     const MeshingParameters& mparam,
+                                     int depth, double h) const
+  {
+    auto p0 = GetPoint(gi0);
+    auto p1 = GetPoint(gi1);
+    auto p2 = GetPoint(gi2);
+    auto longest = (p0-p1).Length();
+    int cutedge = 2;
+    if(auto len = (p0-p2).Length(); len > longest)
+      {
+        longest = len;
+        cutedge = 1;
+      }
+    if(auto len = (p1-p2).Length(); len > longest)
+      {
+        longest = len;
+        cutedge = 0;
+      }
+    PointGeomInfo gi_mid;
+    gi_mid.u = (gi0.u + gi1.u + gi2.u)/3;
+    gi_mid.v = (gi0.v + gi1.v + gi2.v)/3;
+
+    if(depth % 3 == 0)
+      {
+        double curvature = 0.;
+        curvature = max({curvature, GetCurvature(gi_mid),
+                         GetCurvature(gi0), GetCurvature(gi1),
+                         GetCurvature(gi2)});
+        if(curvature < 1e-3)
+          return;
+        double kappa = curvature * mparam.curvaturesafety;
+        h = mparam.maxh * kappa < 1 ? mparam.maxh : 1./kappa;
+        if(h < 1e-4 * longest)
+          return;
+      }
+
+    if(h < longest && depth < 10)
+      {
+        if(cutedge == 0)
+          {
+            PointGeomInfo gi_m;
+            gi_m.u = 0.5 * (gi1.u + gi2.u);
+            gi_m.v = 0.5 * (gi1.v + gi2.v);
+            RestrictHTrig(mesh, gi_m, gi2, gi0, mparam, depth+1, h);
+            RestrictHTrig(mesh, gi_m, gi0, gi1, mparam, depth+1, h);
+          }
+        else if(cutedge == 1)
+          {
+            PointGeomInfo gi_m;
+            gi_m.u = 0.5 * (gi0.u + gi2.u);
+            gi_m.v = 0.5 * (gi0.v + gi2.v);
+            RestrictHTrig(mesh, gi_m, gi1, gi2, mparam, depth+1, h);
+            RestrictHTrig(mesh, gi_m, gi0, gi1, mparam, depth+1, h);
+          }
+        else if(cutedge == 2)
+          {
+            PointGeomInfo gi_m;
+            gi_m.u = 0.5 * (gi0.u + gi1.u);
+            gi_m.v = 0.5 * (gi0.v + gi1.v);
+            RestrictHTrig(mesh, gi_m, gi1, gi2, mparam, depth+1, h);
+            RestrictHTrig(mesh, gi_m, gi2, gi0, mparam, depth+1, h);
+          }
+      }
+    else
+      {
+        auto pmid = GetPoint(gi_mid);
+        for(const auto& p : {p0, p1, p2, pmid})
+          mesh.RestrictLocalH(p, h);
+      }
+  }
+
+  namespace {
+    struct Line
+    {
+      Point<3> p0, p1;
+      inline double Length() const { return (p1-p0).Length(); }
+      inline double Dist(const Line& other) const
+      {
+        Vec<3> n = p1-p0;
+        Vec<3> q = other.p1-other.p0;
+        double nq = n*q;
+        Point<3> p = p0 + 0.5*n;
+        double lambda = (p-other.p0)*n / (nq + 1e-10);
+        if (lambda >= 0 && lambda <= 1)
+          return (p-other.p0-lambda*q).Length();
+        return 1e99;
+      }
+    };
+  }
+
+  void NetgenGeometry :: Clear()
+  {
+      vertices.SetSize0();
+      edges.SetSize0();
+      faces.SetSize0();
+      solids.SetSize0();
+  }
+
+  void NetgenGeometry :: ProcessIdentifications()
+  {
+      for(auto i : Range(vertices))
+          vertices[i]->nr = i;
+      for(auto i : Range(edges))
+          edges[i]->nr = i;
+      for(auto i : Range(faces))
+          faces[i]->nr = i;
+      for(auto i : Range(solids))
+          solids[i]->nr = i;
+
+      auto mirror_identifications = [&] ( auto & shapes )
+      {
+          for(auto i : Range(shapes))
+          {
+              auto &s = shapes[i];
+              s->nr = i;
+              for(auto & ident : s->identifications)
+                if(s.get() == ident.from && s.get() != ident.to)
+                  ident.to->identifications.Append(ident);
+          }
+      };
+
+      auto tol = 1e-6 * bounding_box.Diam();
+      for(auto & f : faces)
+        for(auto & ident: f->identifications)
+          for(auto e : static_cast<GeometryFace*>(ident.from)->edges)
+            for(auto e_other : static_cast<GeometryFace*>(ident.to)->edges)
+              if(ident.trafo && e->IsMappedShape(*e_other, *ident.trafo, tol))
+                e->identifications.Append( {e, e_other, ident.trafo, ident.type, ident.name} );
+
+      for(auto & e : edges)
+        for(auto & ident: e->identifications)
+          {
+              auto & from = static_cast<GeometryEdge&>(*ident.from);
+              auto & to = static_cast<GeometryEdge&>(*ident.to);
+
+              GeometryVertex * pfrom[] = { &from.GetStartVertex(), &from.GetEndVertex() };
+              GeometryVertex * pto[] = { &to.GetStartVertex(), &to.GetEndVertex() };
+
+              if(!ident.trafo) continue;
+
+              // swap points of other edge if necessary
+              Point<3> p_from0 = (*ident.trafo)(from.GetStartVertex().GetPoint());
+              Point<3> p_from1 = (*ident.trafo)(from.GetEndVertex().GetPoint());
+              Point<3> p_to0 = to.GetStartVertex().GetPoint();
+
+              if(Dist(p_from1, p_to0) < Dist(p_from0, p_to0))
+                  swap(pto[0], pto[1]);
+
+              for(auto i : Range(2))
+                  pfrom[i]->identifications.Append( {pfrom[i], pto[i], ident.trafo, ident.type, ident.name} );
+          }
+
+      mirror_identifications(vertices);
+      mirror_identifications(edges);
+      mirror_identifications(faces);
+
+
+      auto find_primary = [&] (auto & shapes)
+      {
+          for(auto &s : shapes)
+              s->primary = s.get();
+
+          bool changed = true;
+
+          while(changed) {
+            changed = false;
+            for(auto &s : shapes)
+            {
+              for(auto & ident : s->identifications)
+              {
+                  bool need_inverse = ident.from == s.get();
+                  auto other = need_inverse ? ident.to : ident.from;
+                  if(other->primary->nr < s->primary->nr)
+                  {
+                      s->primary = other->primary;
+                      if(ident.trafo)
+                      {
+                        auto trafo = *ident.trafo;
+                        if(need_inverse)
+                            trafo = trafo.CalcInverse();
+                        if(!s->primary_to_me)
+                          s->primary_to_me = Transformation<3>( Vec<3>{0., 0., 0.} );
+                        if(!other->primary_to_me)
+                          other->primary_to_me = Transformation<3>( Vec<3>{0., 0., 0.} );
+                        s->primary_to_me->Combine(trafo, *other->primary_to_me);
+                        changed = true;
+                    }
+                  }
+              }
+            }
+          }
+      };
+
+      find_primary(vertices);
+      find_primary(edges);
+      find_primary(faces);
+  }
+
+  void NetgenGeometry :: Analyse(Mesh& mesh,
+                                 const MeshingParameters& mparam) const
+  {
+    static Timer t1("SetLocalMeshsize"); RegionTimer regt(t1);
+    mesh.SetGlobalH(mparam.maxh);
+    mesh.SetMinimalH(mparam.minh);
+
+    mesh.SetLocalH(bounding_box.PMin(), bounding_box.PMax(),
+                   mparam.grading);
+
+    // only set meshsize for edges longer than this
+    double mincurvelength = 1e-3 * bounding_box.Diam();
+
+    if(mparam.uselocalh)
+      {
+        double eps = 1e-10 * bounding_box.Diam();
+        const char* savetask = multithread.task;
+        multithread.task = "Analyse Edges";
+
+        // restrict meshsize on edges
+        for(auto i : Range(edges))
+          {
+            multithread.percent = 100. * i/edges.Size();
+            const auto & edge = edges[i];
+            auto length = edge->GetLength();
+            // skip very short edges
+            if(length < mincurvelength)
+              continue;
+            static constexpr int npts = 20;
+            // restrict mesh size based on edge length
+            for(auto i : Range(npts+1))
+              mesh.RestrictLocalH(edge->GetPoint(double(i)/npts), length/mparam.segmentsperedge);
+
+            // restrict mesh size based on edge curvature
+            double t = 0.;
+            auto p_old = edge->GetPoint(t);
+            while(t < 1.-eps)
+              {
+                t += edge->CalcStep(t, 1./mparam.curvaturesafety);
+                if(t < 1.)
+                  {
+                    auto p = edge->GetPoint(t);
+                    auto dist = (p-p_old).Length();
+                    mesh.RestrictLocalH(p, dist);
+                    p_old = p;
+                  }
+              }
+          }
+
+        multithread.task = "Analyse Faces";
+        // restrict meshsize on faces
+        for(auto i : Range(faces))
+          {
+            multithread.percent = 100. * i/faces.Size();
+            const auto& face = faces[i];
+            face->RestrictH(mesh, mparam);
+          }
+
+        if(mparam.closeedgefac.has_value())
+          {
+            multithread.task = "Analyse close edges";
+            constexpr int sections = 100;
+            Array<Line> lines;
+            lines.SetAllocSize(sections*edges.Size());
+            BoxTree<3> searchtree(bounding_box.PMin(),
+                                  bounding_box.PMax());
+            for(const auto& edge : edges)
+              {
+                if(edge->GetLength() < eps)
+                  continue;
+                double t = 0.;
+                auto p_old = edge->GetPoint(t);
+                auto t_old = edge->GetTangent(t);
+                t_old.Normalize();
+                for(auto i : IntRange(1, sections+1))
+                  {
+                    t = double(i)/sections;
+                    auto p_new = edge->GetPoint(t);
+                    auto t_new = edge->GetTangent(t);
+                    t_new.Normalize();
+                    auto cosalpha = fabs(t_old * t_new);
+                    if((i == sections) || (cosalpha < 0.98480775301220805937)) // 10 degrees
+                      {
+                        auto index = lines.Append({p_old, p_new});
+                        searchtree.Insert(p_old, p_new, index);
+                        p_old = p_new;
+                        t_old = t_new;
+                      }
+                  }
+              }
+            Array<int> linenums;
+            for(auto i : Range(lines))
+              {
+                const auto& line = lines[i];
+                if(line.Length() < eps) continue;
+                multithread.percent = 100.*i/lines.Size();
+                Box<3> box;
+                box.Set(line.p0);
+                box.Add(line.p1);
+                // box.Increase(max2(mesh.GetH(line.p0), mesh.GetH(line.p1)));
+                box.Increase(line.Length());
+                double mindist = 1e99;
+                linenums.SetSize0();
+                searchtree.GetIntersecting(box.PMin(), box.PMax(),
+                                           linenums);
+                for(auto num : linenums)
+                  {
+                    if(i == num) continue;
+                    const auto & other = lines[num];
+                    if((line.p0 - other.p0).Length2() < eps ||
+                       (line.p0 - other.p1).Length2() < eps ||
+                       (line.p1 - other.p0).Length2() < eps ||
+                       (line.p1 - other.p1).Length2() < eps)
+                      continue;
+                    mindist = min2(mindist, line.Dist(other));
+                  }
+                if(mindist == 1e99) continue;
+                mindist /= *mparam.closeedgefac + 1e-10;
+                if(mindist < 1e-3 * bounding_box.Diam())
+                  {
+                    (*testout) << "extremely small local h: " << mindist
+                               << " --> setting to " << 1e-3 * bounding_box.Diam() << endl;
+                    (*testout) << "somewhere near " << line.p0 << " - " << line.p1 << endl
+;
+                    mindist = 1e-3 * bounding_box.Diam();
+                  }
+                mesh.RestrictLocalHLine(line.p0, line.p1, mindist);
+              }
+          }
+        multithread.task = savetask;
+      }
+
+    for(const auto& mspnt : mparam.meshsize_points)
+      mesh.RestrictLocalH(mspnt.pnt, mspnt.h, mspnt.layer);
+
+    mesh.LoadLocalMeshSize(mparam.meshsizefilename);
+  }
+
+  void GeometryEdge :: Divide(const MeshingParameters & mparam, const Mesh & mesh, Array<Point<3>> & points, Array<double> & params)
+  {
+    static Timer tdivedgesections("Divide edge sections");
+    static Timer tdivide("Divide Edges");
+    RegionTimer rt(tdivide);
+    // -------------------- DivideEdge -----------------
+    if(properties.partition)
+      {
+        points.SetSize(properties.partition->Size());
+        params.SetSize(properties.partition->Size()+2);
+        params[0] = 0.0;
+        params.Last() = 1.0;
+        for(auto i : Range(properties.partition->Size()))
+          {
+            params[i+1] = (*properties.partition)[i];
+            points[i] = GetPoint(params[i+1]);
+          }
+        return;
+      }
+
+    tdivedgesections.Start();
+    auto layer = properties.layer;
+    double safety = 0.5*(1.-mparam.grading);
+
+    double lam = 0.0;
+    Point<3> p = GetPoint(0.0);
+    auto old_p = p;
+    Array<double> hvalue, fine_params;
+    hvalue.Append(.0);
+
+    while (lam<1. && hvalue.Size() < 20000) {
+      fine_params.Append(lam);
+      auto h = mesh.GetH(old_p, layer);
+      auto tanlen = GetTangent(lam).Length();
+      auto step = tanlen > 0 ? safety * h/tanlen : 1.0-lam;
+      lam = min2(lam+step, 1.0);
+      p = GetPoint(lam);
+      for(int cnt = 0; (p-old_p).Length() > h && lam > fine_params.Last() && cnt < 30; cnt++)
+        {
+          step *= 0.5;
+          lam = min2(fine_params.Last()+step, 1.0);
+          p = GetPoint(lam);
+        }
+      hvalue.Append((hvalue.Size()==0 ? 0.0 : hvalue.Last()) + 1./h * (p-old_p).Length());
+      old_p = p;
+    }
+
+    fine_params.Append(1.0);
+
+    if(hvalue.Size()==20000 && lam<1.0)
+      cout << "Warning: Could not divide Edge" << endl;
+
+    tdivedgesections.Stop();
+
+    // auto n = hvalue.Size()-1;
+    int nsubedges = max2(1, int(floor(hvalue.Last()+0.5)));
+    points.SetSize(nsubedges-1);
+    params.SetSize(nsubedges+1);
+
+    int i1 = 0;
+    for(auto i : Range(1,nsubedges))
+    {
+      auto h_target = i*hvalue.Last()/nsubedges;
+      while(hvalue[i1]<h_target && i1<hvalue.Size())
+        i1++;
+
+      if(i1==hvalue.Size())
+      {
+        points.SetSize(i-1);
+        params.SetSize(i+1);
+        cout << "divide edge: local h too small" << endl;
+        break;
+      }
+
+      // interpolate lam between points
+      auto lam0 = fine_params[i1-1];
+      auto lam1 = fine_params[i1];
+      auto h0 = hvalue[i1-1];
+      auto h1 = hvalue[i1];
+
+      auto fac = (h_target-h0)/(h1-h0);
+      auto lam = lam0 + fac*(lam1-lam0);
+      params[i] = lam;
+      points[i-1] = MeshPoint(GetPoint(params[i]));
+    }
+
+    params[0] = 0.;
+    params[nsubedges] = 1.;
+
+    if(params[nsubedges] <= params[nsubedges-1])
+    {
+        cout << "CORRECTED" << endl;
+        points.SetSize (nsubedges-2);
+        params.SetSize (nsubedges);
+        params[nsubedges-1] = 1.;
+    }
+  }
+
+  void NetgenGeometry :: FindEdges(Mesh& mesh,
+                                   const MeshingParameters& mparam) const
+  {
+    static Timer t1("MeshEdges"); RegionTimer regt(t1);
+    const char* savetask = multithread.task;
+    multithread.task = "Mesh Edges";
+
+    PointTree tree( bounding_box );
+
+    auto & identifications = mesh.GetIdentifications();
+    auto hpmarks = ComputeHPRefinement();
+
+    Array<PointIndex> vert2meshpt(vertices.Size());
+    vert2meshpt = PointIndex::INVALID;
+
+    for(auto & vert : vertices)
+      {
+        auto pi = mesh.AddPoint(vert->GetPoint(), vert->properties.layer);
+        vert2meshpt[vert->nr] = pi;
+        mesh[pi].Singularity(hpmarks.vertex[vert->nr]);
+        mesh[pi].SetType(FIXEDPOINT);
+        
+        Element0d el(pi, VertexRegionIndex::FromNr1(pi.Nr1()));
+        el.name = vert->properties.GetName();
+        mesh.SetCD3Name(pi.Nr1(), el.name);
+        mesh.pointelements.Append (el);
+      }
+
+    for(auto & vert : vertices)
+        for(auto & ident : vert->identifications)
+            identifications.Add(vert2meshpt[ident.from->nr],
+                                vert2meshpt[ident.to->nr],
+                                ident.name,
+                                ident.type);
+
+    // size_t segnr = 0;
+    auto nedges = edges.Size();
+    Array<Array<PointIndex>> all_pnums(nedges);
+    Array<Array<double>> all_params(nedges);
+
+    // Build edge→face mapping: for each edge, store the first two faces that use it (1-based)
+    Array<int> edge_first_face(edges.Size());
+    edge_first_face = -1;
+    for (int k = 0; k < (int)faces.Size(); k++)
+        for (auto * edge_ptr : faces[k]->edges)
+          {
+            if (edge_first_face[edge_ptr->nr] < 0)
+                edge_first_face[edge_ptr->nr] = k + 1;
+          }
+
+    for (auto edgenr : Range(edges))
+    {
+        auto edge = edges[edgenr].get();
+        PointIndex startp, endp;
+        // throws if points are not found
+        startp = vert2meshpt[edge->GetStartVertex().nr];
+        endp = vert2meshpt[edge->GetEndVertex().nr];
+
+        // ignore collapsed edges
+        if(edge->IsDegenerated())
+          continue;
+
+        // ----------- Add Points to mesh and create segments -----
+        auto & pnums = all_pnums[edgenr];
+        auto & params = all_params[edgenr];
+        Array<Point<3>> edge_points;
+        Array<double> edge_params;
+
+        if(edge->primary == edge)
+        {
+            // check if start and end vertex are identified (if so, we only insert one segment and do z-refinement later)
+            bool is_identified_edge = false;
+            auto v0 = vertices[edge->GetStartVertex().nr].get();
+            auto v1 = vertices[edge->GetEndVertex().nr].get();
+            for(auto & ident : v0->identifications)
+            {
+                auto other = ident.from == v0 ? ident.to : ident.from;
+                if(other->nr == v1->nr && ident.type == Identifications::CLOSESURFACES)
+                {
+                    is_identified_edge = true;
+                    break;
+                }
+            }
+
+            if(is_identified_edge)
+            {
+                params.SetSize(2);
+                params[0] = 0.;
+                params[1] = 1.;
+            }
+            else
+            {
+                edge->Divide(mparam, mesh, edge_points, params);
+            }
+        }
+        else
+        {
+            auto nr_primary = edge->primary->nr;
+            auto & pnums_primary = all_pnums[nr_primary];
+            // auto & params_primary = all_params[nr_primary];
+            auto trafo = edge->primary_to_me;
+
+            auto np = pnums_primary.Size();
+            edge_points.SetSize(np-2);
+            edge_params.SetSize(np-2);
+            for(auto i : Range(np-2))
+            {
+                edge_points[i] = mesh[pnums_primary[i+1]];
+                if(trafo)
+                  edge_points[i] = (*trafo)(edge_points[i]);
+                EdgePointGeomInfo gi;
+                edge->ProjectPoint(edge_points[i], &gi);
+                edge_params[i] = gi.dist;
+            }
+
+            params.SetSize(edge_params.Size()+2);
+
+            for(auto i : Range(edge_params))
+                params[i+1] = edge_params[i];
+
+            if(edge_params.Size()>1)
+            {
+              // Just projecting (code below) does not work for closed edges (startp == endp)
+              // In this case, there are at least 2 inner points which we use to check edge orientation
+              bool reversed = edge_params[1] < edge_params[0];
+              if(reversed)
+              {
+                params[0] = 1.0;
+                params.Last() = 0.0;
+              }
+              else
+              {
+                params.Last() = 1.0;
+                params[0] = 0.0;
+              }
+            }
+            else
+            {
+              for(size_t i : std::vector{0UL, pnums_primary.Size()-1})
+              {
+                auto p_mapped = mesh[pnums_primary[i]];
+                if(trafo) p_mapped = (*trafo)(p_mapped);
+                EdgePointGeomInfo gi;
+                edge->ProjectPoint(p_mapped, &gi);
+                params[i] = gi.dist;
+              }
+            }
+        }
+
+        pnums.SetSize(edge_points.Size() + 2);
+
+        bool is_reversed = params.Last() < params[0];
+        pnums[0] = is_reversed ? endp : startp;
+        pnums.Last() = is_reversed ? startp : endp;
+
+
+        for(auto i : Range(edge_points))
+        {
+            auto pi = mesh.AddPoint(edge_points[i], edge->properties.layer);
+            if(edge->identifications.Size())
+              tree.Insert(mesh[pi], pi, edge->nr);
+            pnums[i+1] = pi;
+        }
+
+        // create edge descriptor for this geometric edge
+        EdgeRegion ed;
+        ed.SetEdgeNr(edgenr+1);
+        ed.SetName(edge->properties.GetName());
+        ed.SetSingEdgeLeft(hpmarks.edge_left[edgenr]);
+        ed.SetSingEdgeRight(hpmarks.edge_right[edgenr]);
+
+        // Populate surfnr/domin/domout from the faces array so that
+        // RebuildFDIndices() can reconstruct the index after load.
+        // (FaceDescriptors don't exist yet - they're created in MeshSurface.)
+        int fdi = (edgenr < edge_first_face.Size() && edge_first_face[edgenr] > 0)
+                  ? edge_first_face[edgenr] : edgenr + 1;
+        ed.SetSurfNr(0, edge->domin+1);
+        ed.SetSurfNr(1, edge->domout+1);
+        ed.SetDomainIn(edge->domin+1);
+        ed.SetDomainOut(edge->domout+1);
+        ed.SetIndex(FaceRegionIndex::FromNr1(fdi));
+        auto edsi = mesh.AddEdgeDescriptor(ed);
+
+        for(auto i : Range(pnums.Size()-1))
+        {
+          // segnr++;
+            Segment seg;
+            seg[0] = pnums[i];
+            seg[1] = pnums[i+1];
+            seg.SetIndex(edsi);
+            seg.EPGeomInfo(0).dist = params[i];
+            seg.EPGeomInfo(1).dist = params[i+1];
+            mesh.AddSegment(seg);
+        }
+        auto name = edge->properties.GetName();
+        mesh.GetEdgeDescriptor(edsi).SetName(name.empty() ? "default" : name);
+    }
+
+    for (auto & edge : edges)
+    {
+        // identify points on edge
+        for(auto & ident : edge->identifications)
+          if(ident.from == edge.get())
+          {
+            auto & pnums = all_pnums[edge->nr];
+            if(pnums.Size() < 2) continue; // degenerated edge
+            // start and end vertex are already identified
+            for(auto pi : pnums.Range(1, pnums.Size()-1))
+            {
+                Point<3> p_other = mesh[pi];
+                if(ident.trafo)
+                  p_other = (*ident.trafo)(mesh[pi]);
+                else
+                  static_cast<GeometryEdge*>(ident.to)->ProjectPoint(p_other, nullptr);
+                auto pi_other = tree.Find(p_other, ident.to->nr);
+                identifications.Add(pi, pi_other, ident.name, ident.type);
+            }
+          }
+    }
+    mesh.CalcSurfacesOfNode();
+    multithread.task = savetask;
+  }
+
+  bool NetgenGeometry :: MeshFace(Mesh& mesh, const MeshingParameters& mparam,
+                     int k, FlatArray<int, PointIndex> glob2loc) const
+  {
+    multithread.percent = 100. * k/faces.Size();
+    const auto& face = *faces[k];
+    auto bb = face.GetBoundingBox();
+    bb.Increase(bb.Diam()/10);
+    Meshing2 meshing(*this, mparam, bb);
+    glob2loc = 0;
+    int cntp = 0;
+
+    auto segments = face.GetBoundary(mesh);
+    for(auto& seg : segments)
+      {
+        for(auto j : Range(2))
+          {
+            auto pi = seg[j];
+            if(glob2loc[pi] == 0)
+              {
+                meshing.AddPoint(mesh[pi], pi);
+                cntp++;
+                glob2loc[pi] = cntp;
+              }
+          }
+      }
+    for(const auto& vert : GetFaceVertices(face))
+      {
+        PointIndex pi = PointIndex::FromNr0(vert->nr);
+        if(glob2loc[pi] == 0)
+          {
+            auto gi = face.Project(mesh[pi]);
+            MultiPointGeomInfo mgi;
+            mgi.AddPointGeomInfo(gi);
+            meshing.AddPoint(mesh[pi], pi, &mgi);
+            cntp++;
+            glob2loc[pi] = cntp;
+          }
+      }
+    for(auto & seg : segments)
+      {
+        PointGeomInfo gi0, gi1;
+        gi0.trignum = gi1.trignum = k+1;
+        gi0.u = seg.GeomInfo(0).u;
+        gi0.v = seg.GeomInfo(0).v;
+        gi1.u = seg.GeomInfo(1).u;
+        gi1.v = seg.GeomInfo(1).v;
+        meshing.AddBoundaryElement(seg[0], seg[1], gi0, gi1);
+      }
+
+    // TODO Set max area 2* area of face
+
+    auto noldsurfels = mesh.GetNSE();
+
+
+    static Timer t("GenerateMesh"); RegionTimer reg(t);
+    MESHING2_RESULT res = meshing.GenerateMesh(mesh, mparam, mparam.maxh, k+1, face.properties.layer);
+
+    for(SurfaceElementIndex sei : mesh.SurfaceElements().Range().Modify(noldsurfels, 0))
+      mesh[sei].SetIndex(FaceRegionIndex::FromNr0(k));
+    return res != MESHING2_OK;
+  }
+
+  // Splits the triangles of the primary face of dst whose vertices all lie
+  // on edges shared by both faces at their center: mapped onto dst they would
+  // give a triangle with the same vertices (faces identified with the
+  // identity, e.g. the two sides of a zero thickness wall).
+  static bool SplitTrigsOnSharedEdges (Mesh & mesh, const GeometryFace & dst)
+  {
+    const auto & src = dynamic_cast<const GeometryFace&>(*dst.primary);
+    Array<int, PointIndex> on_boundary(mesh.Points().Size());
+    on_boundary = 0;
+    for (auto & seg : src.GetBoundary(mesh))
+      for (auto pi : { seg[0], seg[1] })
+        on_boundary[pi] |= 1;
+    for (auto & seg : dst.GetBoundary(mesh))
+      for (auto pi : { seg[0], seg[1] })
+        on_boundary[pi] |= 2;
+
+    bool split = false;
+    for (auto sei : Range(mesh.SurfaceElements()))
+      {
+        Element2d el(mesh[sei]);
+        if (el.IsDeleted() || el.GetNP() != 3 || mesh.GetFaceDescriptor(el).SurfNr() != src.nr+1)
+          continue;
+        if (on_boundary[el[0]] != 3 || on_boundary[el[1]] != 3 || on_boundary[el[2]] != 3)
+          continue;
+
+        Point<3> p = Center (Point<3>(mesh[el[0]]), Point<3>(mesh[el[1]]), Point<3>(mesh[el[2]]));
+        PointGeomInfo gi = src.Project(p);
+        PointIndex pc = mesh.AddPoint (p, 1, SURFACEPOINT);
+        for (int i = 0; i < 3; i++)
+          {
+            Element2d part(el);
+            part[(i+2)%3] = pc;
+            part.GeomInfo()[(i+2)%3] = gi;
+            mesh.AddSurfaceElement (part);
+          }
+        mesh[sei].Delete();
+        split = true;
+      }
+    if (split)
+      PrintMessage (3, "split triangles with all vertices on edges shared with face ", dst.nr+1);
+    return split;
+  }
+
+  void NetgenGeometry :: MeshSurface(Mesh& mesh,
+                                     const MeshingParameters& mparam) const
+  {
+    static Timer t1("Surface Meshing"); RegionTimer regt(t1);
+    const char* savetask = multithread.task;
+    multithread.task = "Mesh Surface";
+    mesh.ClearFaceDescriptors();
+
+    for(auto k : Range(faces))
+    {
+        auto & face = *faces[k];
+        FaceRegion fd(k+1, face.domin+1, face.domout+1, k+1);
+        if(face.properties.col)
+          fd.SetSurfColour(*face.properties.col);
+        mesh.AddFaceDescriptor(fd);
+        mesh.SetBCName(k, face.properties.GetName());
+    }
+
+    int max_index = mesh.GetNFD();
+    for(const auto & sel : mesh.SurfaceElements())
+        max_index = max2(max_index, sel.GetIndex().Nr1());
+    while(mesh.GetNFD() < max_index)
+    {
+        FaceRegion fd(mesh.GetNFD()+1, 0, 0, -1);
+        mesh.AddFaceDescriptor(fd);
+    }
+
+    size_t n_failed_faces = 0;
+    Array<int, PointIndex> glob2loc(mesh.GetNP());
+    for(auto k : Range(faces))
+    {
+        auto & face = *faces[k];
+        if(face.primary == &face)
+        {
+            // check if this face connects two identified closesurfaces
+            // auto & idents = mesh.GetIdentifications();
+            std::set<int> relevant_edges;
+            auto segments = face.GetBoundary(mesh);
+            for(const auto &s : segments)
+                relevant_edges.insert(mesh.GetEdgeDescriptor(s.GetIndex()).EdgeNr()-1);
+
+            Array<bool, PointIndex> is_point_in_tree(mesh.Points().Size());
+            is_point_in_tree = false;
+            PointTree tree( bounding_box );
+            for(const auto &s : segments)
+                for(auto pi : s.PNums())
+                    if(!is_point_in_tree[pi])
+                    {
+                        tree.Insert(mesh[pi], pi, -1);
+                        is_point_in_tree[pi] = true;
+                    }
+
+            Array<int> mapped_edges(edges.Size());
+            constexpr int UNINITIALIZED = -2;
+            constexpr int NOT_MAPPED = -1;
+            mapped_edges = UNINITIALIZED;
+
+            optional<Transformation<3>> trafo;
+
+            if(face.IsConnectingCloseSurfaces())
+            {
+                Array<ArrayMem<int, 2>, PointIndex> p2seg(mesh.Points().Size());
+                for(int si : Range(segments))
+                {
+                    const auto & s = segments[si];
+                    p2seg[s[0]].Append(si);
+                    p2seg[s[1]].Append(si);
+                }
+
+                // the face might connect closesurfaces in more than one direction
+                // (e.g. thin box identified in y and z), generate connecting quads only for one of them
+                auto is_closesurface_ident = [&] (const ShapeIdentification & ident)
+                {
+                    return ident.type == Identifications::CLOSESURFACES &&
+                        relevant_edges.count(ident.from->nr) && relevant_edges.count(ident.to->nr);
+                };
+
+                auto same_trafo = [&] (const ShapeIdentification & a, const ShapeIdentification & b)
+                {
+                    if(!a.trafo || !b.trafo)
+                        return a.name == b.name;
+                    Point<3> p0 = bounding_box.PMin();
+                    double d = bounding_box.Diam();
+                    for(auto p : { p0, p0 + Vec<3>(d,0,0), p0 + Vec<3>(0,d,0), p0 + Vec<3>(0,0,d) })
+                        if(Dist((*a.trafo)(p), (*b.trafo)(p)) > 1e-8*d)
+                            return false;
+                    return true;
+                };
+
+                auto is_mapped = [&] (int edgenr, const ShapeIdentification & dir)
+                {
+                    for(auto & ident : edges[edgenr]->identifications)
+                        if(is_closesurface_ident(ident) && same_trafo(ident, dir))
+                            return true;
+                    return false;
+                };
+
+                Array<int> nsegs_on_edge(edges.Size());
+                nsegs_on_edge = 0;
+                for(const auto & s : segments)
+                    nsegs_on_edge[mesh.GetEdgeDescriptor(s.GetIndex()).EdgeNr()-1]++;
+
+                Array<const ShapeIdentification*> candidates;
+                for(auto edgenr : relevant_edges)
+                    for(auto & ident : edges[edgenr]->identifications)
+                        if(is_closesurface_ident(ident) && ident.from->nr == edgenr)
+                            candidates.Append(&ident);
+
+                // prefer a direction where all edges not mapped in this direction have a single segment,
+                // otherwise the connecting quads are not conforming
+                const ShapeIdentification * face_ident = candidates.Size() ? candidates[0] : nullptr;
+                for(auto cand : candidates)
+                {
+                    bool conforming = true;
+                    for(auto edgenr : relevant_edges)
+                        if(nsegs_on_edge[edgenr] > 1 && !is_mapped(edgenr, *cand))
+                            conforming = false;
+                    if(conforming)
+                    {
+                        face_ident = cand;
+                        break;
+                    }
+                }
+
+                for(const auto & s : segments)
+                {
+                    auto edgenr = mesh.GetEdgeDescriptor(s.GetIndex()).EdgeNr()-1;
+                    auto & edge = *edges[edgenr];
+                    // ShapeIdentification *edge_mapping;
+
+                    // have edgenr first time, search for closesurface identification
+
+                    if(mapped_edges[edgenr] == UNINITIALIZED)
+                    {
+                        mapped_edges[edgenr] = NOT_MAPPED;
+                        for(auto & edge_ident : edge.identifications)
+                        {
+                            if(edge_ident.type == Identifications::CLOSESURFACES &&
+                                    edge_ident.from->nr == edgenr &&
+                                    relevant_edges.count(edge_ident.to->nr) > 0 &&
+                                    (!face_ident || same_trafo(edge_ident, *face_ident))
+                              )
+                            {
+                                trafo = edge_ident.trafo;
+                                mapped_edges[edgenr] = edge_ident.to->nr;
+                                break;
+                            }
+                        }
+                    }
+
+                    // this edge has a closesurface mapping to another -> make connecting quad
+                    if(mapped_edges[edgenr] != NOT_MAPPED)
+                    {
+                        Element2d sel(4);
+                        sel[0] = s[0];
+                        sel[1] = s[1];
+                        auto gis = sel.GeomInfo();
+                        for(auto i : Range(2))
+                        {
+                            gis[i].u = s.GeomInfo(i).u;
+                            gis[i].v = s.GeomInfo(i).v;
+                        }
+
+                        Point<3> p2 = mesh[s[1]];
+                        Point<3> p3 = mesh[s[0]];
+                        if(trafo)
+                        {
+                          p2 = (*trafo)(p2);
+                          p3 = (*trafo)(p3);
+                        }
+                        else 
+                        {
+                          edges[mapped_edges[edgenr]]->ProjectPoint(p2, nullptr);
+                          edges[mapped_edges[edgenr]]->ProjectPoint(p3, nullptr);
+                        }
+                        sel[2] = tree.Find(p2, -1);
+                        sel[3] = tree.Find(p3, -1);
+
+                        // find mapped segment to set PointGeomInfo correctly
+                        Segment s_other;
+                        for(auto si_other : p2seg[sel[2]])
+                        {
+                            s_other = segments[si_other];
+                            if(s_other[0] == sel[2] && s_other[1] == sel[3])
+                                break;
+                            if(s_other[0] == sel[3] && s_other[1] == sel[2])
+                                break;
+                        }
+                        for(auto i : Range(2))
+                        {
+                            auto i_other = sel[i+2] == s_other[i] ? i : 1-i;
+                            gis[i+2].u = s_other.GeomInfo(i_other).u;
+                            gis[i+2].v = s_other.GeomInfo(i_other).v;
+                        }
+
+                        sel.SetIndex(FaceRegionIndex::FromNr0(face.nr));
+                        mesh.AddSurfaceElement(sel);
+                    }
+                }
+            }
+            else
+                if(MeshFace(mesh, mparam, k, glob2loc))
+                    n_failed_faces++;
+        }
+    }
+
+    if(n_failed_faces) 
+    {
+        cout << "WARNING! NOT ALL FACES HAVE BEEN MESHED" << endl;
+        cout << "SURFACE MESHING ERROR OCCURRED IN " << n_failed_faces << " FACES:" << endl;
+        return;
+    }
+
+    if (mparam.perfstepsend >= MESHCONST_OPTSURFACE)
+    {
+      mesh.CalcSurfacesOfNode();
+      OptimizeSurface(mesh, mparam);
+    }
+
+    bool split = false;
+    for(auto & face : faces)
+        if(face->primary != face.get())
+            split |= SplitTrigsOnSharedEdges(mesh, *face);
+    if(split)
+      {
+        mesh.Compress();
+        mesh.CalcSurfacesOfNode();
+      }
+
+    bool have_identifications = false;
+    std::map<tuple<PointIndex, int>, PointIndex> mapto;
+    for(auto & face : faces)
+        if(face->primary != face.get())
+        {
+            have_identifications = true;
+            MapSurfaceMesh(mesh, *face, mapto);
+        }
+
+    // identify points on faces
+    if(have_identifications)
+    {
+        mesh.CalcSurfacesOfNode();
+        BitArray is_identified_face(faces.Size());
+        is_identified_face = false;
+        for(auto & face : faces)
+            for(auto & ident : face->identifications)
+            {
+                is_identified_face.SetBit(ident.from->nr);
+                is_identified_face.SetBit(ident.to->nr);
+            }
+
+        PointTree tree( bounding_box );
+        Array<int, PointIndex> pi_to_face(mesh.GetNP());
+        pi_to_face = -1;
+        Array<SurfaceElementIndex> si_of_face;
+        Array<Array<PointIndex>> pi_of_face(faces.Size());
+        for(auto & face : faces)
+            if(is_identified_face[face->nr])
+            {
+                mesh.GetSurfaceElementsOfFace(face->nr+1, si_of_face);
+                for(auto si : si_of_face)
+                    for(auto pi : mesh[si].PNums())
+                    {
+                        if(mesh[pi].Type() == SURFACEPOINT && pi_to_face[pi]==-1)
+                        {
+                            pi_to_face[pi] = face->nr;
+                            tree.Insert(mesh[pi], pi, -1);
+                            pi_of_face[face->nr].Append(pi);
+                        }
+                    }
+            }
+
+        auto & mesh_ident = mesh.GetIdentifications();
+        for(auto & face : faces)
+            for(auto & ident : face->identifications)
+            {
+                if(ident.from == face.get())
+                    for(auto pi : pi_of_face[face->nr])
+                    {
+                        auto pi_primary = ident.from->primary->nr == ident.from->nr ? pi : mapto[{pi, ident.to->primary->nr}];
+                        auto pi_other = ident.to->primary->nr == ident.to->nr ? pi_primary : mapto[{pi_primary, ident.to->nr}];
+                        mesh_ident.Add(pi, pi_other, ident.name, ident.type);
+                    }
+            }
+    }
+
+    mesh.CalcSurfacesOfNode();
+    multithread.task = savetask;
+  }
+
+  void NetgenGeometry :: MapSurfaceMesh( Mesh & mesh, const GeometryFace & dst, std::map<tuple<PointIndex, int>, PointIndex> & mapto ) const
+  {
+    static Timer timer("MapSurfaceMesh");
+    RegionTimer rt(timer);
+
+    const auto & src = dynamic_cast<const GeometryFace&>(*dst.primary);
+    auto trafo = dst.primary_to_me;
+
+    PrintMessage(2, "Map face ", src.nr+1, " -> ", dst.nr+1);
+
+    // point map from src to dst
+    auto np = mesh.Points().Size();
+    Array<PointIndex, PointIndex> pmap(np);
+    pmap = PointIndex::INVALID;
+    BitArray is_double_edge_point(np);
+    is_double_edge_point.Clear();
+
+    // first map points on edges (mapped points already in mesh, use search tree)
+    Array<bool, PointIndex> is_point_in_tree(mesh.Points().Size());
+    is_point_in_tree = false;
+    PointTree tree( bounding_box );
+    for (Segment & seg : src.GetBoundary(mesh))
+        for(auto i : Range(2))
+          {
+            auto pi = seg[i];
+            if(!is_point_in_tree[pi])
+            {
+              auto p = mesh[pi];
+              if(trafo)
+                p = (*trafo)(p);
+              else
+                for(auto& edge: dst.edges)
+                  if (edge->primary->nr == mesh.GetEdgeDescriptor(seg.GetIndex()).EdgeNr()-1)
+                    {
+                      if (mesh[pi].Type() == FIXEDPOINT) {
+                        if((edge->GetStartVertex().GetPoint() - p).Length2() >\
+                           (edge->GetEndVertex().GetPoint() - p).Length2())
+                          p = edge->GetEndVertex().GetPoint();
+                        else
+                          p = edge->GetStartVertex().GetPoint();
+                      }
+                      else
+                        edge->ProjectPoint(p, nullptr);
+                    }
+              tree.Insert(p, pi, -1);
+              is_point_in_tree[pi] = true;
+            }
+          }
+
+    Array<ArrayMem<tuple<double,double>, 2>, PointIndex> uv_values(np);
+    for (Segment & seg : dst.GetBoundary(mesh))
+    {
+        for(auto i : Range(2))
+          {
+            auto pi = seg[i];
+            if(!pmap[pi].IsValid())
+              pmap[tree.Find(mesh[pi], -1)] = pi;
+
+            // store uv values (might be different values for same point in case of internal edges)
+            double u = seg.GeomInfo(i).u;
+            double v = seg.GeomInfo(i).v;
+            auto & vals = uv_values[pi];
+            bool found = false;
+            for(const auto & [u1,v1] : vals)
+                if((u-u1)*(u-u1)+(v-v1)*(v-v1) < 1e-7)
+                    found = true;
+            if(!found)
+                vals.Append({u,v});
+          }
+    }
+
+    xbool do_invert = maybe;
+    if(!trafo) do_invert = true;
+
+    // now insert mapped surface elements
+    for(auto sei : mesh.SurfaceElements().Range())
+      {
+        auto sel = mesh[sei];
+        if(mesh.GetFaceDescriptor(sel).SurfNr() != src.nr+1)
+          continue;
+
+        Element2d sel_new (sel);
+        sel_new.SetIndex(FaceRegionIndex::FromNr0(dst.nr));
+        for(auto i : Range(sel.PNums()))
+          {
+            auto pi = sel[i];
+            if(!pmap[pi].IsValid())
+              {
+                auto p = mesh[pi];
+                if(trafo)
+                  p = (*trafo)(p);
+                else
+                  dst.Project(p);
+                pmap[pi] = mesh.AddPoint(p, 1, SURFACEPOINT);
+              }
+              sel_new[i] = pmap[pi];
+              mapto[{pi, dst.nr}] = pmap[pi];
+              mapto[{pmap[pi], src.nr}] = pi;
+          }
+        if(do_invert.IsMaybe())
+        {
+            auto n_src = src.GetNormal(mesh[sel[0]]);
+            auto n_dist = dst.GetNormal(mesh[sel_new[0]]);
+            Mat<3> normal_matrix;
+            CalcInverse(Trans(trafo->GetMatrix()), normal_matrix);
+            do_invert = (normal_matrix * n_src) * n_dist < 0.0;
+        }
+        if(do_invert.IsTrue())
+            sel_new.Invert();
+
+        for(auto i : Range(sel.PNums()))
+        {
+            auto pi = sel_new[i];
+            if(uv_values.Range().Next() <= pi)
+            {
+                // new point (inner surface point)
+                PointGeomInfo gi;
+                dst.CalcPointGeomInfo(mesh[sel_new[i]], gi);
+                sel_new.GeomInfo()[i] = gi;
+                continue;
+            }
+
+            const auto & uvs = uv_values[pi];
+            if(uvs.Size() == 1)
+            {
+                // appears only once -> take uv values from edgepointgeominfo
+                const auto & [u,v] = uvs[0];
+                PointGeomInfo gi;
+                gi.u = u;
+                gi.v = v;
+                sel_new.GeomInfo()[i] = gi;
+            }
+            else if(uvs.Size() > 1)
+            {
+                // multiple uv pairs -> project to close point and select closest uv pair
+                double eps = 1e-3;
+                auto p = Point<3>((1.0-eps)*Vec<3>(mesh[sel_new.PNumMod(i+1)]) +
+                                      eps/2*Vec<3>(mesh[sel_new.PNumMod(i+2)]) +
+                                      eps/2*Vec<3>(mesh[sel_new.PNumMod(i+3)]));
+                PointGeomInfo gi_p, gi;
+                dst.CalcPointGeomInfo(p, gi_p);
+                gi.trignum = gi_p.trignum;
+                double min_dist = numeric_limits<double>::max();
+                for(const auto & [u,v] : uvs)
+                {
+                    double dist = (gi_p.u-u)*(gi_p.u-u) + (gi_p.v-v)*(gi_p.v-v);
+                    if(dist < min_dist)
+                    {
+                        min_dist = dist;
+                        gi.u = u;
+                        gi.v = v;
+                    }
+                }
+                sel_new.GeomInfo()[i] = gi;
+            }
+            else
+                throw Exception(string(__FILE__) + ":"+ToString(__LINE__) + " shouldn't come here");
+          }
+          mesh.AddSurfaceElement(sel_new);
+      }
+  }
+
+  void NetgenGeometry :: OptimizeSurface(Mesh& mesh, const MeshingParameters& mparam) const
+  {
+    const auto savetask = multithread.task;
+    multithread.task = "Optimizing surface";
+
+    static Timer timer_opt2d("Optimization 2D");
+    RegionTimer reg(timer_opt2d);
+    auto meshopt = MeshOptimize2d(mesh);
+    for(auto i : Range(mparam.optsteps2d))
+    for(auto fi : mesh.Regions<2>().Range())
+      {
+        PrintMessage(3, "Optimization step ", i);
+        meshopt.SetFaceIndex(fi);
+        meshopt.SetMetricWeight (mparam.elsizeweight);
+        if (double maxbend = BentEdgeAngle(mparam); maxbend > 0)
+          meshopt.SetMaxBend (maxbend);
+        int innerstep = 0;
+        for(auto optstep : mparam.optimize2d)
+          {
+            multithread.percent = 100. * (double(innerstep++)/mparam.optimize2d.size() + i)/mparam.optsteps2d;
+            switch(optstep)
+              {
+              case 's':
+                meshopt.EdgeSwapping(0);
+                break;
+              case 'S':
+                meshopt.EdgeSwapping(1);
+                break;
+              case 'm':
+                meshopt.ImproveMesh(mparam);
+                break;
+              case 'c':
+                meshopt.CombineImprove();
+                break;
+              }
+          }
+      }
+    mesh.CalcSurfacesOfNode();
+    mesh.Compress();
+    multithread.task = savetask;
+  }
+
+  void NetgenGeometry :: SplitBentEdges(Mesh& mesh, const MeshingParameters& mparam, int first) const
+  {
+    const double maxturn = BentEdgeAngle(mparam);
+    if (maxturn <= 0 || faces.Size() == 0) return;
+    static Timer t("SplitBentEdges"); RegionTimer reg(t);
+
+    auto face_of = [&] (const auto & el) -> const GeometryFace *
+      {
+        int nr = el.GetIndex().Nr0();
+        if (nr < 0 || nr >= faces.Size()) return nullptr;
+        auto & f = *faces[nr];
+        if (f.primary != &f || f.identifications.Size()) return nullptr;
+        return &f;
+      };
+    using Key = tuple<int, PointIndex, PointIndex>;
+    auto key = [] (int f, PointIndex a, PointIndex b) { return a < b ? Key(f,a,b) : Key(f,b,a); };
+    struct Mark { PointIndex mid; PointGeomInfo gi; Point<3> p; int layer; };
+    std::set<Key> straight;
+    // geometry edges (incl. seams) are not changed anymore
+    std::set<std::pair<PointIndex,PointIndex>> segedges;
+    for (const auto & seg : mesh.LineSegments())
+      segedges.insert (seg[0] < seg[1] ? std::pair(seg[0], seg[1]) : std::pair(seg[1], seg[0]));
+    size_t nsplit = 0;
+
+    for (int round = 0; round < 8; round++)
+      {
+        std::map<Key, ArrayMem<PointIndex,2>> opposite;
+        for (SurfaceElementIndex sei : mesh.SurfaceElements().Range().Modify(first, 0))
+          {
+            const auto & el = mesh[sei];
+            if (el.IsDeleted() || el.GetType() != TRIG || !face_of(el)) continue;
+            for (int i = 0; i < 3; i++)
+              opposite[key(el.GetIndex().Nr0(), el[i], el[(i+1)%3])].Append (el[(i+2)%3]);
+          }
+
+        std::map<Key, Mark> marked;
+        for (SurfaceElementIndex sei : mesh.SurfaceElements().Range().Modify(first, 0))
+          {
+            const auto & el = mesh[sei];
+            if (el.IsDeleted() || el.GetType() != TRIG) continue;
+            auto gface = face_of(el);
+            if (!gface) continue;
+            for (int i = 0; i < 3; i++)
+              {
+                int j = (i+1)%3;
+                auto e = key(el.GetIndex().Nr0(), el[i], el[j]);
+                if (opposite[e].Size() != 2 || marked.count(e) || straight.count(e)) continue;
+                if (segedges.count (std::pair(get<1>(e), get<2>(e)))) continue;
+                PointGeomInfo g1 = el.GeomInfo()[i], g2 = el.GeomInfo()[j];
+                gface->AlignGeomInfo (g1, g2);
+                PointGeomInfo gm = g1;
+                gm.u = 0.5 * (g1.u + g2.u);
+                gm.v = 0.5 * (g1.v + g2.v);
+                Point<3> pm = gface->GetPoint (gm);
+                Vec<3> n1 = gface->GetNormal (mesh[el[i]], &g1).Normalize();
+                Vec<3> n2 = gface->GetNormal (mesh[el[j]], &g2).Normalize();
+                Vec<3> nm = gface->GetNormal (pm, &gm).Normalize();
+                double turn = acos (max (-1.0, min (1.0, n1*nm))) + acos (max (-1.0, min (1.0, nm*n2)));
+                if (!(turn >= maxturn)) { straight.insert(e); continue; }
+                gm.trignum = el.GetIndex().Nr1();
+                marked[e] = { PointIndex::INVALID, gm, pm, mesh[el[i]].GetLayer() };
+              }
+          }
+        if (marked.empty()) break;
+
+        // the midpoint on the surface must not poke through other surface elements
+        Box<3> region(Box<3>::EMPTY_BOX);
+        for (auto & [e, mk] : marked)
+          {
+            region.Add (mk.p);
+            region.Add (mesh[get<1>(e)]);
+            region.Add (mesh[get<2>(e)]);
+            for (auto c : opposite[e]) region.Add (mesh[c]);
+          }
+        region.Increase (1e-3 * region.Diam());
+        BoxTree<3, SurfaceElementIndex> setree(region);
+        for (SurfaceElementIndex sei : mesh.SurfaceElements().Range())
+          {
+            const auto & el = mesh[sei];
+            if (el.IsDeleted() || el.GetType() != TRIG) continue;
+            Box<3> box(mesh[el[0]], mesh[el[1]]);
+            box.Add (mesh[el[2]]);
+            if (box.Intersect (region))
+              setree.Insert (box, sei);
+          }
+        for (auto it = marked.begin(); it != marked.end(); )
+          {
+            auto & [e, mk] = *it;
+            bool overlap = false;
+            for (auto c : opposite[e])
+              for (auto [a, b] : { std::pair(get<1>(e), c), std::pair(get<2>(e), c) })
+                {
+                  const Point<3> * tri1[3] = { &mk.p, &mesh[a], &mesh[b] };
+                  Box<3> box(mk.p, mesh[a]);
+                  box.Add (mesh[b]);
+                  setree.GetFirstIntersecting (box.PMin(), box.PMax(), [&] (SurfaceElementIndex sej)
+                    {
+                      const auto & el2 = mesh[sej];
+                      const Point<3> * tri2[3] = { &mesh[el2[0]], &mesh[el2[1]], &mesh[el2[2]] };
+                      overlap = overlap || IntersectTriangleTriangle (tri1, tri2);
+                      return overlap;
+                    });
+                }
+            if (overlap)
+              {
+                straight.insert (e);
+                it = marked.erase (it);
+              }
+            else
+              {
+                mk.mid = mesh.AddPoint (mk.p, mk.layer, SURFACEPOINT);
+                ++it;
+              }
+          }
+        if (marked.empty()) break;
+
+        Array<SurfaceElementIndex> els;
+        for (SurfaceElementIndex sei : mesh.SurfaceElements().Range().Modify(first, 0))
+          els.Append (sei);
+        for (auto sei : els)
+          {
+            Element2d el (mesh[sei]);
+            if (el.IsDeleted() || el.GetType() != TRIG || !face_of(el)) continue;
+            int fnr = el.GetIndex().Nr0();
+            PointIndex v[3] = { el[0], el[1], el[2] };
+            PointGeomInfo g[3] = { el.GeomInfo()[0], el.GeomInfo()[1], el.GeomInfo()[2] };
+            // m[i]: midpoint of the edge (v[i], v[i+1])
+            bool has[3]; PointIndex m[3]; PointGeomInfo gm[3]; int nm = 0;
+            for (int i = 0; i < 3; i++)
+              {
+                auto it = marked.find (key(fnr, v[i], v[(i+1)%3]));
+                has[i] = it != marked.end();
+                if (has[i]) { m[i] = it->second.mid; gm[i] = it->second.gi; nm++; }
+              }
+            if (nm == 0) continue;
+
+            struct Tri { PointIndex p[3]; PointGeomInfo g[3]; };
+            ArrayMem<Tri,4> kids;
+            auto add = [&] (PointIndex a, PointGeomInfo ga, PointIndex b, PointGeomInfo gb, PointIndex c, PointGeomInfo gc)
+              { kids.Append (Tri { {a, b, c}, {ga, gb, gc} }); };
+            if (nm == 3)
+              {
+                add (v[0], g[0], m[0], gm[0], m[2], gm[2]);
+                add (v[1], g[1], m[1], gm[1], m[0], gm[0]);
+                add (v[2], g[2], m[2], gm[2], m[1], gm[1]);
+                add (m[0], gm[0], m[1], gm[1], m[2], gm[2]);
+              }
+            else if (nm == 1)
+              {
+                int i = has[0] ? 0 : (has[1] ? 1 : 2);
+                int j = (i+1)%3, l = (i+2)%3;
+                add (v[i], g[i], m[i], gm[i], v[l], g[l]);
+                add (m[i], gm[i], v[j], g[j], v[l], g[l]);
+              }
+            else
+              {
+                // marked edges i and j = i+1 share the vertex v[j]
+                int i = (!has[0]) ? 1 : ((!has[1]) ? 2 : 0);
+                int j = (i+1)%3, l = (i+2)%3;
+                add (m[i], gm[i], v[j], g[j], m[j], gm[j]);
+                add (v[i], g[i], m[i], gm[i], v[l], g[l]);
+                add (m[i], gm[i], m[j], gm[j], v[l], g[l]);
+              }
+
+            // the element keeps its place (and its link in the per-face
+            // element list), only its corners change
+            auto ref = mesh[sei];
+            for (int q = 0; q < 3; q++)
+              {
+                ref[q] = kids[0].p[q];
+                ref.GeomInfo()[q] = kids[0].g[q];
+              }
+            for (int t = 1; t < kids.Size(); t++)
+              {
+                Element2d nel(TRIG);
+                nel.SetIndex (el.GetIndex());
+                for (int q = 0; q < 3; q++)
+                  {
+                    nel[q] = kids[t].p[q];
+                    nel.GeomInfo()[q] = kids[t].g[q];
+                  }
+                mesh.AddSurfaceElement (nel);
+              }
+          }
+        nsplit += marked.size();
+      }
+    if (nsplit)
+      {
+        PrintMessage (3, nsplit, " bent edges split");
+        mesh.CalcSurfacesOfNode();
+      }
+  }
+
+  void NetgenGeometry :: FinalizeMesh(Mesh& mesh) const
+  {
+      for (int i = 0; i < std::min(solids.Size(), (size_t)mesh.GetNDomains()); i++)
+        if (auto name = solids[i]->properties.name)
+          mesh.SetMaterial (i+1, *name);
+
+    mesh.OrderElements();
+  }
+  
+  shared_ptr<NetgenGeometry> GeometryRegisterArray :: LoadFromMeshFile (istream & ist) const
+  {
+    if (!ist.good())
+        return nullptr;
+
+    string token;
+    ist >> token;
+    if(token == "TextOutArchive")
+    {
+        NetgenGeometry *geo = nullptr;
+        size_t string_length;
+        ist >> string_length;
+        string buffer(string_length+1, '\0');
+        ist.read(&buffer[0], string_length);
+        auto ss = make_shared<stringstream>(buffer);
+        TextInArchive in(ss);
+        in & geo;
+
+        return shared_ptr<NetgenGeometry>(geo);
+    }
+    for (int i = 0; i < Size(); i++)
+      {
+        NetgenGeometry * hgeom = (*this)[i]->LoadFromMeshFile (ist, token);
+        if (hgeom)
+          return shared_ptr<NetgenGeometry>(hgeom);
+      }
+    return nullptr;
+  }
+
+
+
+  
+  int NetgenGeometry :: GenerateMesh (shared_ptr<Mesh> & mesh, MeshingParameters & mp)
+  {
+    multithread.percent = 0;
+
+    // copy so that we don't change them outside
+    MeshingParameters mparam = mp;
+    if(restricted_h.Size())
+      for(const auto& [pnt, maxh] : restricted_h)
+        mparam.meshsize_points.Append({pnt, maxh});
+
+    if(mparam.perfstepsstart <= MESHCONST_ANALYSE)
+      {
+        if(!mesh)
+          mesh = make_shared<Mesh>();
+        mesh->geomtype = GetGeomType();
+        Analyse(*mesh, mparam);
+      }
+
+    if(multithread.terminate || mparam.perfstepsend <= MESHCONST_ANALYSE)
+      return 0;
+
+    if(mparam.perfstepsstart <= MESHCONST_MESHEDGES)
+      FindEdges(*mesh, mparam);
+
+    if(multithread.terminate || mparam.perfstepsend <= MESHCONST_MESHEDGES)
+      return 0;
+
+    if(dimension == 1)
+      {
+        FinalizeMesh(*mesh);
+        mesh->SetDimension(1);
+        return 0;
+      }
+
+    Array<BoundaryLayer2dInfo> bl_infos;
+    if (mparam.perfstepsstart <= MESHCONST_MESHSURFACE)
+      {
+        if(dimension == 2)
+          bl_infos = InsertBoundaryLayers2d(*mesh, mparam);
+        MeshSurface(*mesh, mparam);
+        if(dimension == 2)
+          {
+            FinalizeBoundaryLayers2d(*mesh, bl_infos);
+            mesh->PreviewResync();
+          }
+      }
+
+    if (multithread.terminate || mparam.perfstepsend <= MESHCONST_OPTSURFACE)
+      return 0;
+
+    if(dimension == 2)
+    {
+        FinalizeMesh(*mesh);
+        mesh->SetDimension(2);
+        return 0;
+    }
+
+    if(mparam.perfstepsstart <= MESHCONST_MESHVOLUME)
+      {
+        multithread.task = "Volume meshing";
+
+        MESHING3_RESULT res = MeshVolume (mparam, *mesh);
+
+        if (res != MESHING3_OK) return 1;
+        if (multithread.terminate) return 0;
+
+        MeshQuality3d (*mesh);
+      }
+
+    if (multithread.terminate || mparam.perfstepsend <= MESHCONST_MESHVOLUME)
+      return 0;
+
+
+    if (mparam.perfstepsstart <= MESHCONST_OPTVOLUME)
+      {
+        multithread.task = "Volume optimization";
+
+        OptimizeVolume (mparam, *mesh);
+        if (multithread.terminate) return 0;
+      }
+    FinalizeMesh(*mesh);
+    return 0;
+  }
+
+  void NetgenGeometry :: Save (const filesystem::path & filename) const
+  {
+    throw NgException("Cannot save geometry - no geometry available");
+  }
+
+  static RegisterClassForArchive<NetgenGeometry> regnggeo;
+}

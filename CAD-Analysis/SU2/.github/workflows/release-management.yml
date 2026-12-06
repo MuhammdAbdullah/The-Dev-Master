@@ -1,0 +1,119 @@
+name: Release Management
+
+on:
+  push:
+    branches:
+      - develop
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-management-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build SU2 (${{ matrix.os_bin }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os_bin:
+          - macos64
+          - macos64-mpi
+          - linux64-omp
+          - linux64-mpi
+          - win64-omp
+          - win64-mpi
+        include:
+          - os_bin: win64-omp
+            flags: '-Dcpu-arch=haswell -Dwith-omp=true -Dwith-mpi=disabled --cross-file=/hostfiles/hostfile_windows'
+          - os_bin: win64-mpi
+            flags: '-Dcpu-arch=haswell -Dcustom-mpi=true --cross-file=/hostfiles/hostfile_windows_mpi'
+          - os_bin: macos64
+            flags: '-Dcpu-arch= -Dwith-mpi=disabled --cross-file=/hostfiles/hostfile_darwin'
+          - os_bin: macos64-mpi
+            flags: '-Dcpu-arch= -Dcustom-mpi=true --cross-file=/hostfiles/hostfile_darwin_mpi'
+          - os_bin: linux64-omp
+            flags: '-Dcpu-arch=haswell -Dwith-omp=true -Dwith-mpi=disabled -Dstatic-cgns-deps=true --cross-file=/hostfiles/hostfile_linux'
+          - os_bin: linux64-mpi
+            flags: '-Dcpu-arch=haswell -Dcustom-mpi=true --cross-file=/hostfiles/hostfile_linux_mpi'
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Cache Object Files
+        uses: actions/cache@v4
+        with:
+          path: ccache
+          key: ${{ matrix.os_bin }}-${{ github.sha }}
+          restore-keys: |
+            ${{ matrix.os_bin }}-
+
+      - name: Build
+        uses: docker://ghcr.io/su2code/su2/build-su2-cross:260405-0054
+        with:
+          args: -b ${{ github.sha }} -f "${{ matrix.flags }}"
+
+      - name: Create Archive
+        run: |
+          cd install
+          zip -r ../${{ matrix.os_bin }}.zip bin/*
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.os_bin }}
+          path: ${{ matrix.os_bin }}.zip
+
+      - name: Update Release Draft
+        id: release_drafter
+        uses: release-drafter/release-drafter@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release:
+    name: Update Draft Release
+    runs-on: ubuntu-latest
+    needs: build
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download All Build Artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: release-assets
+
+      - name: Flatten Artifact Directory
+        run: |
+          find release-assets -name "*.zip" -exec mv {} . \;
+
+      - name: Update Release Draft
+        id: release_drafter
+        uses: release-drafter/release-drafter@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Release Assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.release_drafter.outputs.tag_name }}
+        run: |
+          set -e
+
+          for file in *.zip; do
+
+            asset_name="SU2-${TAG_NAME}-${file}"
+
+            echo "Uploading $asset_name"
+
+            gh release upload "$TAG_NAME" \
+              "$file#$asset_name" \
+              --clobber
+
+          done

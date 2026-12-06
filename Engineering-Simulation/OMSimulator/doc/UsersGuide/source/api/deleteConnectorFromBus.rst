@@ -1,0 +1,23 @@
+#CAPTION#
+deleteConnectorFromBus
+----------------------
+
+Deletes a connector from a given bus.
+#END#
+
+#CAPI#
+.. code-block:: c
+
+  oms_status_enu_t oms_deleteConnectorFromBus(const char* busCref, const char* connectorCref);
+
+#END#
+
+#OMC#
+.. code-block:: modelica
+
+  status := oms_deleteConnectorFromBus(busCref, connectorCref);
+
+#END#
+
+#DESCRIPTION#
+#END#

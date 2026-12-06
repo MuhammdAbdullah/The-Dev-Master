@@ -1,0 +1,26 @@
+# Copyright © SixtyFPS GmbH <info@slint.dev>
+# SPDX-License-Identifier: MIT
+
+# Workspace for the Slint demos.
+#
+# Separate from the repository root so editing the library crates does not
+# pull all demos into rust-analyzer / cargo. Shares the repository `target/`
+# directory (see `.cargo/config.toml`) and uses the same `[profile]` settings
+# as the root workspace so common library artifacts are reused.
+[workspace]
+members = [
+  'analogclock/rust',
+  'energy-monitor',
+  'food-processor/rust',
+  'home-automation/rust',
+  'launcher',
+  'printerdemo/rust',
+  'printerdemo_mcu',
+  'usecases/rust',
+  'weather-demo',
+]
+
+resolver = "3"
+
+[workspace.package]
+edition = "2024"

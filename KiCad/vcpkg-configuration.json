@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg-configuration.schema.json",
+  "default-registry": {
+    "kind": "git",
+    "repository": "https://github.com/microsoft/vcpkg",
+    "baseline": "15b12b99a227d51e21c86dffd40385439eac87a0"
+  },
+  "registries": [
+    {
+      "kind": "git",
+      "repository": "https://gitlab.com/kicad/packaging/kicad-vcpkg-registry.git",
+      "baseline": "d38542442856d0e5f1ff7a84d086f25f305d6161",
+      "packages": [
+        "opencascade",
+        "wxwidgets-34",
+        "ngspice"
+      ]
+    }
+  ]
+}

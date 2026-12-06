@@ -1,0 +1,56 @@
+// name:     ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.mos [simulation checking]
+// keywords: simulation ThermoSysPro.Examples.SimpleExamples
+// status: correct
+// teardown_command: rm -rf _ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.* ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump_* ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.exe ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.cpp ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.makefile ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.libs ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.log ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.c ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.o output.log
+//
+// Simulation Results
+// Modelica Standard Library
+//
+
+loadModel(Modelica, {"4.1.0"}); getErrorString();
+loadModel(ThermoSysPro, {"4.2.0"}); getErrorString();
+
+// The pump starts from zero flow at t = 500. Depending on the sign of the noise
+// flow, the nonlinear solver can need a retry, which prints a warning.
+echo(false);
+res := simulate(ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump, stopTime=999);
+messages := res.messages;
+echo(true);
+regexBool(messages, "The simulation finished successfully"); getErrorString();
+
+res := OpenModelica.Scripting.compareSimulationResults(
+  "ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump_res.mat",
+  getEnvironmentVar("REFERENCEFILES") + "/ThermoSysPro/ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump.mat",
+  "ThermoSysPro.Examples.SimpleExamples.TestCentrifugalPump_diff.csv",
+  0.01, 0.0001,
+  {"Bache1.z", "Bache1.h"});
+
+// Result:
+// true
+// ""
+// true
+// ""
+// true
+// true
+// "[ThermoSysPro 4.2.0/WaterSteam/Machines/CentrifugalPump.mo:64:3-65:80:writable] Warning: Connector C1 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/Machines/CentrifugalPump.mo:66:3-67:78:writable] Warning: Connector C2 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/Machines/CentrifugalPump.mo:70:3-71:99:writable] Warning: Connector M is not balanced: The number of potential variables (2) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/Volumes/Tank.mo:49:3-50:79:writable] Warning: Connector Ce1 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/Volumes/Tank.mo:51:3-52:79:writable] Warning: Connector Cs2 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/Volumes/Tank.mo:55:3-56:81:writable] Warning: Connector Ce2 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/Volumes/Tank.mo:57:3-58:77:writable] Warning: Connector Cs1 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/PressureLosses/ControlValve.mo:24:3-25:81:writable] Warning: Connector C1 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/WaterSteam/PressureLosses/ControlValve.mo:26:3-27:79:writable] Warning: Connector C2 is not balanced: The number of potential variables (4) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/ElectroMechanics/BoundaryConditions/SourceAngularVelocity.mo:6:3-7:99:writable] Warning: Connector M is not balanced: The number of potential variables (2) is not equal to the number of flow variables (0).
+// [ThermoSysPro 4.2.0/Properties/WaterSteam/IF97_packages.mo:470:9-470:27:writable] Warning: 'cv' is used uninitialized and may cause unexpected behaviour. This is deprecated and will become an error in future releases.
+// [ThermoSysPro 4.2.0/Properties/WaterSteam/IF97_packages.mo:525:9-525:27:writable] Warning: 'cv' is used uninitialized and may cause unexpected behaviour. This is deprecated and will become an error in future releases.
+// [ThermoSysPro 4.2.0/Properties/WaterSteam/IF97_packages.mo:708:9-708:27:writable] Warning: 'cv' is used uninitialized and may cause unexpected behaviour. This is deprecated and will become an error in future releases.
+// [ThermoSysPro 4.2.0/Properties/WaterSteamSimple/prop4_Ph.mo:51:3-51:60:writable] Warning: 'dh1satp' is used uninitialized and may cause unexpected behaviour. This is deprecated and will become an error in future releases.
+// [ThermoSysPro 4.2.0/Properties/WaterSteamSimple/prop4_Ph.mo:51:3-51:60:writable] Warning: 'dh2satp' is used uninitialized and may cause unexpected behaviour. This is deprecated and will become an error in future releases.
+// [ThermoSysPro 4.2.0/Properties/WaterSteamSimple/prop4_Ph_der.mo:118:3-118:151:writable] Warning: 'du1satp_der' is used uninitialized and may cause unexpected behaviour. This is deprecated and will become an error in future releases.
+// [ThermoSysPro 4.2.0/Properties/WaterSteamSimple/prop4_Ph_der.mo:118:3-118:151:writable] Warning: 'du2satp_der' is used uninitialized and may cause unexpected behaviour. This is deprecated and will become an error in future releases.
+// Warning: The model contains alias variables with redundant start and/or conflicting nominal values. It is recommended to resolve the conflicts, because otherwise the system could be hard to solve. To print the conflicting alias sets and the chosen candidates please use -d=aliasConflicts.
+// Warning: The initial conditions are not fully specified. For more information set -d=initialization. In OMEdit Tools->Options->Simulation->Show additional information from the initialization process, in OMNotebook call setCommandLineOptions(\"-d=initialization\").
+// "
+// {"Files Equal!"}
+// endResult
