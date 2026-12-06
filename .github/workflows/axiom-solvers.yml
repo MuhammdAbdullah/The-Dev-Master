@@ -1,0 +1,252 @@
+# Installs the external solvers Axiom Studio drives and runs the golden-result tests against them (tests/test_solvers.py)
+name: Axiom Studio solvers
+# When to run
+on:
+  # Pull requests that touch the engine adapters, their tests or this file
+  pull_request:
+    # Only into the app branches
+    branches: [axiom-studio, main]
+    # Only when solver code or this workflow changes
+    paths: ["axiom-studio/src/axiom/engines/**", "axiom-studio/src/axiom/robotics/**", "axiom-studio/tests/test_solvers.py", ".github/workflows/axiom-solvers.yml"]
+  # Pushes to the main build branch
+  push:
+    # Main build branch only
+    branches: [axiom-studio]
+    # Same paths
+    paths: ["axiom-studio/src/axiom/engines/**", "axiom-studio/src/axiom/robotics/**", "axiom-studio/tests/test_solvers.py", ".github/workflows/axiom-solvers.yml"]
+  # Run by hand from the Actions tab
+  workflow_dispatch:
+# A newer run on the same branch cancels the older one
+concurrency:
+  # Group by workflow and ref
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded runs
+  cancel-in-progress: true
+# Read-only token (also used to download public release files)
+permissions:
+  # Read the repository
+  contents: read
+# Jobs
+jobs:
+  # Linux: every solver
+  linux:
+    # Same Ubuntu as the cloud sessions
+    runs-on: ubuntu-24.04
+    # Building Elmer and openEMS the first time takes a while
+    timeout-minutes: 120
+    # Steps
+    steps:
+      # The app plus the solver sources that are built here
+      - uses: actions/checkout@v4
+        # Checkout options
+        with:
+          # Only what is needed (the repository is very large)
+          sparse-checkout: |
+            axiom-studio
+            Engineering-Simulation/Elmer
+            Signal-Integrity-EMC/openEMS
+            Signal-Integrity-EMC/CSXCAD
+            Signal-Integrity-EMC/FastHenry2
+      # Python 3.12 for the app and its tests
+      - uses: actions/setup-python@v5
+        # Version used by the app
+        with:
+          # Python version
+          python-version: "3.12"
+      # System packages: Qt runtime, build tools and solver dependencies
+      - name: Ubuntu packages
+        # Install them
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglu1-mesa \
+            ngspice gmsh calculix-ccx gfortran cmake build-essential libblas-dev liblapack-dev \
+            libtinyxml-dev libhdf5-dev libboost-all-dev libcgal-dev libvtk9-dev libfparser-dev
+      # Re-use the solvers built by an earlier run when their sources have not changed
+      - name: Cache built solvers
+        # Actions cache
+        uses: actions/cache@v4
+        # Cache settings
+        with:
+          # Install folders of the three source builds
+          path: |
+            /opt/elmer
+            /opt/openems
+            /opt/fasthenry
+          # Key from the source trees
+          key: solvers-${{ runner.os }}-v1-${{ hashFiles('Engineering-Simulation/Elmer/CMakeLists.txt', 'Engineering-Simulation/Elmer/fem/src/CMakeLists.txt', 'Signal-Integrity-EMC/openEMS/CMakeLists.txt', 'Signal-Integrity-EMC/CSXCAD/CMakeLists.txt', 'Signal-Integrity-EMC/FastHenry2/src/fasthenry/Makefile') }}
+      # Elmer from the repository source (no Ubuntu or conda package exists)
+      - name: Build Elmer
+        # Only when not cached
+        run: |
+          if [ ! -x /opt/elmer/bin/ElmerSolver ]; then
+            sudo mkdir -p /opt/elmer && sudo chown "$USER" /opt/elmer
+            cmake -S Engineering-Simulation/Elmer -B /tmp/elmer-build -DCMAKE_INSTALL_PREFIX=/opt/elmer -DWITH_MPI=OFF -DWITH_ElmerIce=OFF -DWITH_ELMERGUI=OFF -DCMAKE_BUILD_TYPE=Release > /tmp/elmer-cmake.log
+            cmake --build /tmp/elmer-build -j4 --target install > /tmp/elmer-build.log 2>&1 || (tail -50 /tmp/elmer-build.log; exit 1)
+          fi
+          echo "/opt/elmer/bin" >> "$GITHUB_PATH"
+      # FastHenry2 from the repository source (old C: needs -fcommon with GCC 10 and later)
+      - name: Build FastHenry2
+        # Only when not cached
+        run: |
+          if [ ! -x /opt/fasthenry/bin/fasthenry ]; then
+            sudo mkdir -p /opt/fasthenry && sudo chown "$USER" /opt/fasthenry
+            cp -r Signal-Integrity-EMC/FastHenry2/. /opt/fasthenry/
+            make -C /opt/fasthenry all CFLAGS="-O2 -fcommon -std=gnu89 -w -DFOUR" > /tmp/fh.log 2>&1 || (tail -30 /tmp/fh.log; exit 1)
+          fi
+          echo "/opt/fasthenry/bin" >> "$GITHUB_PATH"
+      # CSXCAD and openEMS from the repository source, plus their Python wheels
+      - name: Build openEMS
+        # Only when not cached
+        run: |
+          if [ ! -x /opt/openems/bin/openEMS ]; then
+            sudo mkdir -p /opt/openems && sudo chown "$USER" /opt/openems
+            cmake -S Signal-Integrity-EMC/CSXCAD -B /tmp/csx -DCMAKE_INSTALL_PREFIX=/opt/openems > /tmp/csx.log && cmake --build /tmp/csx -j4 --target install >> /tmp/csx.log 2>&1 || (tail -40 /tmp/csx.log; exit 1)
+            cmake -S Signal-Integrity-EMC/openEMS -B /tmp/ems -DCMAKE_INSTALL_PREFIX=/opt/openems -DCSXCAD_ROOT_DIR=/opt/openems > /tmp/ems.log && cmake --build /tmp/ems -j4 --target install >> /tmp/ems.log 2>&1 || (tail -40 /tmp/ems.log; exit 1)
+            python -m pip install cython numpy setuptools h5py matplotlib
+            export CSXCAD_INSTALL_PATH=/opt/openems OPENEMS_INSTALL_PATH=/opt/openems
+            python -m pip wheel --no-build-isolation --no-deps -w /opt/openems/wheels Signal-Integrity-EMC/CSXCAD/python
+            python -m pip install /opt/openems/wheels/*.whl
+            python -m pip wheel --no-build-isolation --no-deps -w /opt/openems/wheels Signal-Integrity-EMC/openEMS/python
+          fi
+          echo "/opt/openems/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=/opt/openems/lib" >> "$GITHUB_ENV"
+      # The app, its test tools and the openEMS wheels
+      - name: Install Axiom Studio
+        # App folder
+        working-directory: axiom-studio
+        # Editable install plus extras
+        run: python -m pip install -e .[test] cadquery-ocp gmsh pyserial numpy h5py matplotlib /opt/openems/wheels/*.whl
+      # Xyce and KiCad 9 from their containers, called through small wrapper scripts on PATH
+      - name: Xyce and KiCad containers
+        # Pull the images and write the wrappers
+        run: |
+          docker pull -q hdlc/xyce
+          docker pull -q kicad/kicad:9.0
+          mkdir -p "$HOME/bin"
+          printf '#!/bin/sh\n# Xyce from the hdl/containers image\nexec docker run --rm -i -u "$(id -u):$(id -g)" -v /tmp:/tmp -v "$HOME:$HOME" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" --entrypoint Xyce hdlc/xyce "$@"\n' > "$HOME/bin/Xyce"
+          printf '#!/bin/sh\n# kicad-cli from the official KiCad 9 image\nexec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v /tmp:/tmp -v "$HOME:$HOME" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" kicad/kicad:9.0 kicad-cli "$@"\n' > "$HOME/bin/kicad-cli"
+          chmod +x "$HOME/bin/Xyce" "$HOME/bin/kicad-cli"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      # SU2, FreeCAD, ROS 2 Jazzy and Gazebo Harmonic from conda-forge and RoboStack
+      - uses: mamba-org/setup-micromamba@v2
+        # Environment with SU2 and FreeCAD
+        with:
+          # Environment name
+          environment-name: solvers
+          # Packages
+          create-args: su2 freecad
+          # Keep the downloads between runs
+          cache-downloads: true
+      # ROS 2 in its own environment (its Python must not mix with FreeCAD's)
+      - name: ROS 2 and Gazebo environment
+        # Create it with the micromamba that the previous step installed
+        shell: bash -el {0}
+        # Create the environment and put the solver programs on PATH
+        run: |
+          micromamba create -y -n ros -c robostack-jazzy -c conda-forge ros-jazzy-ros-base ros-jazzy-ros-gz ros-jazzy-robot-state-publisher colcon-common-extensions cmake compilers make ninja pkg-config
+          echo "$MAMBA_ROOT_PREFIX/envs/solvers/bin" >> "$GITHUB_PATH"
+      # Hopsan from its official Debian package (built for Debian 12; tried on Ubuntu 24.04, skipped if it does not install)
+      - name: Hopsan
+        # A failure here only skips the Hopsan test
+        continue-on-error: true
+        # Download and install
+        env:
+          # Token for the public release download
+          GH_TOKEN: ${{ github.token }}
+        # Commands
+        run: |
+          gh release download -R Hopsan/hopsan --pattern '*bookworm_amd64.deb' -D /tmp/hopsan
+          sudo apt-get install -y /tmp/hopsan/*.deb
+          dpkg -L hopsan | grep -m1 '/hopsancli$' | xargs dirname >> "$GITHUB_PATH"
+      # Which engines were found (for the log)
+      - name: Engines found
+        # Ask the app
+        working-directory: axiom-studio
+        # Print the table (setup-python's Python: the conda environments on PATH have their own)
+        run: '"$pythonLocation/bin/python" -c "from axiom.engines.discovery import discover_engines; [print(f''{e.id:12} {e.path}'') for e in discover_engines()]"'
+      # Golden tests and the other tests that use these engines
+      - name: Solver tests
+        # Inside the ROS 2 environment so ros2, colcon and gz work
+        shell: bash -el {0}
+        # App folder
+        working-directory: axiom-studio
+        # No screen
+        env:
+          # Qt without a display
+          QT_QPA_PLATFORM: offscreen
+        # Run them
+        run: |
+          micromamba run -n ros "$pythonLocation/bin/python" -m pytest -q -rs --durations=15 tests/test_solvers.py tests/test_kicad.py tests/test_cad_robot.py tests/test_fluid.py tests/test_analysis.py tests/test_spice.py
+  # Windows: the solvers the installer ships natively
+  windows:
+    # Main target system
+    runs-on: windows-latest
+    # Downloads only
+    timeout-minutes: 60
+    # Steps
+    steps:
+      # The app only
+      - uses: actions/checkout@v4
+        # Checkout options
+        with:
+          # Only the app
+          sparse-checkout: axiom-studio
+      # Python 3.12
+      - uses: actions/setup-python@v5
+        # Version used by the app
+        with:
+          # Python version
+          python-version: "3.12"
+      # Official Windows builds from their GitHub releases
+      - name: Hopsan, SU2 and Elmer
+        # Downloads (each may fail on its own; the matching test then skips and says so)
+        continue-on-error: true
+        # Token for the public release downloads
+        env:
+          # GitHub token
+          GH_TOKEN: ${{ github.token }}
+        # PowerShell
+        run: |
+          gh release download -R Hopsan/hopsan --pattern 'Hopsan-*-win64-zip.zip' -D $env:TEMP\hopsan
+          Expand-Archive (Get-ChildItem $env:TEMP\hopsan\*.zip)[0].FullName -DestinationPath C:\Hopsan
+          $cli = (Get-ChildItem C:\Hopsan -Recurse -Filter hopsancli.exe)[0]; echo $cli.DirectoryName >> $env:GITHUB_PATH
+          gh release download -R su2code/SU2 --pattern 'SU2-*-win64.zip' -D $env:TEMP\su2
+          Expand-Archive (Get-ChildItem $env:TEMP\su2\*.zip)[0].FullName -DestinationPath C:\SU2
+          $su2 = (Get-ChildItem C:\SU2 -Recurse -Filter SU2_CFD.exe)[0]; echo $su2.DirectoryName >> $env:GITHUB_PATH
+      # Elmer's Windows release (installer or zip, whichever the release has)
+      - name: Elmer
+        # Optional
+        continue-on-error: true
+        # Token
+        env:
+          # GitHub token
+          GH_TOKEN: ${{ github.token }}
+        # PowerShell
+        run: |
+          gh release download -R ElmerCSC/elmerfem --pattern '*indows*' -D $env:TEMP\elmer
+          Get-ChildItem $env:TEMP\elmer
+          $f = (Get-ChildItem $env:TEMP\elmer)[0]
+          if ($f.Extension -eq '.zip') { Expand-Archive $f.FullName -DestinationPath C:\Elmer } else { Start-Process $f.FullName -ArgumentList '/S','/D=C:\Elmer' -Wait }
+          $s = (Get-ChildItem C:\Elmer -Recurse -Filter ElmerSolver.exe)[0]; echo $s.DirectoryName >> $env:GITHUB_PATH
+      # The app and gmsh (meshes for SU2)
+      - name: Install Axiom Studio
+        # App folder
+        working-directory: axiom-studio
+        # Editable install
+        run: python -m pip install -e .[test] cadquery-ocp gmsh pyserial
+      # Which engines were found
+      - name: Engines found
+        # App folder
+        working-directory: axiom-studio
+        # Print the table
+        run: python -c "from axiom.engines.discovery import discover_engines; [print(f'{e.id:12} {e.path}') for e in discover_engines()]"
+      # Golden tests that have their engine here
+      - name: Solver tests
+        # App folder
+        working-directory: axiom-studio
+        # No screen
+        env:
+          # Qt without a display
+          QT_QPA_PLATFORM: offscreen
+        # Run them
+        run: python -m pytest -q -rs --durations=15 tests/test_solvers.py tests/test_fluid.py
