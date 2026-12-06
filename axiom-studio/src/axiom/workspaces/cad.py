@@ -19,6 +19,7 @@ from ..engines import features as ftr  # feature-based solid modelling (OpenCASC
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
 from .cad_appearance import AppearanceMixin  # colours per part and component
+from .cad_sheetmetal import SheetMetalMixin  # sheet metal: flanges, hems, flat pattern
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -48,7 +49,7 @@ RIBBON = {  # command tabs in the familiar order
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section view", "detail", None, "FreeCAD TechDraw"), ("Detail view", "detail", None, "FreeCAD TechDraw"),  # views
                 ("Smart dimension", "dimension", None, "Dimensions from the model"), ("GD&T", "annotation", None, "Geometric tolerances"), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_drawings", ""),  # annotation
                 ("Title block", "drawing", "open_drawings", ""), ("ANSI sheet", "drawing", None, "ANSI sheet formats (ISO A3 works)")],  # sheets
-    "Sheet metal": [("Base flange", "extrude", None, "FreeCAD SheetMetal"), ("Edge flange", "plane", None, ""), ("Hem", "fillet", None, ""), ("Jog", "chamfer", None, ""), ("Sketched bend", "sketch", None, ""), ("Flatten", "plane", None, "Flat pattern"), ("Corner relief", "cut", None, "")],  # sheet metal
+    "Sheet metal": [("Base flange", "extrude", "sm_base_flange", ""), ("Edge flange", "plane", "sm_edge_flange", ""), ("Hem", "fillet", "sm_hem", ""), ("Jog", "chamfer", None, "Two opposite bends that offset a flange"), ("Sketched bend", "sketch", None, "Bend along a sketched line"), ("Flatten", "plane", "sm_flatten", "Flat pattern and DXF"), ("Corner relief", "cut", "sm_corner_relief", "")],  # sheet metal
     "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
     "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
     "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
@@ -65,7 +66,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -102,6 +103,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.features = ftr.load_features(self._part_file())  # saved feature history
         self._init_appearance()  # saved colours
         self._init_assembly()  # saved components and mates
+        self._init_sheetmetal()  # saved sheet metal part
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
         self.part_shape = None  # result of the feature history
@@ -114,6 +116,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self._refresh_tree()  # planes and origin even before a build
         if self.part_shape is not None:  # saved part
             self._after_part_change('Loaded')  # draw it
+        elif self.sm_shape is not None:  # saved sheet metal part only
+            self._redraw()  # draw it
 
     # ---- layout pieces -------------------------------------------------------------------
     def _build_ribbon(self) -> QWidget:  # command ribbon: big buttons, tabs underneath
@@ -818,6 +822,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
                     self.section = None  # back to the whole part
                     self.ctx.report("Warning", f"Section view cleared: {exc}", "cad")  # explain
             self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0))  # grey body unless coloured
+        self._draw_sheetmetal()  # sheet metal body
 
     def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
         if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0}):  # build it
@@ -970,6 +975,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
             for kid in kids:  # its sketch
                 QTreeWidgetItem(item, [kid])  # child row
         self._add_assembly_rows(root)  # components and mates
+        self._add_sheetmetal_rows(root)  # sheet metal part
         for text, kids, index in feat_rows:  # feature history rows (right-click: suppress, delete)
             item = QTreeWidgetItem(root, [text])  # row
             item.setData(0, Qt.UserRole, index)  # which feature

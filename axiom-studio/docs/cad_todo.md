@@ -91,7 +91,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 ## Specialist tools
 
-- [ ] **Sheet metal**: FreeCAD SheetMetal workbench.
+- [~] **Sheet metal**: Base flange from a sketch (circles become holes), edge flange and hem (front, back, left, right or edge N; up or down; any angle, inside radius), corner relief, bend allowance BA = angle x (R + K x T), flat pattern with flat area and DXF export (saved in cad/sheetmetal.json). Checks: flange under 2 x thickness, radius under the material minimum, K outside 0 to 1. Typical K and radius values only, verify with your shop. Jog, sketched bend, mouse-picked edges, forming tools and springback are planned.
 - [ ] **Weldments and structural members**: 
 - [ ] **Surfaces**: 
 - [ ] **Mold tools**: 
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 15 work, 32 partly, 20 planned.
+Totals: 15 work, 33 partly, 19 planned.

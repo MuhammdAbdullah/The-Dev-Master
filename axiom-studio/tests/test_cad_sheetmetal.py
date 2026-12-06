@@ -121,3 +121,63 @@ def test_save_load_roundtrip(tmp_path):  # persistence
     assert q.to_dict() == p.to_dict()  # same
     sm.save(tmp_path / "cad" / "sheetmetal.json", None)  # remove
     assert sm.load(tmp_path / "cad" / "sheetmetal.json") is None  # gone
+
+
+# ---- workspace wiring ----------------------------------------------------------------
+import json  # noqa: E402
+
+from axiom.core.project import Project  # noqa: E402
+from axiom.core.settings import ApiKeyStore, Settings  # noqa: E402
+from axiom.engines.sketch import Sketch  # noqa: E402
+from axiom.ui.context import AppContext  # noqa: E402
+from axiom.ui.main_window import MainWindow  # noqa: E402
+
+
+@pytest.fixture  # a CAD page with a 100 x 60 sketch
+def page(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("AXIOM_SETTINGS_DIR", str(tmp_path / "settings"))  # private settings
+    win = MainWindow(AppContext(Project.create(tmp_path / "proj", "T"), Settings(), ApiKeyStore(use_keyring=False)))  # window
+    win.confirm_close = False  # no dialog
+    qtbot.addWidget(win)  # cleanup
+    win.open_workspace("cad")  # CAD
+    p = win.pages["cad"]  # page
+    s = Sketch(name="Sketch 1")  # sketch
+    s.add("rect", 0, 0, 100, 60)  # outline
+    s.add("circle", 50, 30, 3.0)  # hole of diameter 6
+    p.sketches.append(s)  # drawn
+    p.reports = []  # captured reports
+    p.ctx.report = lambda level, msg, ws="": p.reports.append((level, msg))  # capture Problems entries
+    return p  # page
+
+
+def test_ribbon_buttons_enabled_and_planned_ones_stay_planned(page):  # honest ribbon
+    for name in ("Base flange", "Edge flange", "Hem", "Flatten", "Corner relief"):  # built
+        assert page.tool_buttons[name].isEnabled()  # works
+    for name in ("Jog", "Sketched bend"):  # not built
+        assert not page.tool_buttons[name].isEnabled()  # planned
+
+
+def test_workflow_in_the_workspace(page):  # base, flange, relief, flatten, reload
+    assert not page.add_sm_flange("front", 20.0)  # no base yet
+    assert page.reports and "Base flange first" in page.reports[-1][1]  # message
+    assert page.add_sm_base("Sketch 1", 2.0, "Mild steel", 0.5)  # plate with a hole
+    assert len(page.view.bodies) == 1  # shown
+    assert page.add_sm_flange("front", 20.0, 90.0, 3.0)  # flange
+    assert not page.add_sm_flange("back", 3.0, 90.0, 3.0)  # too short: refused
+    assert "shorter than 2 x thickness" in page.reports[-1][1]  # message
+    assert len(page.sheetmetal.flanges) == 1  # part unchanged by the refusal
+    ba = math.pi / 2 * 4.0  # R 3 + 0.5 * 2
+    expected = (100 * (60 + ba + 20.0) - math.pi * 9.0) * 2.0  # flat volume
+    assert volume(page.sm_shape) == pytest.approx(expected, rel=1e-6)  # solid
+    assert page.add_sm_flange("left", 15.0, 90.0, 3.0) is False  # corner with the front flange needs relief
+    assert "corner relief" in page.reports[-1][1]  # message
+    assert page.set_sm_relief(2.0) and page.add_sm_flange("left", 15.0, 90.0, 3.0)  # now fine
+    assert page.sm_flatten() and page.sm_flat  # flat view
+    assert page.ctx.project.path("cad/flat_pattern.dxf").exists()  # DXF written
+    assert page.sm_flatten() and not page.sm_flat  # back to bent
+    data = json.loads(page.ctx.project.path("cad/sheetmetal.json").read_text())  # saved
+    assert [f["side"] for f in data["sheetmetal"]["flanges"]] == ["front", "left"] and data["sheetmetal"]["relief"] == 2.0  # content
+    page._init_sheetmetal()  # as a new session
+    assert volume(page.sm_shape) == pytest.approx(volume(sm.build(sm.load(page.ctx.project.path("cad/sheetmetal.json")))))  # same part back
+    rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree
+    assert any(r.startswith("Sheet metal (2 mm Mild steel") for r in rows)  # listed

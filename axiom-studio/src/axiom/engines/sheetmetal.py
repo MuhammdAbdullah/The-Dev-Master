@@ -268,6 +268,7 @@ class FlatPattern:  # the unfolded sheet
     bbox: tuple  # xmin, ymin, xmax, ymax
     thickness: float  # mm
     notes: list = field(default_factory=list)  # advice
+    face: object = field(default=None, repr=False)  # unfolded OpenCASCADE face (for the 3D flat view)
 
     @property
     def volume_mm3(self) -> float:  # flat area x thickness
@@ -321,7 +322,7 @@ def flat_pattern(sm: SheetMetal) -> FlatPattern:  # unfold: plate plus, for each
     notes = []  # advice
     if not outline:  # no edges found
         notes.append("Outline could not be read from the unfolded face.")  # say so
-    return FlatPattern(outline, [tuple(h) for h in sm.holes], bend_lines, bends, area, (min(xs), min(ys), max(xs), max(ys)) if xs else (0, 0, 0, 0), sm.thickness, notes)  # result
+    return FlatPattern(outline, [tuple(h) for h in sm.holes], bend_lines, bends, area, (min(xs), min(ys), max(xs), max(ys)) if xs else (0, 0, 0, 0), sm.thickness, notes, shape)  # result
 
 
 def _outline_lines(shape) -> list:  # straight segments of the outer boundary of the unfolded face
@@ -340,6 +341,16 @@ def _outline_lines(shape) -> list:  # straight segments of the outer boundary of
         pa, pb = _s(BRep_Tool, "Pnt")(a), _s(BRep_Tool, "Pnt")(b)  # points
         segs.append((pa.X(), pa.Y(), pb.X(), pb.Y()))  # segment
     return _merge_collinear(segs)  # lines
+
+
+def flat_solid(sm: SheetMetal):  # the unfolded sheet as a thin solid (for the viewport)
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism  # solids
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec  # geometry
+    fp = flat_pattern(sm)  # unfold
+    solid = BRepPrimAPI_MakePrism(fp.face, gp_Vec(0, 0, sm.thickness)).Shape()  # sheet
+    for x, y, d in sm.holes:  # round cut-outs
+        solid = _cut(solid, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, -1.0), gp_Dir(0, 0, 1)), d / 2.0, sm.thickness + 2.0).Shape())  # drill
+    return solid  # shape
 
 
 def flat_summary(sm: SheetMetal) -> dict:  # key numbers for the status line and tests

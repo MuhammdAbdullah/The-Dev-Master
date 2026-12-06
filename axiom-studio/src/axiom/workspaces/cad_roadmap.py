@@ -76,7 +76,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Axiom links', 'Send to Analysis', PARTIAL, 'Opens Analysis; studies run on simple shapes, not this part yet.'),  # send to analysis
     RoadmapItem('Axiom links', 'Send to Documents (drawings, BOM)', DONE, 'Opens the drawing sheets.'),  # send to documents
     RoadmapItem('Axiom links', 'PCB enclosure fit', PARTIAL, 'Checks mounting holes against the board outline.'),  # pcb enclosure fit
-    RoadmapItem('Specialist tools', 'Sheet metal', PLANNED, 'FreeCAD SheetMetal workbench.'),  # sheet metal
+    RoadmapItem('Specialist tools', 'Sheet metal', PARTIAL, 'Base flange from a sketch (circles become holes), edge flange and hem (front, back, left, right or edge N; up or down; any angle, inside radius), corner relief, bend allowance BA = angle x (R + K x T), flat pattern with flat area and DXF export (saved in cad/sheetmetal.json). Checks: flange under 2 x thickness, radius under the material minimum, K outside 0 to 1. Typical K and radius values only, verify with your shop. Jog, sketched bend, mouse-picked edges, forming tools and springback are planned.'),  # sheet metal
     RoadmapItem('Specialist tools', 'Weldments and structural members', PLANNED, ''),  # weldments and structural members
     RoadmapItem('Specialist tools', 'Surfaces', PLANNED, ''),  # surfaces
     RoadmapItem('Specialist tools', 'Mold tools', PLANNED, ''),  # mold tools
