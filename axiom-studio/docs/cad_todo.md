@@ -91,7 +91,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 ## Specialist tools
 
-- [~] **Sheet metal**: Base flange from a sketch (circles become holes), edge flange and hem (front, back, left, right or edge N; up or down; any angle, inside radius), corner relief, bend allowance BA = angle x (R + K x T), flat pattern with flat area and DXF export (saved in cad/sheetmetal.json). Checks: flange under 2 x thickness, radius under the material minimum, K outside 0 to 1. Typical K and radius values only, verify with your shop. Jog, sketched bend, mouse-picked edges, forming tools and springback are planned.
+- [~] **Sheet metal**: Base flange from a sketch (circles become holes), edge flange and hem (front, back, left, right, edge N or a clicked straight plate edge; several flanges per edge on split ranges; flanges on flanges; up or down; any angle, inside radius), jog (two opposite bends, offset height and angle), sketched bend (one straight line across the plate, up to 180 degrees), circles and slots in flange faces, corner relief proposed where flanges meet, bend allowance BA = angle x (R + K x T), flat pattern with blank size, DXF with bend lines, direction and angle text and a bend table, and a Flat check that prints blank length per bend and the flat-versus-solid volume (equal only at K = 0.5). Checks per material table: minimum radius, minimum flange length, minimum relief. Typical values only, verify with your shop. Sketched bend needs a rectangular bend zone and one bend per part. Lofted bends, forming tools and springback are planned.
 - [ ] **Weldments and structural members**: 
 - [ ] **Surfaces**: 
 - [ ] **Mold tools**: 
