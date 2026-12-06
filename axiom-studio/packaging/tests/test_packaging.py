@@ -128,7 +128,7 @@ def test_notices_include_engines_licences_and_wsl(tmp_path):  # THIRD_PARTY_NOTI
     assert "Python packages frozen" in text and "pytest" in text.lower()  # Python packages
 
 
-@pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")  # the launcher is a bash script
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs Linux bash (on Windows, bash.exe is the WSL launcher, which has no distro on the build runner)")  # the launcher is a bash script that runs inside Linux
 def test_wsl_launcher_converts_windows_paths(tmp_path):  # /opt/axiom/run turns C:\x and key:=C:\x into /mnt/c/x
     fake = tmp_path / "bin"  # fake wslpath folder
     fake.mkdir()  # make it
