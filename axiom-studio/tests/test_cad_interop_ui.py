@@ -374,3 +374,38 @@ def test_library_scale_on_insert(page, step_file):  # gap: entries kept their sa
     assert page.insert_library(e.id, as_="component", scale=0.5)  # half size component
     comp = page.assembly.components[0].name  # its name
     assert volume(page._asm_local[comp]) == pytest.approx(EXPECT / 8, rel=1e-6)  # (1/2)^3
+
+
+def test_imported_step_groups_show_as_folders_in_the_tree_and_survive_export(page, tmp_path):  # gap: groups were flat
+    base = build(plate(holes=()))  # plain plate
+    from axiom.engines.features import _translate  # mover
+    src = tmp_path / "grp.step"  # file
+    io.write_step_assembly([("Frame", base, "#FF0000", ""), ("Cover", _translate(base, 0, 0, 20), "#0000FF", "Lid"), ("Hinge", _translate(base, 0, 0, 40), "", "Lid")], src, top_name="Machine")  # two levels
+    back = io.read_step(src)  # the engine reads the tree
+    assert sorted(p.path for p in back.parts) == ["Machine/Frame", "Machine/Lid/Cover", "Machine/Lid/Hinge"]  # paths from the file
+    page.import_path(src)  # import as components
+    assert {c.name for c in page.assembly.components} == {"Frame-1", "Cover-1", "Hinge-1"}  # three components
+    page._refresh_tree()  # draw the tree
+    top = next(page.tree.topLevelItem(0).child(i) for i in range(page.tree.topLevelItem(0).childCount()) if page.tree.topLevelItem(0).child(i).text(0).startswith("Assembly"))  # assembly row
+    def find(item, text):  # a row below an item
+        for i in range(item.childCount()):  # children
+            c = item.child(i)  # child
+            if c.text(0).startswith(text):  # match
+                return c  # found
+        return None  # none
+    lid = None  # the "Lid" group row
+    stack = [top]  # walk
+    while stack:  # depth first
+        it = stack.pop()  # row
+        if it.text(0) == "Lid (group)":  # found
+            lid = it  # keep
+        stack += [it.child(i) for i in range(it.childCount())]  # children
+    assert lid is not None  # a folder exists
+    assert find(lid, "Cover-1") is not None and find(lid, "Hinge-1") is not None  # components are inside it
+    assert lid.parent().text(0) == "Machine (group)"  # nested in the file's root assembly
+    assert find(top, "Cover-1") is None  # not flat any more
+    # export keeps the hierarchy
+    out = tmp_path / "out.step"  # file
+    assert page.export_to(out)  # write
+    again = io.read_step(out)  # read
+    assert sorted(p.path.split("/")[-2:] for p in again.parts if p.name.startswith("Cover")) == [["Lid", "Cover-1"]]  # still under Lid

@@ -201,8 +201,10 @@ class AssemblyMixin:  # methods added to the CAD workspace
         if not self.assembly.components:  # empty
             return  # nothing
         top = QTreeWidgetItem(root, [f"Assembly ({len(self.assembly.components)} components, {len(self.assembly.mates)} mates)"])  # heading
+        groups: dict = {}  # imported group rows
         for c in self.assembly.components:  # each component
-            item = QTreeWidgetItem(top, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "") + (" [hidden]" if c.name in self.hidden_bodies else "")])  # row
+            parent = self._group_row(top, self.group_paths[c.name], groups) if getattr(self, "group_paths", {}).get(c.name) else top  # imported assemblies show their folders
+            item = QTreeWidgetItem(parent, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "") + (" [hidden]" if c.name in self.hidden_bodies else "")])  # row
             item.setData(0, ROLE_COMPONENT, c.name)  # right-click target
         for m in self.assembly.mates:  # each mate
             QTreeWidgetItem(top, [f"Mate {m.kind}: {m.b} to {m.a}" + (f" (gap {m.gap:g} mm)" if m.gap else "")])  # row

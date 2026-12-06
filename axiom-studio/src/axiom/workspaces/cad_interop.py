@@ -277,19 +277,30 @@ class InteropMixin:  # methods added to the CAD workspace
         self.recognized: list = []  # last recognition result
         self.library_root: Path | None = None  # None = the personal folder (or AXIOM_DESIGN_LIBRARY)
         self.import_groups: dict[str, list[str]] = {}  # imported assembly -> its component names
+        self.group_paths: dict[str, str] = {}  # component name -> its group path in the imported assembly ("Box/Cover"), shown as folders in the tree
         self.ref_meshes: list[dict] = []  # reference meshes that could not become solids: {"name", "file"}
         try:  # a damaged file just means none
             data = json.loads(self.ctx.project.path(REFS_FILE).read_text(encoding="utf-8"))  # file
             self.ref_meshes, self.import_groups = list(data.get("meshes", [])), dict(data.get("groups", {}))  # restore
+            self.group_paths = dict(data.get("paths", {}))  # group hierarchy
         except (OSError, ValueError, AttributeError):  # none saved
             pass  # nothing
         self.view.setAcceptDrops(True)  # files and library entries can be dropped into the 3D view
         self.view.installEventFilter(self)  # see the drops
 
+    def _group_row(self, top, path: str, cache: dict):  # group row for a path
+        if path not in cache:  # new
+            parent_path, _, leaf = path.rpartition("/")  # parent and own name
+            parent = self._group_row(top, parent_path, cache) if parent_path else top  # parent row
+            row = QTreeWidgetItem(parent, [f"{leaf} (group)"])  # row
+            row.setExpanded(True)  # open
+            cache[path] = row  # remember
+        return cache[path]  # row
+
     def _save_refs(self) -> None:  # write the reference mesh list
         path = self.ctx.project.path(REFS_FILE)  # file
         path.parent.mkdir(parents=True, exist_ok=True)  # folder
-        path.write_text(json.dumps({"meshes": self.ref_meshes, "groups": self.import_groups}, indent=2), encoding="utf-8")  # save
+        path.write_text(json.dumps({"meshes": self.ref_meshes, "groups": self.import_groups, "paths": self.group_paths}, indent=2), encoding="utf-8")  # save
 
     def _imports_dir(self) -> Path:  # folder for imported bodies
         d = self.ctx.project.path(io.IMPORT_DIR)  # path
@@ -368,6 +379,9 @@ class InteropMixin:  # methods added to the CAD workspace
             comp = asm.Component(self.assembly.unique_name(re.sub(r"[^\w-]+", "-", part.name).strip("-") or f"Part-{i + 1}"), params["file"])  # at the origin: the file already holds world positions
             self.assembly.components.append(comp)  # keep
             names.append(comp.name)  # remember
+            group = part.path.rpartition("/")[0]  # the part's place in the file's assembly tree, without its own name
+            if group:  # nested
+                self.group_paths[comp.name] = group  # keep the hierarchy
             if part.colour:  # file colour
                 self.appearance[comp.name] = part.colour  # use it
         if not self._refresh_assembly():  # failed to load
@@ -402,11 +416,11 @@ class InteropMixin:  # methods added to the CAD workspace
     # ---- export ----------------------------------------------------------------------------
     def _export_shapes(self) -> list:  # [(name, placed shape, colour)] of what the view shows: the assembly, else the part, else the chassis
         if self.assembly.components and self._asm_placed:  # assembly
-            return [(c.name, self._asm_placed[c.name], self.appearance.get(c.name, "")) for c in self.assembly.components if c.name in self._asm_placed]  # components
+            return [(c.name, self._asm_placed[c.name], self.appearance.get(c.name, ""), self.group_paths.get(c.name, "")) for c in self.assembly.components if c.name in self._asm_placed]  # components with their group
         if self.part_shape is not None:  # feature part
-            return [("Part", self.part_shape, self.appearance.get("part", ""))]  # one body
+            return [("Part", self.part_shape, self.appearance.get("part", ""), "")]  # one body
         if self.result is not None:  # chassis
-            return [("Chassis", cad.occt_read_step(Path(self.result.step)), self.appearance.get("chassis", ""))]  # one body
+            return [("Chassis", cad.occt_read_step(Path(self.result.step)), self.appearance.get("chassis", ""), "")]  # one body
         return []  # nothing
 
     def export_file_tool(self) -> bool:  # ribbon Files > Export file
@@ -424,11 +438,16 @@ class InteropMixin:  # methods added to the CAD workspace
         path = Path(path)  # accept strings
         try:  # file problems are reported
             if path.suffix.lower() in (".step", ".stp") and len(parts) > 1:  # keep names, colours and structure
-                io.write_step_assembly([(n, s, c) for n, s, c in parts], path, units, top_name=path.stem)  # assembly STEP
+                top, rows = path.stem, [(n, s, c, g) for n, s, c, g in parts]  # the root of the saved tree
+                roots = {g.split("/")[0] for _n, _s, _c, g in rows}  # first group names
+                if len(roots) == 1 and "" not in roots:  # an imported assembly: its root group is the file's own top assembly, written as the root again
+                    top = roots.pop()  # keep its name
+                    rows = [(n, s, c, g.partition("/")[2]) for n, s, c, g in rows]  # one level up
+                io.write_step_assembly(rows, path, units, top_name=top)  # assembly STEP, groups kept
             elif path.suffix.lower() == ".3mf" and len(parts) > 1:  # one object per component
-                io.write_3mf([(n, s) for n, s, _c in parts], path, units)  # assembly 3MF
+                io.write_3mf([(n, s) for n, s, _c, _g in parts], path, units)  # assembly 3MF
             else:  # one shape
-                whole = parts[0][1] if len(parts) == 1 else io.compound([s for _n, s, _c in parts])  # compound for a mesh or IGES
+                whole = parts[0][1] if len(parts) == 1 else io.compound([s for _n, s, _c, _g in parts])  # compound for a mesh or IGES
                 io.export_shape(whole, path, units)  # write
         except (ftr.FeatureError, OSError) as exc:  # failed
             self.ctx.report("Error", f"CAD: Export {path.name}: {exc}", "cad")  # Problems tab

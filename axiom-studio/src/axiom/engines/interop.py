@@ -897,7 +897,7 @@ def write_step(shape, path: Path, units: str = "mm") -> None:  # STEP file with 
         Interface_Static.SetCVal_s("write.step.unit", "MM")  # default
 
 
-def write_step_assembly(parts: list, path: Path, units: str = "mm", top_name: str = "Assembly") -> None:  # STEP with an assembly tree: parts = [(name, shape, "#RRGGBB" or "")]
+def write_step_assembly(parts: list, path: Path, units: str = "mm", top_name: str = "Assembly") -> None:  # STEP with an assembly tree: parts = [(name, shape, "#RRGGBB" or "") or (name, shape, colour, "Group/Sub")]
     from OCP.IFSelect import IFSelect_RetDone  # status
     from OCP.Interface import Interface_Static  # settings
     from OCP.Quantity import Quantity_Color, Quantity_TOC_sRGB  # colour
@@ -917,13 +917,24 @@ def write_step_assembly(parts: list, path: Path, units: str = "mm", top_name: st
     ct = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())  # colours
     top = st.NewShape()  # assembly label
     TDataStd_Name.Set_s(top, TCollection_ExtendedString(top_name))  # name it
-    for name, shape, colour in parts:  # each part
+    groups: dict[str, object] = {"": top}  # group path -> its assembly label
+    def group_label(path: str):  # the sub-assembly for "A/B", made (with its parents) on first use
+        if path not in groups:  # new group
+            parent, _, leaf = path.rpartition("/")  # its parent path and own name
+            lab = st.NewShape()  # assembly label
+            TDataStd_Name.Set_s(lab, TCollection_ExtendedString(leaf))  # name
+            st.AddComponent(group_label(parent), lab, TopLoc_Location())  # inside its parent
+            groups[path] = lab  # remember
+        return groups[path]  # label
+    for item in parts:  # each part: (name, shape, colour) or (name, shape, colour, "Group/Sub")
+        name, shape, colour = item[0], item[1], item[2]  # fields
+        where = (item[3] if len(item) > 3 else "").strip("/")  # group path
         label = st.AddShape(shape, False)  # simple shape
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))  # name
         if colour:  # coloured
             r, g, b = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))  # sRGB
             ct.SetColor(label, Quantity_Color(r, g, b, Quantity_TOC_sRGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)  # set
-        st.AddComponent(top, label, TopLoc_Location())  # instance in the assembly
+        st.AddComponent(group_label(where), label, TopLoc_Location())  # instance in its group
     st.UpdateAssemblies()  # finish
     writer = STEPCAFControl_Writer()  # writer
     Interface_Static.SetCVal_s("write.step.unit", _STEP_UNIT[units])  # unit
