@@ -2,8 +2,13 @@
 name: Axiom Studio solvers
 # When to run
 on:
-  # Manual only, to save Actions minutes (long solver builds plus a Windows job)
-  # Run by hand from the Actions tab
+  # Pull requests that change the solver tests or this file (the repository is public, so runs are free)
+  pull_request:
+    # Only into the app branch
+    branches: [axiom-studio]
+    # Only these paths (long solver builds plus a Windows job)
+    paths: ["axiom-studio/tests/test_solvers.py", ".github/workflows/axiom-solvers.yml"]
+  # Run by hand from the Actions tab (GitHub lists it there once it has run at least once)
   workflow_dispatch:
 # A newer run on the same branch cancels the older one
 concurrency:
