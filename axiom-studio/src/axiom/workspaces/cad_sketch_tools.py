@@ -35,15 +35,25 @@ class SketchToolsMixin:  # mixed into the CAD workspace
     def tool_mirror(self) -> None:  # mirror
         self._sketch_tool("mirror", "Mirror entities: click an entity, then a line (or the x or y axis) as the mirror line.")  # start
 
-    def tool_relation(self) -> None:  # relations menu
+    def relation_menu(self) -> QMenu:  # the relation picker, built once; tests and the ribbon use the same object
+        menu = getattr(self, "_relation_menu", None)  # built before
+        if menu is None:  # first use
+            menu = self._relation_menu = QMenu(self)  # popup
+            for kind in solver.RELATIONS:  # each relation
+                menu.addAction(kind.capitalize()).setData(kind)  # entry
+            menu.triggered.connect(lambda act: self.pick_relation(act.data()))  # choose
+        return menu  # menu
+
+    def tool_relation(self) -> None:  # relations menu (shown without blocking: QMenu.exec would hold the event loop, so scripts and tests could not drive it)
         self._ensure_sketch()  # sketch open
-        menu = QMenu(self)  # popup
-        for kind in solver.RELATIONS:  # each relation
-            menu.addAction(kind.capitalize()).setData(kind)  # entry
-        act = menu.exec(QCursor.pos())  # choose
-        if act is not None:  # picked
-            self.sketch_view.set_tool("rel_" + act.data())  # relation tool
-            self.ctx.log(f"Relation '{act.data()}': click the entity (or the two entities) it applies to.")  # hint
+        menu = self.relation_menu()  # picker
+        btn = self.tool_buttons.get("Relations")  # the ribbon button
+        pos = btn.mapToGlobal(btn.rect().bottomLeft()) if btn is not None and btn.isVisible() else QCursor.pos()  # under the button
+        menu.popup(pos)  # show and return at once
+
+    def pick_relation(self, kind: str) -> None:  # a relation was chosen (menu click or direct call)
+        self.sketch_view.set_tool("rel_" + kind)  # relation tool
+        self.ctx.log(f"Relation '{kind}': click the entity (or the two entities) it applies to.")  # hint
 
     def _sketch_message(self, text: str) -> None:  # hints and errors from the canvas
         self.ctx.log(text)  # console

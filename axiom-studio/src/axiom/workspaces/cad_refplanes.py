@@ -41,6 +41,26 @@ class RefDialog(QDialog):  # asks how to make a reference plane, axis or point
         buttons.accepted.connect(self.accept)  # OK
         buttons.rejected.connect(self.reject)  # cancel
         form.addRow(buttons)  # row
+        self.form = form  # kept for the row switch
+        self.how.currentTextChanged.connect(self._show_rows)  # only the inputs of the chosen method are shown
+        self._show_rows()  # first state
+
+    def used_rows(self) -> set[str]:  # which inputs the chosen method reads: base, about, rule, val, and the number of point coordinates as 'n3', 'n6' or 'n9'
+        how = self.how.currentText()  # method
+        if self.item == "plane":  # planes
+            return {"Offset": {"base", "val"}, "Angle": {"base", "about", "val"}, "Through": {"n9"}}.get(how.split()[0], {"rule"})  # by method
+        if self.item == "axis":  # axes
+            return {"n6"} if how.startswith("Through") else {"base"}  # two points or plane normal
+        return {"base", "n2"} if how.startswith("On") else {"n3"}  # points
+
+    def _show_rows(self, *_args) -> None:  # hide the inputs the method does not read (the form was 600 px tall for every method)
+        used = self.used_rows()  # inputs in use
+        count = next((int(u[1:]) for u in used if u[0] == "n"), 0)  # point coordinates in use
+        for key, widget in (("base", self.base), ("about", self.about), ("rule", self.rule), ("val", self.val)):  # single inputs
+            self.form.setRowVisible(widget, key in used)  # show or hide with its label
+        for i, box in enumerate(self.nums):  # coordinates
+            self.form.setRowVisible(box, i < count)  # first n only
+        self.adjustSize()  # shrink or grow to fit
 
     def values(self) -> dict:  # what the user chose, as arguments for Workspace.add_reference
         n = [b.value() for b in self.nums]  # numbers

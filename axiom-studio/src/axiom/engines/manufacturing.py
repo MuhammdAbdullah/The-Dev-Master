@@ -14,8 +14,8 @@ from ..core.model import SystemModel  # shared model
 from .kicad import PcbInfo  # board data
 
 LIMITS_BOM = "Quantities come from the project model and the board file. Prices, stock and alternates are not looked up (offline)."  # honest limits
-LIMITS_DRAWING = ("Drawn from bounding boxes in the project model, not from full CAD geometry. Dimensions are overall sizes only; "  # part 1
-                  "hidden lines, sections and GD&T need FreeCAD TechDraw. Check every drawing before it goes to a supplier.")  # part 2
+LIMITS_DRAWING = ("Part and exploded sheets are drawn from bounding boxes in the project model (overall sizes only). The CAD part sheet uses hidden-line "  # part 1
+                  "projection of the real solid, with sections, details, GD&T annotations and sheet formats from the CAD Drawing tab. Check every drawing before it goes to a supplier.")  # part 2
 SOURCES = ("PCB", "Mechanical", "Electrical", "Bought-in")  # BOM line sources (filter values)
 
 

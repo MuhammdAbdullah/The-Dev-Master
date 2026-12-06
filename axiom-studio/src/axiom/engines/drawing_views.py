@@ -257,6 +257,23 @@ def _cell_layout(pieces: dict, scale: float, gap: float):  # sizes of grid colum
     return cols, rows, total_w, total_h  # sizes
 
 
+def free_spot(sheet: Sheet, occupied: list, preferred: tuple[float, float], w: float, h: float, margin: float, bottom: float) -> tuple[float, float]:  # lower-left corner for a block w x h mm that touches no occupied rectangle; the preferred spot when it is free or when nothing is
+    def free(x: float, y: float) -> bool:  # no overlap with any rectangle
+        return all(x + w <= rx or rx + rw <= x or y + h <= ry or ry + rh <= y for rx, ry, rw, rh in occupied)  # separated on one axis
+    px, py = preferred  # first choice
+    if free(px, py):  # fine as it is
+        return preferred
+    y = bottom + 2.0  # scan rows from just above the title area
+    while y + h <= sheet.height - margin - 2:  # inside the border
+        x = sheet.width - margin - w - 2  # from the right edge to the left
+        while x >= margin + 2:
+            if free(x, y):  # found
+                return x, y
+            x -= 4.0
+        y += 4.0
+    return preferred  # crowded sheet: keep the old place
+
+
 def build_drawing(project: str, name: str, shape, number: str = "", fmt: str = "A3", projection: str | None = None, sections: list | None = None,
                   details: list | None = None, frames: list | None = None, datums: list | None = None, dims: bool = True) -> Sheet:  # a sheet with the standard views, optional sections, details, dimensions and GD&T
     projection = projection or ("first" if fmt == "A3" else "third")  # ISO sheets first-angle, ANSI third-angle by default
@@ -308,6 +325,7 @@ def build_drawing(project: str, name: str, shape, number: str = "", fmt: str = "
         row_y[r] = y
         y += rows[r] + pad
     where = {}  # name -> (ox, oy, umin, vmin, s_view) for leaders and detail circles
+    occupied = []  # rectangles (x, y, w, h) taken by views, sections and details, with room for labels and dimensions
     for n, p in pieces.items():  # draw views and sections first
         if p["kind"] == "detail":  # later
             continue
@@ -317,6 +335,7 @@ def build_drawing(project: str, name: str, shape, number: str = "", fmt: str = "
         ox += (cols[p["col"]] - w) / 2  # centre within the column
         to = lambda u, v, ox=ox, oy=oy, e=e: (ox + (u - e[0]) * scale, oy + (v - e[1]) * scale)  # model -> sheet
         where[n] = (ox, oy, e[0], e[1], scale, to)
+        occupied.append((ox - 16, oy - 16, w + 32, h + 22))  # view, dimensions, label
         for poly in vd.visible:  # solid lines
             for a, b in zip(poly, poly[1:]):
                 sheet.line(*to(*a), *to(*b))
@@ -342,6 +361,7 @@ def build_drawing(project: str, name: str, shape, number: str = "", fmt: str = "
         oy = row_y[p["row"]]  # row
         mid = (ox + w / 2, oy + h / 2)  # centre of the detail on the sheet
         k = scale  # sheet mm per detail mm (the zoom is already in dv)
+        occupied.append((ox - 4, oy - 4, w + 8, h + 14))  # detail circle and label
         for poly in dv.visible:  # solid
             for a, b in zip(poly, poly[1:]):
                 sheet.line(mid[0] + a[0] * k, mid[1] + a[1] * k, mid[0] + b[0] * k, mid[1] + b[1] * k)
@@ -423,6 +443,7 @@ def build_drawing(project: str, name: str, shape, number: str = "", fmt: str = "
             if tgt and vname in where:
                 f["to"] = where[vname][5](*tgt)
             fl.append(f)
+        bx, by = free_spot(sheet, occupied, (bx, by), 68.0, len(fl) * 10.0 + 6.0, margin, bottom)  # keep clear of the views
         gdt.place_frames(sheet, fl, bx, by)
     # the scale is known only now: refresh the title block text
     sheet.entities = [e for e in sheet.entities if not (e[0] == "text" and str(e[3]).startswith("Scale "))]  # drop the placeholder

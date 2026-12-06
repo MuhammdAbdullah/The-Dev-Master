@@ -1037,6 +1037,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
 
     def _fit(self) -> None:  # zoom to fit
         self.view.zoom = 1.0  # fit
+        self.view.pan = self.view.pan * 0  # and centred
         self.view.update()  # repaint
 
     def _set_display(self, mode: str) -> None:  # shaded or wireframe
