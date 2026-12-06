@@ -326,6 +326,10 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.depth.setSuffix(" mm")  # unit
         dform = QFormLayout()  # depth row
         dform.addRow("Extrude depth", self.depth)  # row
+        self.depth_dir = QComboBox()  # which way the sketch is pushed
+        self.depth_dir.addItems(["normal", "flip", "both"])  # along the plane normal, against it, depth on each side
+        self.depth_dir.setToolTip("normal = along the sketch plane normal (Top +z, Front -y, Right +x); flip = the opposite way; both = the depth on each side of the sketch")  # explain
+        dform.addRow("Direction", self.depth_dir)  # row
         col.addLayout(dform)  # add
         ext = QPushButton("Extrude")  # extrude now
         ext.setObjectName("Primary")  # main action
@@ -574,12 +578,13 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         if self._ocp_ok():  # exact solid with booleans
             self._extrude_as_feature(sketch, depth)  # feature history
             return  # done
+        direction = self.depth_dir.currentText()  # normal, flip or both
         try:  # closed outline needed
-            res = sk.extrude(sketch, depth)  # mesh and volume
+            res = sk.extrude(sketch, depth, direction=direction)  # mesh and volume (on the sketch's plane)
         except ValueError as exc:  # open sketch
             self.ctx.report("Warning", f"Extrude: {exc}", "cad")  # explain
             return  # stop
-        self.extrudes.append({"name": f"Extrude {len(self.extrudes) + 1}", "sketch": sketch.name, "depth": depth})  # remember the feature
+        self.extrudes.append({"name": f"Extrude {len(self.extrudes) + 1}", "sketch": sketch.name, "depth": depth, "direction": direction})  # remember the feature
         self._save_sketches()  # save
         self.exit_sketch()  # back to 3D
         self._show_extrudes()  # draw
@@ -595,7 +600,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             if sketch is None:  # sketch gone
                 continue  # skip
             try:  # sketch may have been opened since
-                res = sk.extrude(sketch, ex["depth"])  # mesh
+                res = sk.extrude(sketch, ex["depth"], direction=ex.get("direction", "normal"))  # mesh
             except ValueError:  # no longer closed
                 continue  # skip
             self.view.add_body(res.triangles, "#9AA4B1", (shift, 0.0, 0.0))  # grey body
@@ -803,6 +808,9 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             return True  # fine
         try:  # build
             self.part_shape = ftr.build(self._effective())  # shape
+            if self._follow_refs():  # planes that follow the part moved the sketches on them: build once more
+                self._sync_sketches()  # features take the moved sketches
+                self.part_shape = ftr.build(self._effective())  # shape on the new planes
         except ftr.FeatureError as exc:  # failed
             if not quiet:  # tell the user
                 self.ctx.report("Error", f"CAD: {exc}", "cad")  # Problems tab
@@ -862,7 +870,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self._prune_picks()  # picks on bodies that are gone
 
     def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
-        if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0}):  # build it
+        if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0, "direction": self.depth_dir.currentText()}):  # build it
             self.exit_sketch()  # back to 3D
 
     @staticmethod

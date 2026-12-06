@@ -140,6 +140,8 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
                 shade = 0.35 + 0.65 * abs(sum(n[i] * light[i] for i in range(3)) / length)  # flat shading, two-sided
                 s = [self._project(p, cx, cy, scale, eye) for p in v]  # projected corners
                 faces.append((body_no, sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), self._tint(marks, body_no, ti, colour).darker(int(100 / max(shade, 0.05))), creases[ti] if creases else None))  # keep face
+        from .refgeom_draw import ref_faces  # reference planes, axes, points join the same back-to-front sort
+        faces += ref_faces(self, centre, cx, cy, scale, eye)  # translucent sheets in front of or behind the model
         body_depth = {}  # mean depth of each body
         for f in faces:  # each face
             body_depth.setdefault(f[0], []).append(f[1])  # collect depths
@@ -149,7 +151,10 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         painter.setRenderHint(QPainter.Antialiasing, False)  # faster
         edge_pen = QPen(QColor("#1B1F27"), 1.1)  # feature edge lines
         for _depth, poly, colour, crease in faces:  # draw back to front
-            if self.display == "wireframe":  # edges only
+            if colour.alpha() < 255:  # translucent reference sheet: fill only, whatever the display mode
+                painter.setPen(Qt.NoPen)  # no outline (it would double up between cells)
+                painter.setBrush(colour)  # fill
+            elif self.display == "wireframe":  # edges only
                 painter.setPen(colour.darker(130))  # edge colour
                 painter.setBrush(Qt.NoBrush)  # no fill
             else:  # shaded
@@ -165,7 +170,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         text = QColor("#2B2F36") if self.light_style else QColor("#A9B1BF")  # readable on the background
         from .refgeom_draw import paint_refs  # reference geometry overlay
         painter.setRenderHint(QPainter.Antialiasing, True)  # smooth overlay lines
-        paint_refs(self, painter, centre, cx, cy, scale)  # planes, axes, points
+        paint_refs(self, painter)  # names of the reference items
         if self.show_triad:  # axes in the corner
             painter.setRenderHint(QPainter.Antialiasing, True)  # smooth lines
             ox, oy = 42, self.height() - 52  # triad origin

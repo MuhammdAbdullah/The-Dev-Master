@@ -164,7 +164,7 @@ class Sketch:  # entities on one plane
     def place_on(self, plane) -> None:  # put the sketch on a RefPlane (default or user)
         from .refgeom import STANDARD  # default planes
         self.plane = plane.name  # name
-        self.plane_def = None if STANDARD.get(plane.name) is not None and STANDARD[plane.name].to_dict() == plane.to_dict() else plane.to_dict()  # default planes need no frame
+        self.plane_def = None if STANDARD.get(plane.name) is not None and STANDARD[plane.name].frame_dict() == plane.frame_dict() else plane.frame_dict()  # default planes need no frame
 
     @classmethod  # alternate constructor
     def from_dict(cls, data: dict) -> "Sketch":  # from saved data
@@ -241,7 +241,9 @@ class ExtrudeResult:  # one extruded body
     limits: str = LIMITS  # honest limits
 
 
-def extrude(sketch: Sketch, depth_mm: float, base_z: float = 0.0) -> ExtrudeResult:  # boss-extrude every closed profile upwards
+def extrude(sketch: Sketch, depth_mm: float, base_z: float = 0.0, direction: str = "normal") -> ExtrudeResult:  # boss-extrude every closed profile along the sketch plane's normal ("normal"), against it ("flip") or depth_mm each way ("both"); the mesh sits on the sketch plane
+    if direction not in ("normal", "flip", "both"):  # typo
+        raise ValueError("Extrude direction must be normal, flip or both")  # clear error
     if depth_mm <= 0:  # must go somewhere
         raise ValueError("Extrude depth must be greater than zero")  # clear error
     profs = sketch.profiles()  # closed outlines
@@ -249,9 +251,10 @@ def extrude(sketch: Sketch, depth_mm: float, base_z: float = 0.0) -> ExtrudeResu
         raise ValueError("The sketch has no closed outline. Draw a rectangle, a circle or lines that end where they started.")  # clear error
     tris = []  # mesh
     volume = 0.0  # total
-    z0, z1 = base_z, base_z + depth_mm  # bottom and top
+    z0, z1 = {"normal": (base_z, base_z + depth_mm), "flip": (base_z - depth_mm, base_z), "both": (base_z - depth_mm, base_z + depth_mm)}[direction]  # bottom and top along the normal
+    height = z1 - z0  # total
     for poly in profs:  # each outline
-        volume += polygon_area(poly) * depth_mm  # prism volume
+        volume += polygon_area(poly) * height  # prism volume
         for i0, i1, i2 in _triangulate(poly):  # caps
             tris.append(((*poly[i0], z1), (*poly[i1], z1), (*poly[i2], z1)))  # top cap
             tris.append(((*poly[i0], z0), (*poly[i2], z0), (*poly[i1], z0)))  # bottom cap (reversed)
@@ -259,6 +262,9 @@ def extrude(sketch: Sketch, depth_mm: float, base_z: float = 0.0) -> ExtrudeResu
             p, q = poly[i], poly[(i + 1) % len(poly)]  # edge
             tris.append(((*p, z0), (*q, z0), (*q, z1)))  # wall triangle 1
             tris.append(((*p, z0), (*q, z1), (*p, z1)))  # wall triangle 2
+    plane = sketch.placement()  # frame of the sketch plane
+    if not plane.is_top():  # sketched on another plane: the mesh must sit there too (it used to stay on the Top plane)
+        tris = [tuple(plane.to_world(*q) for q in tri) for tri in tris]  # (u, v, w) -> world
     return ExtrudeResult(tris, volume, len(profs))  # result
 
 

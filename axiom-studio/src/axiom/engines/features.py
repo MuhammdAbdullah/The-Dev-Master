@@ -212,6 +212,19 @@ def _place(tool, sketch: Sketch):  # move a tool built in sketch coordinates (z 
 
 
 # ---- tools: the solid each feature adds or removes ----------------------------------
+DIRECTIONS = ("normal", "flip", "both")  # extrude and cut: along the plane normal, against it, or depth on each side of the start height
+
+
+def extrude_span(z0: float, depth: float, direction: str = "normal") -> tuple[float, float]:  # (lowest height along the sketch normal, total height) of an extrude from start height z0
+    if direction not in DIRECTIONS:  # typo or corrupt file
+        raise FeatureError(f"Extrude direction must be one of {', '.join(DIRECTIONS)}")  # clear error
+    if direction == "flip":  # against the normal
+        return z0 - depth, depth  # from z0 - depth up to z0
+    if direction == "both":  # depth each way
+        return z0 - depth, 2 * depth  # total 2 x depth, centred on the start height
+    return z0, depth  # along the normal
+
+
 def _tool_extrude(p: dict):  # solid swept from the sketch
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
     from OCP.gp import gp_Vec  # vector
@@ -219,7 +232,8 @@ def _tool_extrude(p: dict):  # solid swept from the sketch
     if depth <= 0:  # must go somewhere
         raise FeatureError("Extrude depth must be greater than zero")  # clear error
     z0 = float(p.get("z0", 0.0))  # start height
-    solids = [BRepPrimAPI_MakePrism(f, gp_Vec(0, 0, depth)).Shape() for f in sketch_faces(_sketch_of(p), z0)]  # one per outline
+    lo, height = extrude_span(z0, depth, p.get("direction", "normal"))  # where the prism starts and how tall it is
+    solids = [BRepPrimAPI_MakePrism(f, gp_Vec(0, 0, height)).Shape() for f in sketch_faces(_sketch_of(p), lo)]  # one per outline
     return _union(solids)  # one tool
 
 
