@@ -26,6 +26,7 @@ from ..engines import configurations as cfgs  # variant maths
 from .cad_history_ui import HistoryMixin  # version history
 from .cad_properties import PropertiesMixin  # custom properties
 from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
+from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -50,7 +51,7 @@ RIBBON = {  # command tabs in the familiar order
                ("Trim", "trim", None, ""), ("Offset", "offset", None, ""), ("Mirror entities", "mirror", None, "")],  # planned editing tools
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
-    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "clearance_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
+    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
                  ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
@@ -72,7 +73,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -113,6 +114,7 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         self._init_configurations()  # saved variants
         self._init_assembly()  # saved components and mates
         self._init_sheetmetal()  # saved sheet metal part
+        self._init_picking_ui()  # click-to-select faces and edges, hidden bodies
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
         self.part_shape = None  # result of the feature history
@@ -398,8 +400,9 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         status.setContentsMargins(8, 2, 8, 2)  # small margin
         self.status = QLabel(f"Engine: {cad.backend_name() or 'none found'}")  # engine line (kept for older callers)
         self.editing = QLabel("Editing part: Chassis (RB-1)")  # what is being edited
+        self.pick_status = QLabel("")  # what is picked or hovered in the 3D view (area, length, type, measurements)
         units = QLabel("MMGS (mm, g, s)")  # unit system
-        for w in (self.status, self.editing):  # left side
+        for w in (self.status, self.editing, self.pick_status):  # left side
             status.addWidget(w)  # add
             status.addSpacing(24)  # gap
         status.addStretch(1)  # push units right
@@ -610,7 +613,7 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         return f"{base} {n}"  # free name
 
     def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self)  # form
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts())  # form
         return dlg.values() if dlg.exec() else None  # values or cancel
 
     def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
@@ -652,6 +655,8 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         kind, params = fui.make_params(tool, values)  # feature kind and parameters
         if not self._freeze_sketches(params):  # the dialog gives sketch names; the feature stores the sketches themselves so they survive later edits
             return False  # a sketch is missing
+        if not self._attach_picks(tool, params):  # 'picked' uses the faces and edges selected in the 3D view
+            return False  # nothing selected
         if self.rollback is not None:  # new features go at the end
             self.ctx.report("Warning", "Roll forward first (right-click a feature, Roll forward): new features are added at the end of the history.", "cad")  # explain
             return False  # stop
@@ -743,7 +748,7 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p))  # form with stored values
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
         return dlg.exec() and self.update_feature(index, dlg.values())  # apply
 
     def update_feature(self, index: int, values: dict) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build
@@ -752,6 +757,8 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         _kind, params = fui.make_params(tool, values)  # new parameters
         if not self._freeze_sketches(params):  # names -> stored sketches
             return False  # a sketch is missing
+        if not self._attach_picks(tool, params, f.p):  # keep or replace picked descriptors
+            return False  # nothing to use
         old = f.p  # keep for undo
         f.p = params  # try
         if not self._rebuild_part():  # does not build
@@ -816,10 +823,12 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
 
     def _redraw(self) -> None:  # draw the chassis (when built), the board, legacy extrudes and the feature part
         self.view.clear()  # new picture
+        self._topos.clear()  # pick numbering is rebuilt below
         if self._draw_assembly():  # an assembly replaces the single-part picture
+            self._prune_picks()  # picks on bodies that are gone
             return  # drawn
         if self.result is not None:  # chassis built
-            self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"))  # chassis in the CAD hue or its own colour
+            self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"), key="chassis")  # chassis in the CAD hue or its own colour
             self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made by the older mesh extrude
         if self.part_shape is not None:  # feature part
@@ -832,8 +841,13 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
                 except ftr.FeatureError as exc:  # no longer valid
                     self.section = None  # back to the whole part
                     self.ctx.report("Warning", f"Section view cleared: {exc}", "cad")  # explain
-            self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0))  # grey body unless coloured
+            if self.section is None:  # whole part: triangles know their B-rep face, polylines their edge, so it can be picked
+                pm = self._tessellate_pick("part", self.part_shape)  # mesh with pick maps
+                self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
+            else:  # section: display only, not pickable
+                self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part")  # grey body unless coloured
         self._draw_sheetmetal()  # sheet metal body
+        self._prune_picks()  # picks on bodies that are gone
 
     def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
         if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0}):  # build it
@@ -901,7 +915,8 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         persp.setChecked(self.view.perspective)  # current
         persp.toggled.connect(self.view.set_perspective)  # switch
         menu.addSeparator()  # planned below
-        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)"):  # not built
+        self._add_pick_menu_items(menu, pos)  # hide, show, clear selection, measure
+        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)"):  # not built
             menu.addAction(name).setEnabled(False)  # shown greyed out
         menu.popup(self.view.mapToGlobal(pos))  # show it
         self._last_menu = menu  # keep for tests
@@ -1043,7 +1058,7 @@ class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixi
         self.ctx.project.model.files["chassis_step"] = "cad/chassis.step"  # remember files
         self.ctx.project.model.files["chassis_stl"] = "cad/chassis.stl"  # remember files
         self.view.clear()  # new picture
-        self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"))  # chassis in the CAD hue or its own colour
+        self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"), key="chassis")  # chassis in the CAD hue or its own colour
         self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made from sketches
         m = self.result.mass  # mass properties
