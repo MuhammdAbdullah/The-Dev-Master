@@ -191,7 +191,7 @@ class AssemblyMixin:  # methods added to the CAD workspace
                 continue  # skip
             path = self.ctx.project.path(f"cad/asm_{c.name}.stl")  # mesh file
             cad.occt_write_stl(shape, path)  # tessellate
-            self.view.add_body(cad.read_stl(path), COLOURS[i % len(COLOURS)])  # coloured body
+            self.view.add_body(cad.read_stl(path), self.colour_of(c.name, COLOURS[i % len(COLOURS)]))  # its own colour or the next in the cycle
         return True  # drawn
 
     def _add_assembly_rows(self, root) -> None:  # tree rows: components and mates
@@ -208,6 +208,7 @@ class AssemblyMixin:  # methods added to the CAD workspace
     def _component_menu(self, name: str, pos_global) -> None:  # right-click on a component row
         menu = QMenu(self.tree)  # menu
         menu.addAction("Move...", lambda: self.edit_component(name))  # position dialog
+        menu.addAction("Appearance...", lambda: self.appearance_tool(f"Component: {name}"))  # colour
         menu.addAction("Remove", lambda: self.remove_component(name))  # take out
         menu.popup(pos_global)  # show it
         self._last_tree_menu = menu  # keep for tests

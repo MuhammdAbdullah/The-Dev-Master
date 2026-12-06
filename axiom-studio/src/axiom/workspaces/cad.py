@@ -18,6 +18,7 @@ from ..engines import sketch as sk  # Axiom sketches and extrude
 from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
+from .cad_appearance import AppearanceMixin  # colours per part and component
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -35,7 +36,7 @@ RIBBON = {  # command tabs in the familiar order
                  ("Extruded cut", "cut", "feat_cut", ""), ("Hole", "hole", "feat_hole", ""), ("Revolved cut", "revolve", "feat_revolved_cut", ""),  # remove material
                  ("Fillet", "fillet", "feat_fillet", ""), ("Chamfer", "chamfer", "feat_chamfer", ""), ("Linear pattern", "pattern", "feat_linear_pattern", ""), ("Circular pattern", "cpattern", "feat_circular_pattern", ""),  # finishing
                  ("Rib", "rib", "feat_rib", ""), ("Draft", "draft", "feat_draft", ""), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
-                 ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", "")],  # working tools
+                 ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", ""), ("Appearance", "appearance", "appearance_tool", "")],  # working tools
     "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
                ("Relations", "constraint", None, "Horizontal, vertical, coincident, equal, tangent"), ("Arc", "arc", None, ""), ("Spline", "spline", None, ""),  # planned drawing tools
@@ -64,7 +65,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -99,6 +100,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         self.canvas_layout.addWidget(self.view_stack, 1)  # fill
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
+        self._init_appearance()  # saved colours
         self._init_assembly()  # saved components and mates
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
@@ -196,7 +198,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         self.tree.itemDoubleClicked.connect(lambda item, _c: self.edit_feature(item.data(0, Qt.UserRole)) if item.data(0, Qt.UserRole) is not None else None)  # double-click edits a feature
         pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._properties_page()),  # working pages
                  ("config", "Configurations: planned", self._planned_page("Configurations (variants of one part) are planned. See the Roadmap.")),  # planned
-                 ("display", "Display manager: planned", self._planned_page("Display manager (appearances and decals) is planned. See the Roadmap."))]  # planned
+                 ("display", "Display manager (colours)", self._display_page())]  # colours
         for i, (kind, tip, page) in enumerate(pages):  # each tab
             btn = QToolButton()  # tab button
             btn.setIcon(make_icon(kind, "#4F8EF7", 24))  # icon
@@ -349,8 +351,8 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         section.setEnabled(False)  # greyed out
         hide = self._view_button("hide", "Hide and show bodies: planned (see Roadmap)")  # planned
         hide.setEnabled(False)  # greyed out
-        appearance = self._view_button("appearance", "Appearances: planned (see Roadmap)")  # planned
-        appearance.setEnabled(False)  # greyed out
+        appearance = self._view_button("appearance", "Appearance (colour of the part or a component)")  # works
+        appearance.clicked.connect(lambda _c=False: self.appearance_tool())  # open the dialog
         persp = self._view_button("views3d", "Perspective: planned (orthographic only today)")  # planned
         persp.setEnabled(False)  # greyed out
         camera = self._view_button("fit", "Camera and lighting presets: planned")  # planned
@@ -802,7 +804,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         if self._draw_assembly():  # an assembly replaces the single-part picture
             return  # drawn
         if self.result is not None:  # chassis built
-            self.view.add_body(cad.read_stl(self.result.stl), "#F5A524")  # chassis in the CAD hue
+            self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"))  # chassis in the CAD hue or its own colour
             self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made by the older mesh extrude
         if self.part_shape is not None:  # feature part
@@ -815,7 +817,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
                 except ftr.FeatureError as exc:  # no longer valid
                     self.section = None  # back to the whole part
                     self.ctx.report("Warning", f"Section view cleared: {exc}", "cad")  # explain
-            self.view.add_body(cad.read_stl(stl), "#9AA4B1", (shift, 0.0, 0.0))  # grey body
+            self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0))  # grey body unless coloured
 
     def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
         if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0}):  # build it
@@ -872,6 +874,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         style.addAction("Shaded", lambda: self._set_display("shaded"))  # works
         style.addAction("Wireframe", lambda: self._set_display("wireframe"))  # works
         menu.addAction("Rebuild", self.rebuild)  # works
+        menu.addAction("Appearance...", self.appearance_tool)  # colours
         menu.addAction("Section view...", self.section_view)  # works for feature parts
         if self.section is not None:  # a section is showing
             menu.addAction("Clear section", self.clear_section)  # back to whole
@@ -979,6 +982,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
             pcb = QTreeWidgetItem(self.tree, ["PCB (from Circuit and PCB)"])  # assembly member
             QTreeWidgetItem(pcb, ["Mates (planned)"])  # honest placeholder
         self._decorate_tree()  # icons like the familiar feature manager
+        self._refresh_appearance_list()  # display manager follows the tree
         root.setExpanded(True)  # show the part's rows
 
     def _decorate_tree(self) -> None:  # an icon on every tree row: grey when suppressed or rolled back
@@ -1016,7 +1020,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         self.ctx.project.model.files["chassis_step"] = "cad/chassis.step"  # remember files
         self.ctx.project.model.files["chassis_stl"] = "cad/chassis.stl"  # remember files
         self.view.clear()  # new picture
-        self.view.add_body(cad.read_stl(self.result.stl), "#F5A524")  # chassis in the CAD hue
+        self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"))  # chassis in the CAD hue or its own colour
         self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made from sketches
         m = self.result.mass  # mass properties
