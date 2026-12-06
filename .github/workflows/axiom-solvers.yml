@@ -53,7 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglu1-mesa \
-            ngspice gmsh calculix-ccx gfortran cmake build-essential libblas-dev liblapack-dev \
+            ngspice libngspice0 openfoam gmsh calculix-ccx gfortran cmake build-essential libblas-dev liblapack-dev \
             libtinyxml-dev libhdf5-dev libboost-all-dev libcgal-dev libvtk9-dev libfparser-dev
       # Re-use the solvers built by an earlier run when their sources have not changed
       - name: Cache built solvers
@@ -149,7 +149,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # Commands
         run: |
-          gh release download -R Hopsan/hopsan --pattern '*bookworm_amd64.deb' -D /tmp/hopsan
+          gh api "repos/Hopsan/hopsan/releases/latest" --jq '.assets[].name' | tee /tmp/hopsan-assets.txt
+          deb=$(grep -m1 -E 'noble.*amd64\.deb$' /tmp/hopsan-assets.txt || grep -m1 -E 'jammy.*amd64\.deb$' /tmp/hopsan-assets.txt || grep -m1 -E 'bookworm_amd64\.deb$' /tmp/hopsan-assets.txt)
+          gh release download -R Hopsan/hopsan --pattern "$deb" -D /tmp/hopsan
+          if dpkg-deb -f /tmp/hopsan/*.deb Depends | grep -q libicu72; then
+            icu=$(curl -s https://deb.debian.org/debian/pool/main/i/icu/ | grep -o 'libicu72_[^"]*_amd64\.deb' | sort -u | tail -1)
+            curl -sSLo /tmp/hopsan/$icu https://deb.debian.org/debian/pool/main/i/icu/$icu
+          fi
           sudo apt-get install -y /tmp/hopsan/*.deb
           dpkg -L hopsan | grep -m1 '/hopsancli$' | xargs dirname >> "$GITHUB_PATH"
       # Which engines were found (for the log)
@@ -160,18 +166,27 @@ jobs:
         run: '"$pythonLocation/bin/python" -c "from axiom.engines.discovery import discover_engines; [print(f''{e.id:12} {e.path}'') for e in discover_engines()]"'
       # Golden tests and the other tests that use these engines
       - name: Solver tests
-        # Inside the ROS 2 environment so ros2, colcon and gz work
-        shell: bash -el {0}
         # App folder
         working-directory: axiom-studio
         # No screen
         env:
           # Qt without a display
           QT_QPA_PLATFORM: offscreen
-        # Run them
+        # Plain shell so the PATH set by earlier steps is kept (a login shell resets it)
         run: |
-          micromamba run -n ros "$pythonLocation/bin/python" -m pytest -q -rs --durations=15 tests/test_solvers.py tests/test_kicad.py tests/test_cad_robot.py tests/test_fluid.py tests/test_analysis.py tests/test_spice.py
-  # Windows: the solvers the installer ships natively
+          "$pythonLocation/bin/python" -m pytest -q -rs --durations=15 tests/test_solvers.py tests/test_kicad.py tests/test_cad_robot.py tests/test_fluid.py tests/test_analysis.py tests/test_spice.py -k "not ros2"
+      # The ROS 2 test needs the ROS environment activated around the app's Python
+      - name: ROS 2 test
+        # App folder
+        working-directory: axiom-studio
+        # No screen
+        env:
+          # Qt without a display
+          QT_QPA_PLATFORM: offscreen
+        # Run only the ROS test inside the ROS environment
+        run: |
+          "$MAMBA_EXE" run -r "$MAMBA_ROOT_PREFIX" -n ros "$pythonLocation/bin/python" -m pytest -q -rs tests/test_solvers.py -k ros2
+
   windows:
     # Main target system
     runs-on: windows-latest
