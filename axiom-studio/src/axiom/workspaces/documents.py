@@ -127,6 +127,7 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             mf.mark_changes(self.lines, previous)  # mark new and changed lines
         self.rev_name = rev_name  # remember for the header
         self.items = mf.assembly_from_model(self.ctx.project.model, self.pcb)  # bodies
+        self._set_explode_range()  # slider follows the saved explode steps
         self._fill_table()  # BOM tab
         self.steps.setPlainText(mf.build_steps_markdown(self.ctx.project.model.name, mf.build_steps(self.ctx.project.model, self.lines, self.pcb)))  # steps tab
         self.sheet_pick.blockSignals(True)  # avoid re-render per item
@@ -158,7 +159,7 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
 
     def sheets(self) -> list[mf.Sheet]:  # every drawing sheet
         name = self.ctx.project.model.name  # project name
-        out = [mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)]  # exploded view first
+        out = [self._exploded_sheet()]  # exploded view first
         for i, it in enumerate(self.items, start=1):  # one drawing per body
             out.append(mf.part_drawing(name, it.name, it.size, f"MFG-{i:03d}"))  # three-view drawing
         cad_sheet = self._cad_part_sheet()  # drawing of the real CAD part, when there is one
@@ -168,6 +169,52 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         if bom_sheet is not None:  # components exist
             out.append(bom_sheet)  # last
         return out  # sheets
+
+    def _saved_assembly(self):  # the CAD assembly file as an Assembly, None when there is none or it cannot be read
+        try:  # a broken file is not fatal
+            from ..engines import assembly as asm  # reader
+            path = self.ctx.project.path("cad/assembly.json")  # file
+            return asm.load_assembly(path) if path.exists() else None  # content
+        except Exception:  # unreadable
+            return None  # none
+
+    def _step_count(self) -> int:  # number of saved explode steps of the CAD assembly (0 = use the plain explode factor)
+        a = self._saved_assembly()  # assembly
+        return len(a.explode_steps) if a is not None and a.components else 0  # steps
+
+    def _explode_local(self, a) -> dict:  # unplaced shapes of the saved assembly's components (read from the project files; components that cannot be read are left out)
+        from ..engines import assembly_structure as ast  # sub-assemblies
+        from ..engines import fasteners as fst  # library parts
+        def leaf(source: str):  # one part, fastener or STEP file
+            if source.startswith("fastener:"):  # library part
+                return fst.from_source_key(source)  # built from its key
+            from ..engines import cad  # STEP reader
+            return cad.occt_read_step(self.ctx.project.path("cad/chassis.step" if source == "chassis" else "cad/part.step" if source == "part" else source))  # file
+        local = {}  # result
+        for c in a.components:  # each
+            src = c.mirror_of and next((x.source for x in a.components if x.name == c.mirror_of), c.source) or c.source  # a mirror uses its seed's part
+            try:  # one unreadable file does not stop the drawing
+                local[c.name] = ast.build_local(src, leaf, lambda r: self.ctx.project.path(r))  # shape
+            except Exception as exc:  # explain
+                self.ctx.report("Warning", f"Exploded drawing: {c.name} left out ({exc})", self.spec.id)  # Problems dock
+        return local  # shapes
+
+    def _exploded_sheet(self):  # the exploded drawing: from the CAD assembly's saved explode steps when it has some, else the plain factor on the model bodies
+        name = self.ctx.project.model.name  # project name
+        a = self._saved_assembly()  # CAD assembly
+        if a is None or not a.components or not a.explode_steps:  # no saved steps
+            return mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # old behaviour
+        from ..engines import assembly_view as av  # explode offsets
+        try:  # needs OpenCASCADE and readable files
+            local = self._explode_local(a)  # shapes
+            a.components = [c for c in a.components if c.name in local]  # only what could be read
+            progress = self.explode.value() / 10  # slider counts tenths of a step
+            items = av.exploded_items(a, local, progress)  # boxes moved by the saved steps
+        except Exception as exc:  # fall back
+            self.ctx.report("Warning", f"Exploded drawing from the saved steps failed ({exc}); using the plain explode factor", self.spec.id)  # Problems dock
+            return mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # old behaviour
+        n = len(a.explode_steps)  # steps
+        return mf.exploded_sheet(name, items, self.lines, 0.0, note=f"Saved explode steps of the CAD assembly: {min(progress, n):.1f} of {n}. Components drawn as bounding boxes.")  # sheet
 
     def _assembly_components(self) -> list:  # components of the CAD assembly, [] when none
         try:  # a broken file is not fatal
@@ -181,7 +228,14 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         if not comps:  # nothing
             return None  # no sheet
         from ..engines import drawing_bom  # BOM grouping
-        return drawing_bom.bom_sheet(self.ctx.project.model.name, "assembly", drawing_bom.assembly_bom(comps))  # sheet
+        def load_sub(rel: str):  # a saved sub-assembly file, None when missing or unreadable
+            try:  # a broken file is not fatal
+                from ..engines import assembly as asm  # reader
+                path = self.ctx.project.path(rel)  # file
+                return asm.load_assembly(path) if path.exists() else None  # content
+            except Exception:  # unreadable
+                return None  # not listed
+        return drawing_bom.bom_sheet(self.ctx.project.model.name, "assembly", drawing_bom.assembly_bom(comps, load_sub))  # sheet, sub-assembly parts included
 
     def _cad_part_shape(self):  # the CAD workspace's feature part as an OpenCASCADE shape, or None
         path = self.ctx.project.path("cad/part.step")  # exported by Mechanical CAD
@@ -224,14 +278,14 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         idx = max(0, self.sheet_pick.currentIndex())  # chosen sheet
         name = self.ctx.project.model.name  # project name
         if idx == 0:  # exploded view
-            sheet = mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # build it
+            sheet = self._exploded_sheet()  # build it
         elif idx > len(self.items):  # the real CAD part or the assembly BOM
             sheet = None  # not chosen yet
             if self.sheet_pick.currentText() == BOM_SHEET:  # BOM
                 sheet = self._bom_sheet()  # build it
             else:  # CAD part
                 sheet = self._cad_part_sheet()  # build it
-            sheet = sheet or mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # exploded view if the part vanished
+            sheet = sheet or self._exploded_sheet()  # exploded view if the part vanished
         else:  # a part drawing
             it = self.items[idx - 1]  # the body
             sheet = mf.part_drawing(name, it.name, it.size, f"MFG-{idx:03d}")  # build it
@@ -250,8 +304,23 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         if self.tabs.currentIndex() == 2:  # drawings tab visible
             self._render_sheet()  # redraw at the new size
 
+    def _set_explode_range(self) -> None:  # with saved explode steps the slider runs from 0 to the number of steps (tenths); without them it is the plain factor 0 to 3
+        n = self._step_count()  # steps
+        want = (0, 10 * n, 10 * n) if n else (0, 30, 10)  # (min, max, value)
+        if (self.explode.minimum(), self.explode.maximum()) != want[:2] or getattr(self, "_explode_steps", 0) != n:  # changed
+            self._explode_steps = n  # remember
+            self.explode.blockSignals(True)  # no render yet
+            self.explode.setRange(want[0], want[1])  # range
+            self.explode.setValue(want[2])  # fully exploded for steps, factor 1.0 otherwise
+            self.explode.blockSignals(False)  # back on
+        self._on_explode_label(self.explode.value())  # text
+
+    def _on_explode_label(self, v: int) -> None:  # slider text
+        n = getattr(self, "_explode_steps", 0)  # steps
+        self.explode_label.setText(f"Step {v / 10:.1f} of {n}" if n else f"Explode {v / 10:.1f}")  # show the value
+
     def _on_explode(self, v: int) -> None:  # explode slider moved
-        self.explode_label.setText(f"Explode {v / 10:.1f}")  # show the value
+        self._on_explode_label(v)  # show the value
         if self.sheet_pick.currentIndex() <= 0:  # exploded view shown
             self._render_sheet()  # redraw
 
@@ -312,7 +381,7 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
                 files.append(mf.sheet_pdf(self.sheets(), out / f"{name}_drawings.pdf"))  # write
             elif oid == "assembly_dxf":  # DXF
                 f = out / f"{name}_exploded.dxf"  # file
-                f.write_text(mf.sheet_dxf(mf.exploded_sheet(self.ctx.project.model.name, self.items, self.lines, self.explode.value() / 10)), encoding="utf-8")  # write
+                f.write_text(mf.sheet_dxf(self._exploded_sheet()), encoding="utf-8")  # write
                 files.append(f)  # keep
             elif oid == "assembly_step":  # STEP bodies
                 files.append(mf.exploded_step(out / f"{name}_assembly.step", self.ctx.project.model.name, self.items, 0.0))  # assembled position

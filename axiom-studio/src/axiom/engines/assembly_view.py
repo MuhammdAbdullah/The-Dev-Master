@@ -7,7 +7,7 @@ from dataclasses import dataclass, field  # records
 from typing import Callable  # type hints
 
 from . import assembly_math as m3  # vectors
-from .assembly import Assembly, ExplodeStep, place  # data model
+from .assembly import Assembly, ExplodeStep, place, placed_shapes  # data model
 from .features import FeatureError, bbox  # errors
 
 LIMITS = "Cost numbers are wall-clock times and counts measured on this machine; memory is an estimate of the triangle storage (72 bytes per triangle), not the real process memory. The cache is keyed by component pose and source object: it cannot see edits inside a source that kept the same object, so rebuild after editing a part."  # honest limits
@@ -65,6 +65,18 @@ def exploded_shapes(asm: Assembly, placed: dict, progress: float) -> dict:  # pl
     return {n: move_shape(s, off.get(n, (0.0, 0.0, 0.0))) for n, s in placed.items()}  # moved
 
 
+def exploded_items(asm: Assembly, local: dict, progress: float) -> list:  # manufacturing AssemblyItems (bounding boxes, centre positions) of the placed components moved by the SAVED explode steps at a progress; used by the Documents exploded drawing
+    from .manufacturing import AssemblyItem  # drawing record
+    placed = placed_shapes(asm, local)  # where everything is
+    off = explode_offsets(asm, progress)  # saved steps
+    items = []  # result
+    for i, (n, s) in enumerate(placed.items(), start=1):  # each component
+        x0, y0, z0, x1, y1, z1 = bbox(s)  # extent
+        o = off.get(n, (0.0, 0.0, 0.0))  # its offset
+        items.append(AssemblyItem(n, (x1 - x0, y1 - y0, z1 - z0), ((x0 + x1) / 2 + o[0], (y0 + y1) / 2 + o[1], (z0 + z1) / 2 + o[2]), i))  # box
+    return items  # items
+
+
 # ---- cache and lightweight mode -------------------------------------------------------------------
 def box_triangles(bb: tuple) -> list:  # 12 triangles of a bounding box (the lightweight stand-in)
     x0, y0, z0, x1, y1, z1 = bb  # extent
@@ -84,6 +96,7 @@ class CacheStats:  # cost numbers of the last refresh
     meshes_built: int = 0  # tessellations done
     meshes_reused: int = 0  # tessellations taken from the cache
     meshes_deferred: int = 0  # lightweight components drawn as boxes
+    meshes_coarse: int = 0  # far components drawn with the simplified (coarse) mesh
     triangles: int = 0  # in all meshes shown
     place_ms: float = 0.0  # time placing
     mesh_ms: float = 0.0  # time tessellating
@@ -95,8 +108,29 @@ class CacheStats:  # cost numbers of the last refresh
 
     def text(self) -> str:  # one line
         return (f"{self.components} components: placed {self.placed_rebuilt} rebuilt / {self.placed_reused} reused ({self.place_ms:.1f} ms); "
-                f"meshes {self.meshes_built} built / {self.meshes_reused} reused / {self.meshes_deferred} lightweight boxes ({self.mesh_ms:.1f} ms); "
+                f"meshes {self.meshes_built} built ({self.meshes_coarse} coarse) / {self.meshes_reused} reused / {self.meshes_deferred} lightweight boxes ({self.mesh_ms:.1f} ms); "
                 f"{self.triangles} triangles, about {self.memory_mb:.2f} MB")  # summary
+
+
+LOD_BOX_RATIO = 0.02  # a component whose size is below this fraction of its distance is drawn as a box
+LOD_COARSE_RATIO = 0.10  # below this fraction it is drawn with the coarse mesh
+COARSE_DEFLECTION_FACTOR = 0.02  # coarse mesh chord error = this fraction of the component size
+
+
+def lod_levels(boxes: dict, eye: tuple[float, float, float]) -> dict[str, str]:  # level of detail per component from the apparent size = size / distance to the eye: "full", "coarse" or "box". boxes: name -> bounding box. A rule of thumb, not a screen-space error bound.
+    out = {}  # result
+    for n, bb in boxes.items():  # each component
+        c = ((bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2)  # centre
+        size = ((bb[3] - bb[0]) ** 2 + (bb[4] - bb[1]) ** 2 + (bb[5] - bb[2]) ** 2) ** 0.5  # diagonal
+        dist = max(((c[0] - eye[0]) ** 2 + (c[1] - eye[1]) ** 2 + (c[2] - eye[2]) ** 2) ** 0.5 - size / 2, 1e-9)  # to the nearest point of its sphere
+        ratio = size / dist  # apparent size
+        out[n] = "box" if ratio < LOD_BOX_RATIO else ("coarse" if ratio < LOD_COARSE_RATIO else "full")  # level
+    return out  # levels
+
+
+def coarse_deflection(shape) -> float:  # chord error of the simplified mesh for a shape
+    x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
+    return max(0.2, COARSE_DEFLECTION_FACTOR * ((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) ** 0.5)  # at least the normal 0.2 mm
 
 
 class ComponentCache:  # remembers placed shapes and meshes per component
@@ -152,24 +186,26 @@ class ComponentCache:  # remembers placed shapes and meshes per component
         st.mesh_ms = 0.0  # time
         st.per_component = {}  # per component
 
-    def mesh(self, name: str, shape, tessellate: Callable[[object], object], lightweight: bool = False, size: Callable[[object], int] | None = None):  # the mesh of one placed shape; lightweight components give a box (the shape is not meshed until resolved)
+    def mesh(self, name: str, shape, tessellate: Callable[[object], object], lightweight: bool = False, size: Callable[[object], int] | None = None, lod: str = "full", coarse: Callable[[object], object] | None = None):  # the mesh of one placed shape; lightweight components (or lod "box") give a box and the shape is not meshed; lod "coarse" uses the simplified mesh (coarse callable, a tessellation with a larger chord error)
         st = self.stats  # numbers
         t0 = time.perf_counter()  # start
-        if lightweight:  # defer
+        if lightweight or lod == "box":  # defer
             tris = box_triangles(bbox(shape))  # 12 triangles
             st.meshes_deferred += 1  # count
             st.triangles += len(tris)  # count
             st.per_component[name] = (len(tris), 0.0, "box")  # record
             return tris  # box only
+        level = "coarse" if (lod == "coarse" and coarse is not None) else "full"  # what is built
         hit = self._mesh.get(name)  # cached
-        if hit and hit[0] is shape:  # same placed shape object
+        if hit and hit[0] is shape and hit[2] == level:  # same placed shape object at the same level
             mesh = hit[1]  # reuse
             st.meshes_reused += 1  # count
             state = "reused"  # label
         else:  # build
-            mesh = tessellate(shape)  # mesh
-            self._mesh[name] = (shape, mesh)  # keep the shape so the comparison stays valid
+            mesh = (coarse if level == "coarse" else tessellate)(shape)  # mesh
+            self._mesh[name] = (shape, mesh, level)  # keep the shape so the comparison stays valid
             st.meshes_built += 1  # count
+            st.meshes_coarse += 1 if level == "coarse" else 0  # count
             state = "built"  # label
         ms = (time.perf_counter() - t0) * 1000.0  # time
         n = size(mesh) if size else len(getattr(mesh, "triangles", mesh))  # triangles

@@ -26,6 +26,8 @@ class AssemblyMotionMixin:  # methods added to the CAD workspace
         self.assembly_report = am.SolveReport()  # last solve
         self.explode_progress = 0.0  # 0 = assembled, n = all n steps done
         self.last_motion = None  # last sweep result
+        self.last_path = None  # last continuous sweep result
+        self.lod_eye = None  # camera position for level of detail (None = every component at full detail)
         self._asm_panel = None  # created on first use
 
     def assembly_cost_text(self) -> str:  # numbers of the last redraw
@@ -175,6 +177,17 @@ class AssemblyMotionMixin:  # methods added to the CAD workspace
             self.ctx.report("Warning", f"Motion: {name} first collides at {res.first_collision:g} ({', '.join(pairs)}). {res.note}", "cad")  # Problems tab
         return res  # result
 
+    def sweep_continuous(self, name: str, v0: float, v1: float, coarse_steps: int = 12, ignore: list | None = None):  # sweep with adaptive steps and swept boxes; finds the first contact value to 0.1 (degree or mm)
+        from ..engines import assembly_sweep as sw  # continuous check
+        res = sw.sweep_path(self.assembly, self._asm_local, name, v0, v1, coarse_steps, set(tuple(p) for p in (ignore or [])))  # state restored
+        self.last_path = res  # for tests and the panel
+        self._refresh_assembly(quiet=True)  # back to the saved state
+        if res.first_contact is None:  # clear
+            self.ctx.log(f"Motion: {res.text()}. {res.note}")  # console
+        else:  # contact
+            self.ctx.report("Warning", f"Motion: {res.text()}. {res.note}", "cad")  # Problems tab
+        return res  # result
+
     # ---- explode ---------------------------------------------------------------------------
     def explode_editor(self) -> bool:  # ribbon Assembly > Explode editor: show the panel
         return self.motion_panel_tool()  # same panel
@@ -288,6 +301,12 @@ class AssemblyMotionMixin:  # methods added to the CAD workspace
         on = not all(c.lightweight for c in self.assembly.components)  # switch everyone
         return self.set_lightweight(on)  # apply
 
+    def set_level_of_detail(self, eye) -> bool:  # draw far components with a coarse mesh or a box by their apparent size seen from eye (x, y, z mm); None switches it off
+        self.lod_eye = None if eye is None else tuple(float(v) for v in eye)  # remember
+        self._after_assembly_change("Level of detail " + ("off" if eye is None else f"from {self.lod_eye}"))  # redraw
+        self.ctx.log("Assembly cost: " + self.assembly_cost_text())  # numbers
+        return True  # done
+
     def set_lightweight(self, on: bool, names: list[str] | None = None) -> bool:  # draw components as boxes (True) or resolve their meshes (False)
         for c in self.assembly.components:  # each
             if names is None or c.name in names:  # chosen
@@ -381,4 +400,4 @@ class AssemblyMotionMixin:  # methods added to the CAD workspace
         j = am.joint(self.assembly, name)  # joint
         lo = j.lo if j.lo is not None else (-180.0 if j.kind == "hinge" else 0.0)  # start
         hi = j.hi if j.hi is not None else (180.0 if j.kind == "hinge" else 100.0)  # end
-        self.sweep_motion(name, lo, hi, 36)  # check
+        self.sweep_continuous(name, lo, hi, 12)  # check along the whole path, not only at stops
