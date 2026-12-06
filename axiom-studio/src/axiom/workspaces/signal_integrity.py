@@ -7,7 +7,6 @@ Quick checks use closed-form formulas (fidelity Low/Medium); the openEMS field s
 from __future__ import annotations  # allow modern type hints
 
 import json  # saved settings and undo snapshots
-import sys  # default Python for openEMS
 from dataclasses import asdict, dataclass, field  # simple records
 from pathlib import Path  # file paths
 
@@ -338,7 +337,7 @@ class Workspace(WorkspaceWidget):  # the SI/EMC workspace
         if st.kind != "microstrip":  # only microstrip is scripted
             self.log.appendPlainText("The field solver script covers microstrip only so far; stripline uses the quick check.")  # honest limit
             return  # nothing
-        py = self.ctx.settings.engine_paths.get("openems_python") or sys.executable  # Python with openEMS
+        py = openems.default_python(self.ctx.settings.engine_paths.get("openems_python"))  # Python with openEMS: setting, bundled WSL Python, then this one
         if not openems.has_openems(py):  # module missing
             self.log.appendPlainText("openEMS is not installed for this Python. Install openEMS or set 'openems_python' in Settings engine paths.")  # say so
             return  # nothing

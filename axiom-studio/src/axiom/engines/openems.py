@@ -9,9 +9,11 @@ from __future__ import annotations  # allow modern type hints
 import json  # results file
 import math  # cell estimate
 import subprocess  # module check
+import sys  # this app's own Python (last fallback)
 from dataclasses import dataclass  # simple record
 from pathlib import Path  # file paths
 
+from .discovery import bundled_root  # folder where the installer puts engines
 from .solver import StudyResult, estimate_ems_memory, run_process, tail  # shared helpers
 from .transmission_line import Stackup  # shared stack-up record
 
@@ -116,6 +118,15 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "results.json
     path = folder / "line.py"  # file
     path.write_text(script, encoding="utf-8")  # save
     return path  # file path
+
+
+def default_python(setting: str | None = None) -> str:  # which Python runs the openEMS script
+    if setting:  # user set "openems_python" in Settings
+        return setting  # use it
+    wsl = bundled_root() / "wsl" / "bin" / "python3.cmd"  # installer's WSL Python that has openEMS and CSXCAD (converts C:\\ paths to /mnt/c)
+    if wsl.is_file():  # bundled with the app
+        return str(wsl)  # use it
+    return sys.executable  # source builds: this Python, if openEMS is installed into it
 
 
 def has_openems(python_exe: str) -> bool:  # does this Python have the openEMS module
