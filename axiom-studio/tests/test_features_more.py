@@ -478,3 +478,16 @@ def test_sweep_path_on_a_reference_plane_follows_the_plane():  # 2 x 2 profile a
 
 
 from OCP.TopAbs import TopAbs_IN as _IN  # state constant used above
+
+
+def test_thread_on_a_shaft_built_on_the_right_plane():  # the shaft and its thread both use the Right plane: the axis is the plane normal (world x), the groove volume is the same Pappus value
+    from axiom.engines.refgeom import STANDARD  # reference geometry
+    plane = STANDARD["Right plane"]  # normal along +x
+    sk = Sketch(plane=plane.name)  # sketch on it
+    sk.place_on(plane)  # frame
+    sk.add("circle", 0, 0, 5)  # 10 mm shaft
+    shaft = ft.Feature("extrude", "Shaft", {"sketch": sk.to_dict(), "depth": 20.0})  # 20 long along x
+    th = ft.Feature("thread", "T", {"sketch": sk.to_dict(), "type": "external", "d": 10.0, "pitch": 1.5, "length": 7.5, "z0": 4.0, "x": 0, "y": 0, "run_out": False})  # 5 turns
+    removed = vol([shaft]) - vol([shaft, th])  # grooves
+    assert vol([shaft]) == pytest.approx(math.pi * 25 * 20, rel=1e-9)  # sanity
+    assert removed == pytest.approx(fm.thread_volume_inside("external", 10.0, 1.5, 5.0), rel=0.02)  # Pappus

@@ -76,7 +76,7 @@ def resolve_hole(p: dict) -> tuple[dict, dict | None]:  # wizard parameters -> (
 def _face_trsf(p: dict, shape):  # gp_Trsf from hole coordinates (z = out of the part, hole goes along -z) to world; for the top face this is a lift to the part's top
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # geometry
     t = gp_Trsf()  # transform
-    if p.get("sketch"):  # drilled from the plane of a sketch (plane origin, normal out of the part)
+    if isinstance(p.get("sketch"), dict):  # drilled from the plane of a sketch (plane origin, normal out of the part)
         plane = Sketch.from_dict(p["sketch"]).placement()  # frame
         t.SetTransformation(gp_Ax3(gp_Pnt(*plane.origin), gp_Dir(*plane.normal), gp_Dir(*plane.x)))  # world -> plane
         return t.Inverted()  # plane -> world
@@ -103,7 +103,7 @@ def _transformed(shape, t):  # copy moved by a transform
 
 
 def hole_tool(p: dict, shape):  # cutter of a plain hole (any style), honouring the face or the sketch plane it is drilled from
-    return _transformed(_tool_hole(p, 0.0, 0.0 if p.get("sketch") else 1.0), _face_trsf(p, shape))  # built from z = 0 down (flush with a sketch plane, which may lie inside the part), then placed
+    return _transformed(_tool_hole(p, 0.0, 0.0 if isinstance(p.get("sketch"), dict) else 1.0), _face_trsf(p, shape))  # built from z = 0 down (flush with a sketch plane, which may lie inside the part), then placed
 
 
 def wizard_tool(ft_p: dict, shape):  # cutter of a wizard hole; also stores the cosmetic thread record in the feature
@@ -268,7 +268,7 @@ def thread_apply(ft, shape):  # the 'thread' feature: a real helical thread on a
     key = (repr(sorted((k, repr(v)) for k, v in pp.items() if k not in ("cosmetic",))), round(volume(shape), 6), tuple(round(v, 6) for v in bbox(shape)))  # same input as last time
     if key in _THREAD_CACHE:  # unchanged rebuild
         return _THREAD_CACHE[key]  # reuse
-    if p.get("sketch"):  # in a plane's frame: build and cut in local coordinates, so move the shape in, cut, move it back
+    if isinstance(p.get("sketch"), dict):  # in a plane's frame: build and cut in local coordinates, so move the shape in, cut, move it back
         t = _face_trsf(p, shape)  # local -> world
         inv = t.Inverted()  # world -> local
         local = _cut_thread_local(_transformed(shape, inv), pp)  # cut in the plane frame

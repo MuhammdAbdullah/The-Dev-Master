@@ -41,7 +41,10 @@ def bbox(shape) -> tuple[float, float, float, float, float, float]:  # xmin, ymi
     from OCP.Bnd import Bnd_Box  # box
     from OCP.BRepBndLib import BRepBndLib  # bounding box of a shape
     box = Bnd_Box()  # container
-    _s(BRepBndLib, "Add")(shape, box)  # fill it
+    try:  # the tight box: the plain one is loose around curved and helical surfaces (it uses their control points), which broke 'top face' tests after a thread
+        _s(BRepBndLib, "AddOptimal")(shape, box, False, False)  # exact for planes, cylinders, B-splines
+    except Exception:  # noqa: BLE001  older wheels
+        _s(BRepBndLib, "Add")(shape, box)  # loose box
     lo, hi = box.CornerMin(), box.CornerMax()  # corners (Bnd_Box.Get() cannot be converted to Python in OCP 8)
     return (lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z())  # six numbers
 

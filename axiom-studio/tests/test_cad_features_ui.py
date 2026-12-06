@@ -151,7 +151,10 @@ def test_tools_that_need_a_body_or_sketch_say_so(page):  # friendly warnings, no
     assert any("sketch" in m.lower() for _l, m in page.reports) and any("body" in m.lower() for _l, m in page.reports)  # both explained
 
 
-@pytest.mark.parametrize("tool", list(fui.SPECS))  # every tool
+NEEDS_SETUP = ("thread", "fillet_face", "fillet_full", "dome", "wrap")  # tools that need a shaft, a round face, a rib or picked faces: their defaults are checked in test_cad_features_more_ui
+
+
+@pytest.mark.parametrize("tool", [t for t in fui.SPECS if t not in NEEDS_SETUP])  # every other tool
 def test_dialog_defaults_build_a_valid_feature(page, qtbot, tool):  # defaults in the dialog are sensible, not just present
     plate(page)  # base body
     page.add_feature("hole", {"x": 12, "y": 0, "d": 3, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # something to repeat
