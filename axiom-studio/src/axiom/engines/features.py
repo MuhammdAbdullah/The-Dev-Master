@@ -9,7 +9,7 @@ from pathlib import Path  # files
 
 from .sketch import Sketch  # Axiom sketches feed the extrude and revolve features
 
-LIMITS = "Exact OpenCASCADE solids. Edges and faces are picked by rule (for example 'top' or 'vertical'), not by clicking in the 3D view yet. Sketch relations are not solved."  # honest limits
+LIMITS = "Exact OpenCASCADE solids. Edges and faces are chosen by rule (for example 'top' or 'vertical') or by clicking them in the 3D view; clicked picks are stored as descriptors (type, position, direction, size) and matched again after a rebuild, which is not true topological naming. Sketch relations are solved in the sketch (lines, circles, arcs), not in 3D."  # honest limits
 EPS = 1e-6  # geometric tolerance, mm
 
 
@@ -125,14 +125,20 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
         if e.kind == "circle":  # circle
             edge = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1)), e.c)).Edge()  # circle edge
             faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # disc
-    from .sketch import _closed_line_loops, polygon_area  # reuse the loop finder
+    from .sketch import polygon_area  # signed area
+    from .sketch_geom import edge_loops, loop_polygon  # chains of edges
     polys = []  # polygons from rectangles and line loops
     for e in sketch.entities:  # rectangles
         if e.kind == "rect":  # rectangle
             x0, x1 = sorted((e.a, e.a + e.c))  # x range
             y0, y1 = sorted((e.b, e.b + e.d))  # y range
             polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # corners
-    polys += _closed_line_loops([e for e in sketch.entities if e.kind == "line"])  # loops of lines
+    loops = [lp for lp in edge_loops(sketch.entities) if any(e.kind != "line" for e, _f in lp)]  # chains with arcs or splines: exact curves
+    polys += [loop_polygon(lp) for lp in edge_loops(sketch.entities) if all(e.kind == "line" for e, _f in lp)]  # pure line loops
+    for lp in loops:  # build a wire from true arcs and splines
+        wire = _loop_wire(lp, z)  # wire
+        if wire is not None:  # usable
+            faces.append(BRepBuilderAPI_MakeFace(wire, True).Face())  # face
     for poly in polys:  # each polygon
         if abs(polygon_area(poly)) < EPS:  # degenerate
             continue  # skip
@@ -142,8 +148,45 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
         mp.Close()  # close it
         faces.append(BRepBuilderAPI_MakeFace(mp.Wire(), True).Face())  # face
     if not faces:  # nothing closed
-        raise FeatureError("The sketch has no closed outline. Draw a rectangle, a circle or lines that end where they started.")  # clear error
+        raise FeatureError("The sketch has no closed outline. Draw a rectangle, a circle or lines, arcs and splines that end where they started.")  # clear error
     return faces  # faces
+
+
+def _loop_wire(loop, z: float):  # exact OpenCASCADE wire for a closed chain of lines, arcs and splines (None when degenerate)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire  # builders
+    from OCP.GC import GC_MakeArcOfCircle  # arc through three points
+    from OCP.GeomAPI import GeomAPI_Interpolate  # fit-point spline
+    from OCP.gp import gp_Pnt  # point
+    try:  # OCP 8 keeps the array class in OCP.collections
+        from OCP.collections import HArray1_gp_Pnt as TColgp_HArray1OfPnt  # point array
+    except ImportError:  # older wheels
+        from OCP.TColgp import TColgp_HArray1OfPnt  # point array
+    from .sketch_geom import arc_point, arc_sweep, loop_nodes  # helpers
+    nodes = loop_nodes(loop)  # join points, chain order
+    mw = BRepBuilderAPI_MakeWire()  # wire
+    for k, (e, fwd) in enumerate(loop):  # each edge
+        p0, p1 = nodes[k], nodes[(k + 1) % len(nodes)]  # its ends in chain order (the joins are shared exactly)
+        a, b = gp_Pnt(p0[0], p0[1], z), gp_Pnt(p1[0], p1[1], z)  # points
+        if a.Distance(b) < EPS and e.kind != "spline":  # zero length
+            continue  # skip
+        if e.kind == "line":  # line
+            edge = BRepBuilderAPI_MakeEdge(a, b).Edge()  # straight edge
+        elif e.kind == "arc":  # arc: through the start, the middle and the end
+            mid = arc_point(e, e.d + arc_sweep(e) / 2)  # middle point
+            edge = BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(a, gp_Pnt(mid[0], mid[1], z), b).Value()).Edge()  # arc edge
+        else:  # spline through the fit points (end points snapped to the joins)
+            pts = [tuple(q) for q in e.pts]  # fit points
+            if not fwd:  # drawn backwards
+                pts = pts[::-1]  # flip
+            pts[0], pts[-1] = p0, p1  # snap
+            arr = TColgp_HArray1OfPnt(1, len(pts))  # array
+            for i, (x, y) in enumerate(pts, start=1):  # fill
+                arr.SetValue(i, gp_Pnt(x, y, z))  # point
+            interp = GeomAPI_Interpolate(arr, False, 1e-6)  # interpolate
+            interp.Perform()  # run
+            edge = BRepBuilderAPI_MakeEdge(interp.Curve()).Edge()  # spline edge
+        mw.Add(edge)  # join
+    return mw.Wire() if mw.IsDone() else None  # wire
 
 
 def _union(shapes: list):  # fuse a list of solids into one
@@ -155,6 +198,17 @@ def _union(shapes: list):  # fuse a list of solids into one
 
 def _sketch_of(p: dict) -> Sketch:  # sketch stored inside a feature
     return Sketch.from_dict(p["sketch"])  # rebuild
+
+
+def _place(tool, sketch: Sketch):  # move a tool built in sketch coordinates (z = along the normal) onto the sketch's plane
+    plane = sketch.placement()  # frame
+    if plane.is_top():  # world XY: nothing to do
+        return tool  # same
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    t = gp_Trsf()  # transform
+    t.SetTransformation(gp_Ax3(gp_Pnt(*plane.origin), gp_Dir(*plane.normal), gp_Dir(*plane.x)))  # world -> sketch frame
+    return BRepBuilderAPI_Transform(tool, t.Inverted(), True).Shape()  # sketch frame -> world
 
 
 # ---- tools: the solid each feature adds or removes ----------------------------------
@@ -322,13 +376,45 @@ def _tool_hole(p: dict, top_z: float):  # drill, counterbore or countersink cutt
     return tool  # cutter
 
 
+def _tool_hole_on_face(p: dict, shape):  # hole drilled into a picked flat face, into the part; x, y are measured on that face from the world origin projected onto its plane (so on a horizontal face they equal the world x, y)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    from .picking import Topology  # numbering
+    topo = Topology(shape)  # explore
+    idx = picked_indices(shape, p.get("picked"), "face")[0]  # the one face
+    info = topo.faces[idx]  # its facts
+    if info.normal is None:  # curved
+        raise FeatureError("A hole can only be placed on a flat face")  # clear error
+    n = info.normal  # outward
+    c = info.centre  # a point on the plane
+    off = n[0] * c[0] + n[1] * c[1] + n[2] * c[2]  # plane offset along the normal
+    origin = (n[0] * off, n[1] * off, n[2] * off)  # world origin projected onto the plane
+    ref = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)  # a direction not parallel to the normal
+    d = ref[0] * n[0] + ref[1] * n[1] + ref[2] * n[2]  # component along the normal
+    xd = (ref[0] - d * n[0], ref[1] - d * n[1], ref[2] - d * n[2])  # in-plane x direction
+    frame = gp_Ax3(gp_Pnt(*origin), gp_Dir(*n), gp_Dir(*xd))  # face coordinate system, z out of the part
+    local = _tool_hole(p, 0.0)  # drill from z = 0 down along -z (into the part)
+    t = gp_Trsf()  # local -> world
+    t.SetTransformation(frame)  # world -> local
+    return BRepBuilderAPI_Transform(local, t.Inverted(), True).Shape()  # cutter in place
+
+
 # ---- edge and face selection by rule ------------------------------------------------
 EDGE_RULES = ("all", "vertical", "top", "bottom", "top_outer", "bottom_outer", "horizontal")  # what fillet, chamfer can pick
 
 
-def select_edges(shape, rule: str) -> list:  # edges chosen by rule
-    from OCP.BRep import BRep_Tool  # points
-    from OCP.TopExp import TopExp  # vertices
+def picked_indices(shape, descs, kind: str) -> list[int]:  # indices in this shape of the faces or edges a feature stored as pick descriptors
+    from .picking import Topology  # numbering and matching
+    if not descs:  # nothing stored
+        raise FeatureError(f"No {kind}s are picked. Select {kind}s in the 3D view first, or choose a rule.")  # clear error
+    return Topology(shape).resolve_all(list(descs), kind)  # robust match
+
+
+def select_edges(shape, rule: str, picked=None) -> list:  # edges chosen by rule, or the picked ones when rule is 'picked'
+    if rule == "picked":  # clicked in the 3D view
+        from .picking import Topology  # numbering
+        topo = Topology(shape)  # explore
+        return [topo.edge_shapes[i] for i in picked_indices(shape, picked, "edge")]  # picked edges
     if rule not in EDGE_RULES:  # unknown rule
         raise FeatureError(f"Edge rule must be one of {', '.join(EDGE_RULES)}")  # clear error
     x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
@@ -388,7 +474,8 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
 def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     p, kind = ft.p, ft.kind  # shorthand
     if kind in ("extrude", "revolve", "loft", "sweep", "rib"):  # add or remove material from sketches
-        tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid
+        tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid, in sketch coordinates
+        tool = _place(tool, _sketch_of(p))  # on the sketch's plane
         mode = p.get("mode", "add")  # add or cut
         if shape is None:  # first feature must add
             if mode != "add":  # nothing to cut from
@@ -401,7 +488,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         raise FeatureError("Add a base feature (extrude or revolve) first")  # clear error
     if kind == "hole":  # drilled hole
         top = bbox(shape)[5]  # top of the part
-        tool = _tool_hole(p, float(p.get("top_z", top)))  # cutter
+        tool = _tool_hole_on_face(p, shape) if p.get("face") == "picked" else _tool_hole(p, float(p.get("top_z", top)))  # cutter
         tools[ft.name] = ("cut", tool)  # remember
         return _cut(shape, tool)  # drill
     if kind in ("fillet", "chamfer"):  # round or bevel edges
@@ -410,7 +497,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         if size <= 0:  # nonsense
             raise FeatureError(f"{kind.capitalize()} size must be greater than zero")  # clear error
         maker = BRepFilletAPI_MakeFillet(shape) if kind == "fillet" else BRepFilletAPI_MakeChamfer(shape)  # builder
-        for e in select_edges(shape, p.get("edges", "vertical")):  # picked edges
+        for e in select_edges(shape, p.get("edges", "vertical"), p.get("picked")):  # chosen edges
             maker.Add(size, e)  # add it
         maker.Build()  # run
         if not maker.IsDone():  # failed
@@ -466,7 +553,13 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         t = float(p["thickness"])  # wall thickness
         if t <= 0:  # nonsense
             raise FeatureError("Wall thickness must be greater than zero")  # clear error
-        faces = _shape_list([_face_at(shape, p.get("open", "top"))])  # faces to open
+        if p.get("open") == "picked":  # faces clicked in the 3D view
+            from .picking import Topology  # numbering
+            topo = Topology(shape)  # explore
+            opened = [topo.face_shapes[i] for i in picked_indices(shape, p.get("picked"), "face")]  # picked faces
+        else:  # highest or lowest flat face
+            opened = [_face_at(shape, p.get("open", "top"))]  # the face
+        faces = _shape_list(opened)  # faces to open
         maker = BRepOffsetAPI_MakeThickSolid()  # builder
         maker.MakeThickSolidByJoin(shape, faces, -t, 1e-3)  # walls grow inward
         maker.Build()  # run

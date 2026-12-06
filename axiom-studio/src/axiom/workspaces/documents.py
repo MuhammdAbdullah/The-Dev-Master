@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, Q
                                QTreeWidgetItem, QVBoxLayout, QWidget)  # widgets, part 3
 
 from ..engines import manufacturing as mf  # documents engine
+from . import cad_properties as cadprops  # custom properties of the CAD part
 from ..engines.kicad import KiCadCli, PcbInfo, read_pcb  # board data and kicad-cli
 from ..ui.workspace_base import WorkspaceWidget  # common skeleton
 
@@ -29,6 +30,7 @@ OUTPUTS = (  # output id, title, what it depends on
 )  # end outputs
 
 
+BOM_SHEET = "CAD assembly BOM (with fasteners)"  # sheet-list entry for the assembly bill of materials
 CAD_SHEET = "CAD part (exact geometry)"  # sheet-list entry for the drawing made from the real CAD solid
 
 
@@ -120,6 +122,7 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             self.ctx.report("Error", f"Could not read {b.name}: {exc}", self.spec.id)  # Problems dock
         rev_name, previous = mf.latest_revision(self.ctx.project.path(OUT_FOLDER) / "revisions")  # last snapshot
         self.lines = mf.build_bom(self.ctx.project.model, self.pcb)  # BOM
+        self.lines += cadprops.bom_lines(cadprops.load(self.ctx.project.path(cadprops.FILE)), len(self.lines) + 1)  # CAD part and components that have a part number or description
         if previous:  # compare with it
             mf.mark_changes(self.lines, previous)  # mark new and changed lines
         self.rev_name = rev_name  # remember for the header
@@ -133,6 +136,8 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             self.sheet_pick.addItem(f"Part: {it.name}")  # sheet entry
         if self._cad_part_shape() is not None:  # the CAD workspace has built a feature part
             self.sheet_pick.addItem(CAD_SHEET)  # drawn from the real solid
+        if self._assembly_components():  # the CAD assembly has components (fasteners included)
+            self.sheet_pick.addItem(BOM_SHEET)  # BOM grouped by designation
         self.sheet_pick.blockSignals(False)  # back on
         self._render_sheet()  # drawings tab
         self._fill_outputs()  # output states
@@ -158,8 +163,25 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             out.append(mf.part_drawing(name, it.name, it.size, f"MFG-{i:03d}"))  # three-view drawing
         cad_sheet = self._cad_part_sheet()  # drawing of the real CAD part, when there is one
         if cad_sheet is not None:  # exists
-            out.append(cad_sheet)  # last
+            out.append(cad_sheet)  # after the part drawings
+        bom_sheet = self._bom_sheet()  # CAD assembly BOM
+        if bom_sheet is not None:  # components exist
+            out.append(bom_sheet)  # last
         return out  # sheets
+
+    def _assembly_components(self) -> list:  # components of the CAD assembly, [] when none
+        try:  # a broken file is not fatal
+            from ..engines import assembly as asm  # assembly file reader
+            return asm.load_assembly(self.ctx.project.path("cad/assembly.json")).components  # components
+        except Exception:  # unreadable
+            return []  # none
+
+    def _bom_sheet(self):  # BOM table of the CAD assembly with fasteners grouped by designation
+        comps = self._assembly_components()  # components
+        if not comps:  # nothing
+            return None  # no sheet
+        from ..engines import drawing_bom  # BOM grouping
+        return drawing_bom.bom_sheet(self.ctx.project.model.name, "assembly", drawing_bom.assembly_bom(comps))  # sheet
 
     def _cad_part_shape(self):  # the CAD workspace's feature part as an OpenCASCADE shape, or None
         path = self.ctx.project.path("cad/part.step")  # exported by Mechanical CAD
@@ -172,20 +194,44 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             self.ctx.report("Warning", f"CAD part drawing skipped: {exc}", self.spec.id)  # explain
             return None  # no sheet
 
+    def _drawing_spec(self) -> dict | None:  # options saved in cad/drawing.json, or None for the plain three views
+        path = self.ctx.project.path("cad/drawing.json")  # file
+        if not path.exists():  # none saved
+            return None  # plain
+        try:  # tolerate a bad file
+            import json  # parse
+            data = json.loads(path.read_text(encoding="utf-8"))  # options
+            return {k: data[k] for k in ("fmt", "projection", "sections", "details", "frames", "datums", "dims") if k in data}  # known keys only
+        except (OSError, ValueError):  # unreadable
+            return None  # plain
+
     def _cad_part_sheet(self):  # three views from hidden-line projection of the real solid
         shape = self._cad_part_shape()  # solid
         if shape is None:  # none
             return None  # no sheet
+        spec = self._drawing_spec()  # saved by the Drawing ribbon (sections, details, GD&T, sheet format)
+        if spec is not None:  # use the richer drawing builder
+            from ..engines import drawing_views  # section, detail, dimensions, GD&T
+            try:  # a bad saved spec is reported, not fatal
+                return drawing_views.build_drawing(self.ctx.project.model.name, "CAD part", shape, f"MFG-{len(self.items) + 1:03d}", **spec)  # sheet
+            except Exception as exc:  # explain and fall back
+                self.ctx.report("Warning", f"Drawing options skipped: {exc}", self.spec.id)  # Problems dock
         from ..engines import drawing_hlr  # hidden-line projection
-        return drawing_hlr.part_drawing_from_shape(self.ctx.project.model.name, "CAD part", shape, f"MFG-{len(self.items) + 1:03d}")  # sheet
+        number = cadprops.load(self.ctx.project.path(cadprops.FILE)).get("part", {}).get("Part number", "")  # the CAD part's own part number, if typed
+        return drawing_hlr.part_drawing_from_shape(self.ctx.project.model.name, "CAD part", shape, number or f"MFG-{len(self.items) + 1:03d}")  # sheet
 
     def _render_sheet(self) -> None:  # draw the chosen sheet in the preview
         idx = max(0, self.sheet_pick.currentIndex())  # chosen sheet
         name = self.ctx.project.model.name  # project name
         if idx == 0:  # exploded view
             sheet = mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # build it
-        elif idx > len(self.items):  # the real CAD part
-            sheet = self._cad_part_sheet() or mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # build it (exploded view if the part vanished)
+        elif idx > len(self.items):  # the real CAD part or the assembly BOM
+            sheet = None  # not chosen yet
+            if self.sheet_pick.currentText() == BOM_SHEET:  # BOM
+                sheet = self._bom_sheet()  # build it
+            else:  # CAD part
+                sheet = self._cad_part_sheet()  # build it
+            sheet = sheet or mf.exploded_sheet(name, self.items, self.lines, self.explode.value() / 10)  # exploded view if the part vanished
         else:  # a part drawing
             it = self.items[idx - 1]  # the body
             sheet = mf.part_drawing(name, it.name, it.size, f"MFG-{idx:03d}")  # build it

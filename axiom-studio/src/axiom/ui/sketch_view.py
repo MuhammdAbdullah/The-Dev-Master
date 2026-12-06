@@ -8,9 +8,14 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal  # geometry, flags and si
 from PySide6.QtGui import QColor, QPainter, QPen  # drawing
 from PySide6.QtWidgets import QWidget  # base widget
 
+from ..engines import sketch_geom as geom  # arcs and splines
 from ..engines.sketch import Entity, Sketch  # sketch model
 
-TOOL_NAMES = {"select": "Select", "line": "Line", "rect": "Rectangle", "circle": "Circle"}  # tool labels
+TOOL_NAMES = {"select": "Select", "line": "Line", "rect": "Rectangle", "circle": "Circle", "arc3": "Arc (3 points)", "arc": "Arc (centre, ends)", "spline": "Spline", "trim": "Trim", "extend": "Extend", "offset": "Offset", "mirror": "Mirror entities"}  # tool labels
+RELATION_CLICKS = {"horizontal": 1, "vertical": 1, "coincident": 2, "equal": 2, "parallel": 2, "perpendicular": 2, "tangent": 2, "fixed": 1}  # entities each relation needs
+for _k in RELATION_CLICKS:  # relation tools are named rel_<kind>
+    TOOL_NAMES["rel_" + _k] = "Relation: " + _k
+POINT_TOOLS = {"arc3": 3, "arc": 3}  # tools that collect a fixed number of points
 
 
 class SketchView(QWidget):  # the sketch editor canvas
@@ -18,6 +23,7 @@ class SketchView(QWidget):  # the sketch editor canvas
 
     changed = Signal()  # an entity was added, removed or resized
     selection_changed = Signal()  # the selected entity changed
+    message = Signal(str)  # a hint or an error for the status line
 
     def __init__(self) -> None:  # build the canvas
         super().__init__()  # Qt widget setup
@@ -30,6 +36,8 @@ class SketchView(QWidget):  # the sketch editor canvas
         self.selected: Entity | None = None  # picked entity
         self._start: tuple[float, float] | None = None  # first click of the current tool
         self._mouse: tuple[float, float] = (0.0, 0.0)  # mouse in mm
+        self._pts: list[tuple[float, float]] = []  # points collected by arc and spline tools
+        self._picked: list[tuple[Entity, tuple[float, float]]] = []  # entities picked for offset, mirror and relations (with the click)
 
     # ---- coordinates -------------------------------------------------------------------
     def to_screen(self, x: float, y: float) -> QPointF:  # mm -> pixels (origin in the middle, y up)
@@ -41,7 +49,7 @@ class SketchView(QWidget):  # the sketch editor canvas
     def snap(self, x: float, y: float) -> tuple[float, float]:  # snap to end points first, then to the 1 mm grid
         reach = 8 / self.scale  # 8 pixels in mm
         for e in self.sketch.entities:  # end points and centres
-            pts = [(e.a, e.b), (e.c, e.d)] if e.kind == "line" else [(e.a, e.b)]  # snap targets
+            pts = [(e.a, e.b), (e.c, e.d)] if e.kind == "line" else list(geom.edge_ends(e)) + [(e.a, e.b)] if e.kind == "arc" else list(geom.edge_ends(e)) if e.kind == "spline" else [(e.a, e.b)]  # snap targets
             for px, py in pts:  # each target
                 if math.hypot(px - x, py - y) <= reach:  # close enough
                     return px, py  # coincident
@@ -53,6 +61,8 @@ class SketchView(QWidget):  # the sketch editor canvas
     def set_tool(self, tool: str) -> None:  # change tool
         self.tool = tool  # store
         self._start = None  # forget a half-finished entity
+        self._pts = []  # and collected points
+        self._picked = []  # and picked entities
         self.update()  # repaint
 
     def click_mm(self, x: float, y: float) -> Entity | None:  # one click at a position in mm; returns an entity when one is finished
@@ -61,6 +71,10 @@ class SketchView(QWidget):  # the sketch editor canvas
         if self.tool == "select":  # pick
             self.selected = self.pick(x, y)  # nearest entity
             self.selection_changed.emit()  # tell the panel
+        elif self.tool in POINT_TOOLS or self.tool == "spline":  # arcs and splines collect points
+            made = self._collect_point(x, y)  # maybe finished
+        elif self.tool in ("trim", "extend", "offset", "mirror") or self.tool.startswith("rel_"):  # edit tools pick entities
+            made = self._edit_click(x, y)  # act
         elif self._start is None:  # first click
             self._start = (x, y)  # remember
         elif self.tool == "line":  # second click: add a line and keep chaining
@@ -84,9 +98,94 @@ class SketchView(QWidget):  # the sketch editor canvas
         self.update()  # repaint
         return made  # entity or None
 
-    def finish_chain(self) -> None:  # Esc or right-click ends a line chain
+    def finish_chain(self) -> None:  # Esc or right-click ends a line chain or a spline
+        if self.tool == "spline" and len(self._pts) >= 2:  # a spline with enough points is kept
+            made = self.sketch.add_spline(self._pts)  # create
+            self.selected = made  # select it
+            self.changed.emit()  # tell the workspace
+            self.selection_changed.emit()  # and the panel
         self._start = None  # forget
+        self._pts = []  # forget points
         self.update()  # repaint
+
+    def _collect_point(self, x: float, y: float):  # arc and spline clicks
+        self._pts.append((x, y))  # keep the point
+        if self.tool == "spline":  # ends with Esc or right-click
+            return None  # keep collecting
+        if len(self._pts) < 3:  # more points to come
+            return None  # wait
+        p = self._pts  # three points
+        self._pts = []  # reset
+        try:  # build
+            if self.tool == "arc3":  # start, a point on the arc, end
+                return self.sketch.add_arc_3pt(p[0], p[1], p[2])  # arc
+            return self.sketch.add_arc_centre(p[0], p[1], p[2])  # centre, start, end direction
+        except ValueError as exc:  # collinear or zero radius
+            self.message.emit(str(exc))  # tell the user
+            return None  # nothing made
+
+    def _edit_click(self, x: float, y: float):  # trim, extend, offset, mirror and relation clicks
+        ent = self.pick(x, y)  # entity under the click
+        try:  # tools raise ValueError with a plain message
+            if self.tool in ("trim", "extend"):  # act at once
+                if ent is None:  # nothing there
+                    return None  # ignore
+                msg = self.sketch.trim(ent, x, y) if self.tool == "trim" else self.sketch.extend(ent, x, y)  # run
+                self.selected = None  # the entity may be gone
+                self.message.emit(msg)  # report
+                self.changed.emit()  # tell the workspace
+                self.selection_changed.emit()  # and the panel
+            elif self.tool == "offset":  # entity, then a click on the side and distance
+                if not self._picked:  # first click
+                    if ent is not None:  # remember it
+                        self._picked = [(ent, (x, y))]  # keep
+                    return None  # wait
+                src = self._picked[0][0]  # entity to offset
+                dist = _distance(src, x, y)  # distance of the click from it
+                self._picked = []  # reset
+                if dist > 0:  # not on the entity
+                    made = self.sketch.offset(src, dist, (x, y))  # copy
+                    self.selected = made  # select it
+                    self.changed.emit()  # tell the workspace
+                    self.selection_changed.emit()  # and the panel
+                    return made  # new entity
+            elif self.tool == "mirror":  # entity, then the mirror line
+                if not self._picked:  # first click
+                    if ent is not None:  # remember it
+                        self._picked = [(ent, (x, y))]  # keep
+                        self.message.emit("Now click the mirror line (a line, or the x or y axis)")  # hint
+                    return None  # wait
+                src = self._picked[0][0]  # entity to mirror
+                reach = 6 / self.scale  # click tolerance
+                axis = ent if ent is not None and ent.kind == "line" and ent is not src else "y" if abs(x) <= reach else "x" if abs(y) <= reach else None  # axis
+                if axis is None:  # nothing usable
+                    self.message.emit("Click a line or the x or y axis as the mirror line")  # hint
+                    return None  # wait
+                self._picked = []  # reset
+                made = self.sketch.mirror([src], axis)  # mirrored copies
+                if made:  # something new
+                    self.selected = made[-1]  # select it
+                    self.changed.emit()  # tell the workspace
+                    self.selection_changed.emit()  # and the panel
+                    return made[-1]  # new entity
+            else:  # relation tools
+                if ent is None:  # nothing there
+                    return None  # ignore
+                kind = self.tool[4:]  # relation name
+                self._picked.append((ent, (x, y)))  # keep
+                if len(self._picked) < RELATION_CLICKS[kind]:  # more to pick
+                    self.message.emit(f"{kind}: pick the second entity")  # hint
+                    return None  # wait
+                ents = [p[0] for p in self._picked]  # entities
+                pts = tuple(_nearest_point_name(p[0], p[1]) for p in self._picked) if kind == "coincident" else ()  # which points
+                self._picked = []  # reset
+                res = self.sketch.add_relation(kind, *ents, pts=pts)  # add and solve
+                self.message.emit(f"{kind} added. {res.message}")  # report
+                self.changed.emit()  # tell the workspace
+        except ValueError as exc:  # plain-language failure
+            self._picked = []  # reset
+            self.message.emit(str(exc))  # tell the user
+        return None  # nothing new
 
     def pick(self, x: float, y: float) -> Entity | None:  # entity nearest to a point (within 6 px)
         best, best_d = None, 6 / self.scale  # search radius in mm
@@ -141,9 +240,25 @@ class SketchView(QWidget):  # the sketch editor canvas
             elif self.tool == "circle":  # rubber band circle
                 r = math.hypot(mx - sx, my - sy) * self.scale  # radius in pixels
                 p.drawEllipse(self.to_screen(sx, sy), r, r)  # preview
+        if self._pts:  # points collected for an arc or a spline
+            pts = self._pts + [self._mouse]  # plus the mouse
+            if self.tool == "spline" and len(pts) >= 2:  # curve through them
+                smp = geom.spline_samples(pts)  # curve
+                for i in range(len(smp) - 1):  # segments
+                    p.drawLine(self.to_screen(*smp[i]), self.to_screen(*smp[i + 1]))  # preview
+            for q in self._pts:  # clicked points
+                p.drawEllipse(self.to_screen(*q), 3, 3)  # dot
+            if self.tool == "arc3" and len(pts) == 3:  # arc through three points
+                try:  # may be collinear
+                    cx, cy, r, a1, a2 = geom.arc_from_three_points(*pts)  # circle
+                    rad = r * self.scale  # pixels
+                    c = self.to_screen(cx, cy)  # centre
+                    p.drawArc(QRectF(c.x() - rad, c.y() - rad, 2 * rad, 2 * rad), int(round(a1 * 16)), int(round(((a2 - a1) % 360) * 16)))  # preview
+                except ValueError:  # straight line
+                    pass  # nothing to draw
         p.setPen(QColor("#2B2F36"))  # text
         p.drawText(10, 18, f"{self.sketch.name} on {self.sketch.plane} · tool: {TOOL_NAMES.get(self.tool, self.tool)}")  # what is being edited
-        hint = "Click to place points · Esc or right-click ends a line chain · Delete removes · wheel zooms"  # help
+        hint = {"arc3": "Arc: click start, a point on the arc, then the end", "arc": "Arc: click centre, start point, then a point on the end ray (anticlockwise)", "spline": "Spline: click fit points · Esc or right-click finishes", "trim": "Trim: click the part to remove", "extend": "Extend: click near the end to lengthen", "offset": "Offset: click an entity, then click where the copy should go", "mirror": "Mirror: click an entity, then the mirror line or axis"}.get(self.tool, "Click to place points · Esc or right-click ends a line chain · Delete removes · wheel zooms")  # help
         p.drawText(self.width() - p.fontMetrics().horizontalAdvance(hint) - 10, self.height() - 10, hint)  # bottom-right
         p.drawText(10, self.height() - 10, f"x {self._mouse[0]:.1f}  y {self._mouse[1]:.1f} mm")  # cursor position
 
@@ -155,6 +270,20 @@ class SketchView(QWidget):  # the sketch editor canvas
                 p.drawEllipse(q, 2.5, 2.5)  # dot
         elif e.kind == "rect":  # rectangle
             p.drawRect(QRectF(self.to_screen(e.a, e.b), self.to_screen(e.a + e.c, e.b + e.d)).normalized())  # box
+        elif e.kind == "arc":  # arc with centre mark
+            c = self.to_screen(e.a, e.b)  # centre
+            rad = e.c * self.scale  # radius in pixels
+            p.drawArc(QRectF(c.x() - rad, c.y() - rad, 2 * rad, 2 * rad), int(round(e.d * 16)), int(round(geom.arc_sweep(e) * 16)))  # arc (Qt angles run anticlockwise on screen)
+            for q in geom.edge_ends(e):  # end points
+                p.drawEllipse(self.to_screen(*q), 2.5, 2.5)  # dot
+            p.drawLine(QPointF(c.x() - 3, c.y()), QPointF(c.x() + 3, c.y()))  # centre mark
+            p.drawLine(QPointF(c.x(), c.y() - 3), QPointF(c.x(), c.y() + 3))  # centre mark
+        elif e.kind == "spline":  # smooth curve with its fit points
+            smp = geom.spline_samples(e.pts)  # curve
+            for i in range(len(smp) - 1):  # segments
+                p.drawLine(self.to_screen(*smp[i]), self.to_screen(*smp[i + 1]))  # piece
+            for q in e.pts:  # fit points
+                p.drawEllipse(self.to_screen(*q), 2.5, 2.5)  # dot
         else:  # circle with centre mark
             c = self.to_screen(e.a, e.b)  # centre
             p.drawEllipse(c, e.c * self.scale, e.c * self.scale)  # circle
@@ -171,6 +300,11 @@ class SketchView(QWidget):  # the sketch editor canvas
             r = QRectF(self.to_screen(e.a, e.b), self.to_screen(e.a + e.c, e.b + e.d)).normalized()  # box
             p.drawText(QPointF(r.center().x() - 14, r.bottom() + 16), f"{abs(e.c):.2f}")  # width
             p.drawText(QPointF(r.right() + 6, r.center().y()), f"{abs(e.d):.2f}")  # height
+        elif e.kind == "arc":  # radius
+            c = self.to_screen(e.a, e.b)  # centre
+            p.drawText(QPointF(c.x() + 6, c.y() - 6), f"R{e.c:.2f}")  # radius
+        elif e.kind == "spline":  # no size
+            pass  # nothing
         else:  # diameter
             c = self.to_screen(e.a, e.b)  # centre
             p.drawText(QPointF(c.x() + e.c * self.scale * 0.72 + 4, c.y() - e.c * self.scale * 0.72 - 4), f"Ø{2 * e.c:.2f}")  # diameter
@@ -210,7 +344,26 @@ def _distance(e: Entity, x: float, y: float) -> float:  # distance from a point 
         y0, y1 = sorted((e.b, e.b + e.d))  # y range
         sides = [(x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)]  # edges
         return min(_seg(x, y, *s) for s in sides)  # nearest side
+    if e.kind == "arc":  # radial gap within the sweep, else the nearer end
+        ang = (math.degrees(math.atan2(y - e.b, x - e.a)) - e.d) % 360  # angle from the start
+        if ang <= geom.arc_sweep(e):  # inside the sweep
+            return abs(math.hypot(x - e.a, y - e.b) - e.c)  # radial gap
+        return min(math.hypot(x - px, y - py) for px, py in geom.edge_ends(e))  # nearer end
+    if e.kind == "spline":  # nearest piece of the curve
+        smp = geom.spline_samples(e.pts)  # curve
+        return min(_seg(x, y, *smp[i], *smp[i + 1]) for i in range(len(smp) - 1))  # nearest
     return _seg(x, y, e.a, e.b, e.c, e.d)  # line
+
+
+def _nearest_point_name(e: Entity, click: tuple[float, float]) -> str:  # which point of an entity a click was nearest: start, end or centre
+    cands = {}  # name -> point
+    if e.kind == "line":  # line
+        cands = {"start": (e.a, e.b), "end": (e.c, e.d)}  # ends
+    elif e.kind == "arc":  # arc
+        cands = {"start": geom.arc_point(e, e.d), "end": geom.arc_point(e, e.e), "centre": (e.a, e.b)}  # ends and centre
+    else:  # circle
+        cands = {"centre": (e.a, e.b)}  # centre
+    return min(cands, key=lambda k: math.hypot(cands[k][0] - click[0], cands[k][1] - click[1]))  # nearest
 
 
 def _seg(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:  # point to segment distance

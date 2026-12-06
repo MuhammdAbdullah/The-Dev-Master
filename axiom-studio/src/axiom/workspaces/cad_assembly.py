@@ -189,9 +189,9 @@ class AssemblyMixin:  # methods added to the CAD workspace
             shape = self._asm_placed.get(c.name)  # placed shape
             if shape is None:  # not built
                 continue  # skip
-            path = self.ctx.project.path(f"cad/asm_{c.name}.stl")  # mesh file
-            cad.occt_write_stl(shape, path)  # tessellate
-            self.view.add_body(cad.read_stl(path), self.colour_of(c.name, COLOURS[i % len(COLOURS)]))  # its own colour or the next in the cycle
+            cad.occt_write_stl(shape, self.ctx.project.path(f"cad/asm_{c.name}.stl"))  # STL kept for other tools
+            pm = self._tessellate_pick(c.name, shape)  # triangles know their face, polylines their edge
+            self.view.add_body(pm.triangles, self.colour_of(c.name, COLOURS[i % len(COLOURS)]), key=c.name, pick=pm)  # its own colour or the next in the cycle
         return True  # drawn
 
     def _add_assembly_rows(self, root) -> None:  # tree rows: components and mates
@@ -199,7 +199,7 @@ class AssemblyMixin:  # methods added to the CAD workspace
             return  # nothing
         top = QTreeWidgetItem(root, [f"Assembly ({len(self.assembly.components)} components, {len(self.assembly.mates)} mates)"])  # heading
         for c in self.assembly.components:  # each component
-            item = QTreeWidgetItem(top, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "")])  # row
+            item = QTreeWidgetItem(top, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "") + (" [hidden]" if c.name in self.hidden_bodies else "")])  # row
             item.setData(0, ROLE_COMPONENT, c.name)  # right-click target
         for m in self.assembly.mates:  # each mate
             QTreeWidgetItem(top, [f"Mate {m.kind}: {m.b} to {m.a}" + (f" (gap {m.gap:g} mm)" if m.gap else "")])  # row
@@ -209,6 +209,7 @@ class AssemblyMixin:  # methods added to the CAD workspace
         menu = QMenu(self.tree)  # menu
         menu.addAction("Move...", lambda: self.edit_component(name))  # position dialog
         menu.addAction("Appearance...", lambda: self.appearance_tool(f"Component: {name}"))  # colour
+        menu.addAction("Show" if name in self.hidden_bodies else "Hide", (lambda: self.show_body(name)) if name in self.hidden_bodies else (lambda: self.hide_body(name)))  # display only
         menu.addAction("Remove", lambda: self.remove_component(name))  # take out
         menu.popup(pos_global)  # show it
         self._last_tree_menu = menu  # keep for tests

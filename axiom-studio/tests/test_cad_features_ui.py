@@ -44,9 +44,9 @@ def volume(page):  # volume of the current part
 
 
 def test_ribbon_feature_tools_are_enabled_and_the_rest_stay_planned(page):  # no silent gaps
-    for name in ("Extrude", "Extruded cut", "Revolve", "Revolved cut", "Hole", "Fillet", "Chamfer", "Linear pattern", "Circular pattern", "Mirror", "Shell", "Sweep", "Loft", "Rib", "Draft"):  # built
+    for name in ("Extrude", "Extruded cut", "Revolve", "Revolved cut", "Hole", "Fillet", "Chamfer", "Linear pattern", "Circular pattern", "Mirror", "Shell", "Sweep", "Loft", "Rib", "Draft", "Reference plane", "Reference axis", "Reference point", "Sketch on plane"):  # built
         assert page.tool_buttons[name].isEnabled(), name  # works
-    for name in ("Reference plane",):  # not built
+    for name in ("Motion study",):  # not built
         assert not page.tool_buttons[name].isEnabled() and "Planned" in page.tool_buttons[name].text(), name  # tagged
 
 

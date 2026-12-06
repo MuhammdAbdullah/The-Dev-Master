@@ -15,10 +15,21 @@ from ..engines import cad, kicad  # CAD engine and board reader
 from ..robotics import urdf  # robot link update
 from ..ui.cad_icons import make_icon  # Axiom's own ribbon icons
 from ..engines import sketch as sk  # Axiom sketches and extrude
+from ..engines import refgeom as rg  # reference planes
 from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
+from .cad_drawings import DrawingMixin  # drawing options: sections, details, GD&T, sheet formats
 from .cad_appearance import AppearanceMixin  # colours per part and component
+from .cad_sheetmetal import SheetMetalMixin  # sheet metal: flanges, hems, flat pattern
+from .cad_configurations import ConfigurationsMixin  # variants of the part
+from ..engines import configurations as cfgs  # variant maths
+from .cad_history_ui import HistoryMixin  # version history
+from .cad_properties import PropertiesMixin  # custom properties
+from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
+from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
+from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
+from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -26,7 +37,7 @@ from . import cad_roadmap as rm  # what works and what is planned
 
 STATUS_COLOUR = {rm.DONE: "#2E9E44", rm.PARTIAL: "#C98A00", rm.PLANNED: "#8A9099"}  # roadmap colours
 # Feature tree icons: a row's leading word -> icon kind (features from the history use their own kind instead)
-TREE_ICONS = (("Solid bodies", "folder"), ("Material", "appearance"), ("Front plane", "plane"), ("Top plane", "plane"), ("Right plane", "plane"), ("Origin", "constraint"),  # fixed rows
+TREE_ICONS = (("Solid bodies", "folder"), ("Material", "appearance"), ("Front plane", "plane"), ("Top plane", "plane"), ("Right plane", "plane"), ("Plane ", "plane"), ("Axis ", "constraint"), ("Point ", "constraint"), ("Origin", "constraint"),  # fixed rows
               ("Parameters", "params"), ("Extrude", "extrude"), ("Cut", "cut"), ("Holes", "hole"), ("Hole", "hole"), ("Sketch", "sketch"), ("Assembly", "component"), ("Mate", "mate"), ("PCB", "pcb"), ("Chassis", "component"))  # more rows
 STANDARD_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0), "Bottom": (0.0, -89.0), "Right": (-90.0, 0.0), "Left": (90.0, 0.0), "Isometric": (-45.0, 35.26), "Trimetric": (-30.0, 22.0)}  # yaw, pitch per view
 
@@ -36,19 +47,20 @@ RIBBON = {  # command tabs in the familiar order
                  ("Extruded cut", "cut", "feat_cut", ""), ("Hole", "hole", "feat_hole", ""), ("Revolved cut", "revolve", "feat_revolved_cut", ""),  # remove material
                  ("Fillet", "fillet", "feat_fillet", ""), ("Chamfer", "chamfer", "feat_chamfer", ""), ("Linear pattern", "pattern", "feat_linear_pattern", ""), ("Circular pattern", "cpattern", "feat_circular_pattern", ""),  # finishing
                  ("Rib", "rib", "feat_rib", ""), ("Draft", "draft", "feat_draft", ""), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
-                 ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", ""), ("Appearance", "appearance", "appearance_tool", "")],  # working tools
-    "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
+                 ("Reference plane", "plane", "ref_plane_tool", ""), ("Reference axis", "constraint", "ref_axis_tool", ""), ("Reference point", "constraint", "ref_point_tool", ""), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", ""), ("Appearance", "appearance", "appearance_tool", "")],  # working tools
+    "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Sketch on plane", "sketch", "sketch_on_plane", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
+               ("Arc", "arc", "tool_arc", ""), ("3-point arc", "arc", "tool_arc3", ""), ("Spline", "spline", "tool_spline", ""),  # arcs and fit-point spline
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
-               ("Relations", "constraint", None, "Horizontal, vertical, coincident, equal, tangent"), ("Arc", "arc", None, ""), ("Spline", "spline", None, ""),  # planned drawing tools
-               ("Trim", "trim", None, ""), ("Offset", "offset", None, ""), ("Mirror entities", "mirror", None, "")],  # planned editing tools
+               ("Relations", "constraint", "tool_relation", ""),  # horizontal, vertical, coincident, equal, parallel, perpendicular, tangent, fixed
+               ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", "")],  # editing tools
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
-    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "clearance_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
-                 ("Section view", "section", "section_view", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
-    "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section view", "detail", None, "FreeCAD TechDraw"), ("Detail view", "detail", None, "FreeCAD TechDraw"),  # views
-                ("Smart dimension", "dimension", None, "Dimensions from the model"), ("GD&T", "annotation", None, "Geometric tolerances"), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_drawings", ""),  # annotation
-                ("Title block", "drawing", "open_drawings", ""), ("ANSI sheet", "drawing", None, "ANSI sheet formats (ISO A3 works)")],  # sheets
-    "Sheet metal": [("Base flange", "extrude", None, "FreeCAD SheetMetal"), ("Edge flange", "plane", None, ""), ("Hem", "fillet", None, ""), ("Jog", "chamfer", None, ""), ("Sketched bend", "sketch", None, ""), ("Flatten", "plane", None, "Flat pattern"), ("Corner relief", "cut", None, "")],  # sheet metal
+    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
+                 ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
+    "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
+                ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
+                ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
+    "Sheet metal": [("Base flange", "extrude", "sm_base_flange", ""), ("Edge flange", "plane", "sm_edge_flange", ""), ("Hem", "fillet", "sm_hem", ""), ("Jog", "chamfer", None, "Two opposite bends that offset a flange"), ("Sketched bend", "sketch", None, "Bend along a sketched line"), ("Flatten", "plane", "sm_flatten", "Flat pattern and DXF"), ("Corner relief", "cut", "sm_corner_relief", "")],  # sheet metal
     "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
     "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
     "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
@@ -57,7 +69,7 @@ RIBBON = {  # command tabs in the familiar order
 }  # end of ribbon
 
 # Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
-RIBBON_GROUPS = {"Features": (4, 7, 11, 15), "Sketch": (4, 6, 9), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
 
 RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
                 " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed
@@ -65,7 +77,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -90,18 +102,25 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.view.show_edges = True  # dark lines on sharp edges, as CAD tools draw them
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click menu
         self.view.customContextMenuRequested.connect(self._view_menu)  # shortcut menu
+        self._install_gesture_wheel()  # right-drag radial menu
         self.view.set_view("Trimetric", *STANDARD_VIEWS["Trimetric"])  # familiar starting view
         self.sketch_view = SketchView()  # 2D sketch canvas
         self.sketch_view.changed.connect(self._sketch_changed)  # keep tree and file up to date
         self.sketch_view.selection_changed.connect(self._sketch_selected)  # fill the dimension field
+        self.sketch_view.message.connect(self._sketch_message)  # hints and errors from the sketch tools
         self.view_stack = QStackedWidget()  # 3D view or sketch
         self.view_stack.addWidget(self.view)  # page 0: 3D
         self.view_stack.addWidget(self.sketch_view)  # page 1: sketch
         self.canvas_layout.addWidget(self.view_stack, 1)  # fill
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
+        self._init_refs()  # saved reference planes, axes and points
         self._init_appearance()  # saved colours
+        self._init_properties()  # saved custom properties
+        self._init_configurations()  # saved variants
         self._init_assembly()  # saved components and mates
+        self._init_sheetmetal()  # saved sheet metal part
+        self._init_picking_ui()  # click-to-select faces and edges, hidden bodies
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
         self.part_shape = None  # result of the feature history
@@ -114,6 +133,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self._refresh_tree()  # planes and origin even before a build
         if self.part_shape is not None:  # saved part
             self._after_part_change('Loaded')  # draw it
+        elif self.sm_shape is not None:  # saved sheet metal part only
+            self._redraw()  # draw it
 
     # ---- layout pieces -------------------------------------------------------------------
     def _build_ribbon(self) -> QWidget:  # command ribbon: big buttons, tabs underneath
@@ -197,7 +218,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.tree.customContextMenuRequested.connect(self._tree_menu)  # suppress, delete
         self.tree.itemDoubleClicked.connect(lambda item, _c: self.edit_feature(item.data(0, Qt.UserRole)) if item.data(0, Qt.UserRole) is not None else None)  # double-click edits a feature
         pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._properties_page()),  # working pages
-                 ("config", "Configurations: planned", self._planned_page("Configurations (variants of one part) are planned. See the Roadmap.")),  # planned
+                 ("config", "Configurations (variants of the part)", self._config_page()),  # variants
                  ("display", "Display manager (colours)", self._display_page())]  # colours
         for i, (kind, tip, page) in enumerate(pages):  # each tab
             btn = QToolButton()  # tab button
@@ -353,10 +374,10 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         hide.setEnabled(False)  # greyed out
         appearance = self._view_button("appearance", "Appearance (colour of the part or a component)")  # works
         appearance.clicked.connect(lambda _c=False: self.appearance_tool())  # open the dialog
-        persp = self._view_button("views3d", "Perspective: planned (orthographic only today)")  # planned
-        persp.setEnabled(False)  # greyed out
-        camera = self._view_button("fit", "Camera and lighting presets: planned")  # planned
-        camera.setEnabled(False)  # greyed out
+        persp = self._view_button("views3d", "Perspective")  # toggle
+        self._wire_perspective(persp)  # checkable
+        camera = self._view_button("fit", "Camera presets")  # menu
+        self._wire_camera_menu(camera)  # presets
         for w in (fit, views, style, section, hide, appearance, persp, camera):  # order
             row.addWidget(w)  # add
         row.addStretch(1)  # centre
@@ -385,8 +406,9 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         status.setContentsMargins(8, 2, 8, 2)  # small margin
         self.status = QLabel(f"Engine: {cad.backend_name() or 'none found'}")  # engine line (kept for older callers)
         self.editing = QLabel("Editing part: Chassis (RB-1)")  # what is being edited
+        self.pick_status = QLabel("")  # what is picked or hovered in the 3D view (area, length, type, measurements)
         units = QLabel("MMGS (mm, g, s)")  # unit system
-        for w in (self.status, self.editing):  # left side
+        for w in (self.status, self.editing, self.pick_status):  # left side
             status.addWidget(w)  # add
             status.addSpacing(24)  # gap
         status.addStretch(1)  # push units right
@@ -438,15 +460,15 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.task_stack.addWidget(self.files_list)  # File explorer page
         planned_panes = [("library", "Design library"), ("appearance", "Appearances"), ("params", "Custom properties"), ("stress", "Simulation advisor")]  # not built yet
         for _kind, name in planned_panes:  # each planned pane
-            self.task_stack.addWidget(self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # honest page
+            self.task_stack.addWidget(self._properties_pane() if name == "Custom properties" else self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # real pane or honest page
         row.addWidget(self.task_stack, 1)  # pane area
         strip = QVBoxLayout()  # icon strip
         strip.setContentsMargins(2, 6, 2, 6)  # margin
         group = QButtonGroup(panel)  # one pane at a time
-        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned") for k, n in planned_panes]  # strip buttons
+        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned" if n != "Custom properties" else "Custom properties (part number, vendor, description, cost)") for k, n in planned_panes]  # strip buttons
         for i, (kind, tip) in enumerate(tabs):  # each button
             btn = QToolButton()  # strip button
-            btn.setIcon(make_icon(kind, "#4F8EF7" if i < 2 else "#8A9099", 22))  # planned ones grey
+            btn.setIcon(make_icon(kind, "#4F8EF7" if i in (0, 1, 4) else "#8A9099", 22))  # planned ones grey
             btn.setIconSize(QSize(20, 20))  # size
             btn.setToolTip(tip)  # what it is
             btn.setCheckable(True)  # tab-like
@@ -472,7 +494,11 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.ctx.project.dirty = True  # unsaved change
 
     def sketch_new(self) -> None:  # start a sketch on the Top plane
+        self._start_sketch(rg.STANDARD["Top plane"])  # default plane
+
+    def _start_sketch(self, plane) -> None:  # start a sketch on any default or user plane
         sketch = sk.Sketch(name=f"Sketch {len(self.sketches) + 1}")  # new sketch
+        sketch.place_on(plane)  # its plane
         self.sketches.append(sketch)  # keep it
         self.sketch_view.sketch = sketch  # edit it
         self.sketch_view.selected = None  # nothing picked
@@ -483,7 +509,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.editing.setText(f"Editing {sketch.name}")  # status bar
         self.ribbon_tabs.setCurrentIndex(list(RIBBON).index("Sketch"))  # Sketch tab
         self._refresh_tree()  # tree
-        self.ctx.log(f"{sketch.name} started on the Top plane. Only the Top plane is available today.")  # console
+        self.ctx.log(f"{sketch.name} started on the {sketch.plane}.")  # console
 
     def _ensure_sketch(self) -> None:  # tools need an open sketch
         if self.view_stack.currentIndex() != 1:  # not sketching
@@ -512,7 +538,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         if not ent:  # nothing
             self.ctx.report("Warning", "Select a sketch entity first", "cad")  # explain
             return  # stop
-        self.sketch_view.sketch.set_size(ent, self.dim_value.value(), self.dim_which.currentText())  # resize
+        if not self.apply_driving_dimension(ent, self.dim_value.value()):  # lines, circles and arcs become driving dimensions
+            self.sketch_view.sketch.set_size(ent, self.dim_value.value(), self.dim_which.currentText())  # rectangles are resized directly
         self.sketch_view.update()  # repaint
         self._sketch_changed()  # save and refresh
         self._sketch_selected()  # new label
@@ -523,7 +550,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
             self.sel_label.setText("Nothing selected.")  # say so
             return  # done
         self.sel_label.setText(ent.label())  # describe it
-        size = ent.length() if ent.kind == "line" else abs(ent.c) if ent.kind == "rect" else 2 * ent.c  # current size
+        size = ent.length() if ent.kind == "line" else abs(ent.c) if ent.kind in ("rect", "arc") else 2 * ent.c if ent.kind == "circle" else 0.0  # current size (arc: radius)
         self.dim_value.setValue(size)  # ready to edit
 
     def _sketch_changed(self) -> None:  # an entity was added, removed or resized
@@ -597,7 +624,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         return f"{base} {n}"  # free name
 
     def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self)  # form
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts())  # form
         return dlg.values() if dlg.exec() else None  # values or cancel
 
     def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
@@ -639,6 +666,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         kind, params = fui.make_params(tool, values)  # feature kind and parameters
         if not self._freeze_sketches(params):  # the dialog gives sketch names; the feature stores the sketches themselves so they survive later edits
             return False  # a sketch is missing
+        if not self._attach_picks(tool, params):  # 'picked' uses the faces and edges selected in the 3D view
+            return False  # nothing selected
         if self.rollback is not None:  # new features go at the end
             self.ctx.report("Warning", "Roll forward first (right-click a feature, Roll forward): new features are added at the end of the history.", "cad")  # explain
             return False  # stop
@@ -702,7 +731,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         return True  # done
 
     def _effective(self) -> list:  # the features that are built: all of them, or up to the rollback bar
-        return self.features if self.rollback is None else self.features[:self.rollback + 1]  # list
+        base = self.features if self.rollback is None else self.features[:self.rollback + 1]  # up to the rollback bar
+        return cfgs.apply(base, self.active_config())  # as seen by the active configuration
 
     def _freeze_sketches(self, params: dict) -> bool:  # replace sketch names in a dialog result by copies of the sketches (keeping the names); False if one is missing
         for key in ("sketch", "sketch_b"):  # profile, and path or second profile
@@ -729,7 +759,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p))  # form with stored values
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
         return dlg.exec() and self.update_feature(index, dlg.values())  # apply
 
     def update_feature(self, index: int, values: dict) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build
@@ -738,6 +768,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         _kind, params = fui.make_params(tool, values)  # new parameters
         if not self._freeze_sketches(params):  # names -> stored sketches
             return False  # a sketch is missing
+        if not self._attach_picks(tool, params, f.p):  # keep or replace picked descriptors
+            return False  # nothing to use
         old = f.p  # keep for undo
         f.p = params  # try
         if not self._rebuild_part():  # does not build
@@ -782,6 +814,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
 
     def _after_part_change(self, what: str) -> None:  # save, redraw, update numbers
         ftr.save_features(self._part_file(), self.features)  # history file
+        self.snapshot_part(what)  # version history
         text = "No features yet."  # label
         if self.part_shape is not None:  # a body exists
             m = ftr.mass_props(self.part_shape, self._part_density())  # volume, mass, inertia
@@ -796,15 +829,18 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         if self.assembly.components:  # the part may be a component
             self._refresh_assembly(quiet=True)  # follow the change
         self._redraw()  # picture
+        self._push_refs_to_view()  # planes scale with the part
         self._refresh_tree()  # tree
         self.ctx.project.dirty = True  # unsaved change
 
     def _redraw(self) -> None:  # draw the chassis (when built), the board, legacy extrudes and the feature part
         self.view.clear()  # new picture
+        self._topos.clear()  # pick numbering is rebuilt below
         if self._draw_assembly():  # an assembly replaces the single-part picture
+            self._prune_picks()  # picks on bodies that are gone
             return  # drawn
         if self.result is not None:  # chassis built
-            self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"))  # chassis in the CAD hue or its own colour
+            self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"), key="chassis")  # chassis in the CAD hue or its own colour
             self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made by the older mesh extrude
         if self.part_shape is not None:  # feature part
@@ -817,7 +853,13 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
                 except ftr.FeatureError as exc:  # no longer valid
                     self.section = None  # back to the whole part
                     self.ctx.report("Warning", f"Section view cleared: {exc}", "cad")  # explain
-            self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0))  # grey body unless coloured
+            if self.section is None:  # whole part: triangles know their B-rep face, polylines their edge, so it can be picked
+                pm = self._tessellate_pick("part", self.part_shape)  # mesh with pick maps
+                self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
+            else:  # section: display only, not pickable
+                self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part")  # grey body unless coloured
+        self._draw_sheetmetal()  # sheet metal body
+        self._prune_picks()  # picks on bodies that are gone
 
     def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
         if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0}):  # build it
@@ -853,6 +895,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
     def _show_task_pane(self, index: int) -> None:  # switch the right task pane
         if index == 1:  # File explorer
             self.refresh_files()  # current files
+        if index == 4:  # Custom properties
+            self._fill_properties_table()  # current targets
         self.task_stack.setCurrentIndex(index)  # show it
 
     def refresh_files(self) -> None:  # list the project's CAD files
@@ -878,8 +922,13 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         menu.addAction("Section view...", self.section_view)  # works for feature parts
         if self.section is not None:  # a section is showing
             menu.addAction("Clear section", self.clear_section)  # back to whole
+        persp = menu.addAction("Perspective view")  # works
+        persp.setCheckable(True)  # on / off
+        persp.setChecked(self.view.perspective)  # current
+        persp.toggled.connect(self.view.set_perspective)  # switch
         menu.addSeparator()  # planned below
-        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Perspective (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
+        self._add_pick_menu_items(menu, pos)  # hide, show, clear selection, measure
+        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)"):  # not built
             menu.addAction(name).setEnabled(False)  # shown greyed out
         menu.popup(self.view.mapToGlobal(pos))  # show it
         self._last_menu = menu  # keep for tests
@@ -954,7 +1003,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         root = QTreeWidgetItem(self.tree, ["Chassis (RB-1)"])  # the part
         built = self.result is not None  # features exist only after a build
         rows = [("Solid bodies (1)" if built else "Solid bodies (0)", []), (f"Material <{self.material.currentText() if hasattr(self, 'material') else self.params.material}>", []),  # bodies and material
-                ("Front plane", []), ("Top plane", []), ("Right plane", []), ("Origin", [])]  # reference geometry
+                ("Front plane", []), ("Top plane", []), ("Right plane", []), ("Origin", [])] + self._ref_rows()  # reference geometry
         if built:  # features of the chassis, in build order
             rows += [("Parameters (spreadsheet)", []), ("Extrude 1 (plate)", ["Sketch 1 (rectangle)"]), ("Cut 1 (wheel notch left)", ["Sketch 2"]), ("Cut 2 (wheel notch right)", ["Sketch 3"]), ("Holes 1 (board holes x4)", ["Sketch 4 (hole centres)"])]  # features
         used = {ex["sketch"] for ex in getattr(self, "extrudes", [])}  # sketches consumed by an extrude
@@ -970,6 +1019,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
             for kid in kids:  # its sketch
                 QTreeWidgetItem(item, [kid])  # child row
         self._add_assembly_rows(root)  # components and mates
+        self._add_sheetmetal_rows(root)  # sheet metal part
         for text, kids, index in feat_rows:  # feature history rows (right-click: suppress, delete)
             item = QTreeWidgetItem(root, [text])  # row
             item.setData(0, Qt.UserRole, index)  # which feature
@@ -1020,7 +1070,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.ctx.project.model.files["chassis_step"] = "cad/chassis.step"  # remember files
         self.ctx.project.model.files["chassis_stl"] = "cad/chassis.stl"  # remember files
         self.view.clear()  # new picture
-        self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"))  # chassis in the CAD hue or its own colour
+        self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"), key="chassis")  # chassis in the CAD hue or its own colour
         self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made from sketches
         m = self.result.mass  # mass properties

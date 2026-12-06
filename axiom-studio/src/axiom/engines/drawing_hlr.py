@@ -23,10 +23,14 @@ def _polyline(edge, deflection: float = 0.05) -> list[tuple[float, float]]:  # a
 
 
 def view_lines(shape, view: str) -> tuple[list[list[tuple[float, float]]], list[list[tuple[float, float]]]]:  # (visible, hidden) polylines of one view, in mm
+    normal, xdir = VIEWS[view]  # direction of sight
+    return lines_for(shape, normal, xdir)  # project
+
+
+def lines_for(shape, normal, xdir) -> tuple[list[list[tuple[float, float]]], list[list[tuple[float, float]]]]:  # (visible, hidden) polylines looking from `normal` toward the part, screen x along xdir
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # geometry
     from OCP.HLRAlgo import HLRAlgo_Projector  # projection
     from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape  # hidden-line removal
-    normal, xdir = VIEWS[view]  # direction of sight
     algo = HLRBRep_Algo()  # algorithm
     algo.Add(shape)  # the solid
     algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(*normal), gp_Dir(*xdir))))  # look along the view direction

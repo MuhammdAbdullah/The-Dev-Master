@@ -3,29 +3,36 @@
 from __future__ import annotations  # allow modern type hints
 
 import json  # save and load
+from . import sketch_geom as _geom  # arcs, splines, loops, trim, extend, offset, mirror
 import math  # geometry
 from dataclasses import asdict, dataclass, field  # records
 from pathlib import Path  # files
 
 CIRCLE_SEGMENTS = 64  # circles become 64-sided polygons in the mesh (area error about 0.16 %)
-SNAP_MM = 0.5  # end points closer than this are treated as the same point
-LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, no sketch relations yet."  # honest limits
+SNAP_MM = _geom.SNAP_MM  # end points closer than this are treated as the same point
+LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, arcs and splines meshed as chords (exact in the OpenCASCADE features), relations solved by Axiom's own small solver (lines, circles, arcs only)."  # honest limits
 
 
 @dataclass  # plain record
 class Entity:  # one sketch entity
-    kind: str  # "line", "rect" or "circle"
+    kind: str  # "line", "rect", "circle", "arc" or "spline"
     a: float  # line x1 / rect x / circle centre x
     b: float  # line y1 / rect y / circle centre y
     c: float  # line x2 / rect width / circle radius
     d: float = 0.0  # line y2 / rect height / unused
     id: int = 0  # number within the sketch
+    e: float = 0.0  # arc end angle (degrees); an arc is centre (a, b), radius c, start angle d, end angle e, anticlockwise
+    pts: list = field(default_factory=list)  # spline fit points [[x, y], ...]
 
     def label(self) -> str:  # short description with its size
         if self.kind == "line":  # line
             return f"Line {self.id}: {self.length():.2f} mm"  # length
         if self.kind == "rect":  # rectangle
             return f"Rectangle {self.id}: {abs(self.c):.2f} x {abs(self.d):.2f} mm"  # size
+        if self.kind == "arc":  # arc
+            return f"Arc {self.id}: R{self.c:.2f} mm, {_geom.arc_sweep(self):.1f} deg"  # radius and sweep
+        if self.kind == "spline":  # spline
+            return f"Spline {self.id}: {len(self.pts)} fit points"  # points
         return f"Circle {self.id}: Ø{2 * self.c:.2f} mm"  # diameter
 
     def length(self) -> float:  # line length
@@ -35,18 +42,86 @@ class Entity:  # one sketch entity
 @dataclass  # plain record
 class Sketch:  # entities on one plane
     name: str = "Sketch 1"  # shown in the feature tree
-    plane: str = "Top plane"  # sketch plane (only Top plane, XY, today)
+    plane: str = "Top plane"  # sketch plane name: Top plane (default), Front plane, Right plane or a user plane
     entities: list[Entity] = field(default_factory=list)  # what is drawn
     next_id: int = 1  # next entity number
+    relations: list = field(default_factory=list)  # relations and driving dimensions, see sketch_solver
+    plane_def: dict | None = None  # frame of a user plane (origin, x, normal); None for the default planes and for files saved before planes existed
 
-    def add(self, kind: str, a: float, b: float, c: float, d: float = 0.0) -> Entity:  # add an entity
-        ent = Entity(kind, a, b, c, d, self.next_id)  # new entity
+    def add(self, kind: str, a: float, b: float, c: float, d: float = 0.0, e: float = 0.0) -> Entity:  # add an entity
+        ent = Entity(kind, a, b, c, d, self.next_id, e)  # new entity
         self.next_id += 1  # count
         self.entities.append(ent)  # keep it
         return ent  # it
 
     def remove(self, ent: Entity) -> None:  # delete an entity
         self.entities = [e for e in self.entities if e is not ent]  # drop it
+        self.relations = [r for r in self.relations if ent.id not in r["ents"]]  # and relations that used it
+
+    def add_arc(self, cx: float, cy: float, r: float, start_deg: float, end_deg: float) -> Entity:  # arc from centre, radius and angles (anticlockwise)
+        if r <= 0:  # nonsense
+            raise ValueError("The arc radius must be greater than zero")  # clear error
+        return self.add("arc", cx, cy, r, start_deg % 360, end_deg % 360)  # arc
+
+    def add_arc_3pt(self, p1, p2, p3) -> Entity:  # arc through three points (start, a point on it, end)
+        cx, cy, r, a1, a2 = _geom.arc_from_three_points(p1, p2, p3)  # circle
+        return self.add("arc", cx, cy, r, a1, a2)  # arc
+
+    def add_arc_centre(self, centre, p_start, p_end) -> Entity:  # arc from its centre, start point and a point on the end ray (anticlockwise)
+        return self.add("arc", *_geom.arc_from_centre_ends(centre[0], centre[1], p_start, p_end))  # arc
+
+    def add_spline(self, pts: list) -> Entity:  # fit-point spline through at least two points
+        if len(pts) < 2:  # too few
+            raise ValueError("A spline needs at least two points")  # clear error
+        ent = self.add("spline", 0.0, 0.0, 0.0)  # container
+        ent.pts = [[float(x), float(y)] for x, y in pts]  # fit points
+        return ent  # spline
+
+    def by_id(self, ent_id: int) -> Entity:  # entity by number
+        for e in self.entities:  # search
+            if e.id == ent_id:  # found
+                return e  # it
+        raise KeyError(f"No entity {ent_id} in {self.name}")  # clear error
+
+    def trim(self, ent: Entity, x: float, y: float) -> str:  # trim at a click
+        return _geom.trim(self, ent, x, y)  # delegate
+
+    def extend(self, ent: Entity, x: float, y: float) -> str:  # extend the end nearest a click
+        return _geom.extend(self, ent, x, y)  # delegate
+
+    def offset(self, ent: Entity, distance: float, toward=None) -> Entity:  # offset copy
+        return _geom.offset_entity(self, ent, distance, toward)  # delegate
+
+    def mirror(self, ents: list, axis) -> list:  # mirrored copies
+        return _geom.mirror_entities(self, ents, axis)  # delegate
+
+    # ---- relations and driving dimensions (solved by sketch_solver) --------------------
+    def add_relation(self, kind: str, *ents: Entity, pts: tuple = (), **extra):  # add a relation and solve; undone and an error raised when it cannot hold
+        from . import sketch_solver as _solver  # solver
+        rel = {"kind": kind, "ents": [e.id for e in ents], "pts": list(pts), **extra}  # record
+        old = [(e, {n: getattr(e, n) for n in ("a", "b", "c", "d", "e")}) for e in self.entities]  # drawing before
+        self.relations.append(rel)  # keep it
+        try:  # solve
+            res = _solver.solve(self)  # run
+        except ValueError:  # refused
+            self.relations.remove(rel)  # undo
+            raise  # report
+        if not res.ok:  # conflict
+            self.relations.remove(rel)  # undo
+            for e, vals in old:  # restore numbers
+                for n, v in vals.items():  # each
+                    setattr(e, n, v)  # put back
+            raise ValueError(res.message)  # report
+        return res  # result
+
+    def add_dimension(self, kind: str, ent: Entity, value: float):  # driving dimension: length, radius or diameter
+        if value <= 0:  # nonsense
+            raise ValueError("A dimension must be greater than zero")  # clear error
+        return self.add_relation(kind, ent, value=float(value))  # relation with a value
+
+    def solve(self):  # re-solve all relations (for example after editing a dimension value)
+        from . import sketch_solver as _solver  # solver
+        return _solver.solve(self)  # run
 
     def set_size(self, ent: Entity, value: float, which: str = "") -> None:  # smart dimension: drive an entity's size
         if value <= 0:  # sizes must be positive
@@ -72,15 +147,28 @@ class Sketch:  # entities on one plane
                 out.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # anticlockwise
             elif e.kind == "circle":  # circle
                 out.append([(e.a + e.c * math.cos(2 * math.pi * k / CIRCLE_SEGMENTS), e.b + e.c * math.sin(2 * math.pi * k / CIRCLE_SEGMENTS)) for k in range(CIRCLE_SEGMENTS)])  # polygon
-        out += _closed_line_loops([e for e in self.entities if e.kind == "line"])  # loops made of lines
+        out += [_geom.loop_polygon(lp) for lp in _geom.edge_loops(self.entities)]  # loops of lines, arcs and splines
+        out = [p for p in out if len(p) >= 3 and abs(polygon_area(p)) > 1e-9]  # drop degenerate loops
         return [p if polygon_area(p) > 0 else p[::-1] for p in out]  # all anticlockwise
 
     def to_dict(self) -> dict:  # for saving
-        return {"name": self.name, "plane": self.plane, "next_id": self.next_id, "entities": [asdict(e) for e in self.entities]}  # plain data
+        d = {"name": self.name, "plane": self.plane, "next_id": self.next_id, "entities": [asdict(e) for e in self.entities], "relations": self.relations}  # plain data
+        if self.plane_def:  # only user planes carry a frame
+            d["plane_def"] = self.plane_def  # keep it so features are self-contained
+        return d  # data
+
+    def placement(self):  # the RefPlane this sketch sits on (old files: Top)
+        from .refgeom import resolve_plane  # reference geometry
+        return resolve_plane(self.plane, self.plane_def)  # frame
+
+    def place_on(self, plane) -> None:  # put the sketch on a RefPlane (default or user)
+        from .refgeom import STANDARD  # default planes
+        self.plane = plane.name  # name
+        self.plane_def = None if STANDARD.get(plane.name) is not None and STANDARD[plane.name].to_dict() == plane.to_dict() else plane.to_dict()  # default planes need no frame
 
     @classmethod  # alternate constructor
     def from_dict(cls, data: dict) -> "Sketch":  # from saved data
-        return cls(data["name"], data.get("plane", "Top plane"), [Entity(**e) for e in data["entities"]], data.get("next_id", 1))  # rebuild
+        return cls(data["name"], data.get("plane", "Top plane"), [Entity(**e) for e in data["entities"]], data.get("next_id", 1), relations=list(data.get("relations", [])), plane_def=data.get("plane_def"))  # rebuild
 
 
 def _same(p: tuple[float, float], q: tuple[float, float]) -> bool:  # two points coincide
