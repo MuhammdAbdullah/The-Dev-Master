@@ -49,7 +49,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [~] **Place the PCB on the chassis**: Board outline on 8 mm standoffs; components not shown in 3D yet.
 - [x] **Check PCB mounting holes against the board**: Warns when the hole pitch does not fit the board.
-- [~] **Insert components**: Insert the feature part, the RB-1 chassis or any STEP file in the cad folder, with a position and rotation; saved in cad/assembly.json. Components cannot be edited in place yet.
+- [~] **Insert components**: Insert the feature part, the RB-1 chassis any STEP file in the cad folder or a surface body of the part (see Surfaces), with a position and rotation; saved in cad/assembly.json. Components cannot be edited in place yet.
 - [~] **Mates (coincident, concentric, distance, angle)**: Position mates with a gap: rest on, under, beside (x or y), centre, flush bottom; solved in order. No concentric or angle mates, no face picking, no solver for loops.
 - [~] **Exploded view**: Exploded drawing with an explode slider; no step-by-step explode editor yet.
 - [~] **Interference and clearance check**: Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.
@@ -71,7 +71,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **Mass properties**: 
 - [~] **Measure distances and angles**: Smallest distance between two components, with the closest points; or pick two faces or edges in the 3D view for the smallest distance, the distance between the click points and the angle (two flat faces: between outward normals and interior angle; two straight edges: acute angle). No vertex snapping, radius or diameter readout, or persistent measurement annotations yet.
 - [~] **Interference detection**: Same check as in Assembly: overlap volume per pair, reported in the Problems tab.
-- [~] **Curvature display**: Evaluate > Curvature colours the part by mean, Gaussian or largest or smallest principal curvature, computed exactly by OpenCASCADE at every mesh vertex (checked: cylinder 1/r, sphere 1/r and 1/r squared; hollows are negative). Zebra stripes show how smoothly faces join. The viewport paints one flat colour per triangle without lighting, so it is coarser than a per-pixel display; undefined points (poles, folds) are grey.
+- [~] **Curvature display**: Evaluate > Curvature colours the part by mean, Gaussian or largest or smallest principal curvature, computed exactly by OpenCASCADE at every mesh vertex (checked: cylinder 1/r, sphere 1/r and 1/r squared, every vertex of a torus against K = cos v / (r (R + r cos v)); hollows are negative). At sphere poles the value is the limit from around the point; true singularities such as a cone tip are magenta and grey means no value. A colour legend sits in the viewport. Evaluate > Curvature comb draws lines away from the centre of curvature on every edge, scaled by curvature (checked on a circle and an ellipse). Zebra stripes show how smoothly faces join and Mold tools > Draft analysis colours walls by their angle to a z pull direction (red = under the required draft); it does not know the parting line. The viewport paints one flat colour per triangle without lighting, so it is coarser than a per-pixel display.
 
 ## Side panels
 
@@ -93,13 +93,13 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [~] **Sheet metal**: Base flange from a sketch (circles become holes), edge flange and hem (front, back, left, right or edge N; up or down; any angle, inside radius), corner relief, bend allowance BA = angle x (R + K x T), flat pattern with flat area and DXF export (saved in cad/sheetmetal.json). Checks: flange under 2 x thickness, radius under the material minimum, K outside 0 to 1. Typical K and radius values only, verify with your shop. Jog, sketched bend, mouse-picked edges, forming tools and springback are planned.
 - [ ] **Weldments and structural members**: 
-- [~] **Surfaces**: Surface bodies sit in the feature history next to the solid: extruded, revolved, swept, lofted, ruled, planar and boundary (fill or four-edge blend) surfaces from sketches (open lines and arcs too); offset; knit with a sewing tolerance and a report of the gaps closed and the edges left open (knit to a solid when closed); trim by a plane or a surface; extend (planes, cylinders, cones and other analytic patches, or free-form patches the kernel accepts); fill holes; delete face with or without fill; thicken to a solid. Checked against cylinder 2 pi r h, sphere 4 pi r squared, cone pi r slant, offset sphere, thicken volume area times thickness and knit of six box faces to a 6000 mm3 solid. Surfaces are shown translucent. Not done: curvature continuity (G1, G2) controls, trimmed-surface extend, picking surfaces for trims in the 3D view, surfaces in the assembly.
-- [ ] **Mold tools**: 
-- [ ] **Direct editing (move face, delete face)**: 
+- [~] **Surfaces**: Surface bodies sit in the feature history next to the solid: extruded, revolved, swept, lofted, ruled, planar and boundary (fill, or a four-curve Coons patch that passes through its boundary curves to 1e-6) surfaces from sketches (open lines and arcs too); offset; knit with a sewing tolerance and a report of the gaps closed and the edges left open (knit to a solid when closed); trim by a plane, a surface or clicked faces; extend (planes, cylinders, cones and other analytic patches, trimmed faces, or free-form patches the kernel accepts); fill holes; delete face (clicked, listed or by rule) with or without fill; thicken to a solid. Boundary fill and hole fill can be G1 (tangent to the neighbouring faces, checked: 0.0007 degrees along the rim of a sphere cap against 60 degrees for G0); G2 is not offered because the kernel refuses it. Surface bodies can be inserted into an assembly (translucent, no volume, no interference, included in clearance). Checked against cylinder 2 pi r h, sphere 4 pi r squared, cone pi r slant, offset sphere, thicken volume area times thickness and knit of six box faces to a 6000 mm3 solid. Surfaces are shown translucent. Not done: G2 continuity, a tangent fill against a neighbour that meets the boundary at a right angle.
+- [~] **Mold tools**: Draft analysis works (walls under the required draft turn red; pull direction z). Parting line, shut-off surfaces, parting surface, tooling split and scale are planned.
+- [~] **Direct editing (move face, delete face)**: Direct editing > Delete face runs the Surfaces Delete face feature (clicked faces, hole healed with a flat or fitted patch); it is recorded in the feature history, not applied to the solid in place. Move face, replace face, split and combine are planned.
 
 ## Files
 
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 45 partly, 5 planned.
+Totals: 17 work, 47 partly, 3 planned.

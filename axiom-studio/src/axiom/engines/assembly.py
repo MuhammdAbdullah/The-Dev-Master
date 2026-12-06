@@ -10,7 +10,7 @@ from pathlib import Path  # files
 
 from .features import FeatureError, bbox, volume  # shared helpers
 
-LIMITS = "Position mates only (rest on, beside, centre): no angle or concentric constraints, no solver for loops of mates. Interference is a volume overlap of the exact solids; clearance is the smallest distance between them."  # honest limits
+LIMITS = "Position mates only (rest on, beside, centre): no angle or concentric constraints, no solver for loops of mates. Interference is a volume overlap of the exact solids; clearance is the smallest distance between them. Surface components (shells and faces with no volume) are left out of volume and interference and are included in clearance."  # honest limits
 TOUCH_MM3 = 1e-3  # overlaps below this volume count as touching, not interfering
 
 MATE_KINDS = {  # user-facing name -> what it does (b moves, a stays)
@@ -121,10 +121,27 @@ def placed_shapes(asm: Assembly, local: dict) -> dict:  # name -> shape in its p
     return {c.name: place(local[c.name], c) for c in asm.components}  # placed
 
 
-def interference(placed: dict) -> list[Overlap]:  # every pair whose solids overlap
+def is_surface(shape) -> bool:  # True for a component that has no solid (faces and shells only)
+    from .surfaces import split_bodies  # body split
+    return not split_bodies(shape)[0]  # no solids
+
+
+def solid_volume(placed: dict) -> float:  # total volume in mm^3 of the solid components; surface components have no volume and add nothing
+    from .surfaces import split_bodies  # body split
+    return sum(volume(s) for shape in placed.values() for s in split_bodies(shape)[0])  # solids only
+
+
+def surface_area(placed: dict) -> float:  # total area in mm^2 of the surface components (shells and faces without a solid)
+    from .surfaces import area  # area
+    return sum(area(shape) for shape in placed.values() if is_surface(shape))  # surface components only
+
+
+def interference(placed: dict) -> list[Overlap]:  # every pair whose solids overlap (surface components have no volume and are skipped)
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # intersection
     out = []  # result
     for (na, sa), (nb, sb) in combinations(placed.items(), 2):  # each pair
+        if is_surface(sa) or is_surface(sb):  # no volume to overlap
+            continue  # skip
         ax0, ay0, az0, ax1, ay1, az1 = bbox(sa)  # extents
         bx0, by0, bz0, bx1, by1, bz1 = bbox(sb)  # extents
         if ax1 < bx0 or bx1 < ax0 or ay1 < by0 or by1 < ay0 or az1 < bz0 or bz1 < az0:  # boxes apart: cannot overlap

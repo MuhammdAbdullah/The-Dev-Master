@@ -67,7 +67,7 @@ RIBBON = {  # command tabs in the familiar order
                  ("Ruled surface", "loft", "surf_ruled", ""), ("Planar surface", "plane", "surf_planar", ""), ("Offset surface", "offset", "surf_offset", ""), ("Knit", "mate", "surf_knit", ""), ("Trim surface", "trim", "surf_trim", ""),  # join and cut
                  ("Extend surface", "trim", "surf_extend", ""), ("Fill surface", "plane", "surf_fill", ""), ("Delete face", "cut", "surf_delete", ""), ("Thicken", "shell", "surf_thicken", "")],  # edit and solidify
     "Mold tools": [("Draft analysis", "draft", "draft_tool", ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
-    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
+    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", "direct_delete_face", "Same operation as Surfaces > Delete face: removes the clicked or listed faces and heals the hole with a flat or fitted patch, on the solid or on a surface body"), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
@@ -193,7 +193,7 @@ class Workspace(SurfacesMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, Hist
         shown = label.replace(" ", "\n", 1) if len(label) > 9 else label  # long names on two lines, never cut off
         if method:  # works today
             btn.setText(shown)  # label
-            btn.setToolTip(label)  # tooltip
+            btn.setToolTip(f"{label}: {note}" if note else label)  # tooltip (with the note when the tab gives one)
             btn.clicked.connect(getattr(self, method))  # run it
         else:  # not built yet: shown greyed out and tagged, never silently missing
             btn.setText(f"{shown}\nPlanned")  # tagged

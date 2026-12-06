@@ -97,6 +97,10 @@ class SurfacesMixin:  # methods added to the CAD workspace
     def surf_delete(self) -> bool: return self._start_surface("surf_delete")  # ribbon: Delete face
     def surf_thicken(self) -> bool: return self._start_surface("surf_thicken")  # ribbon: Thicken
 
+    def direct_delete_face(self) -> bool:  # ribbon Direct editing > Delete face: the working Surfaces > Delete face (a direct-editing module of its own is planned: this does not change that module's other tools)
+        self.ctx.log("Direct editing > Delete face runs the Surfaces Delete face feature: it is recorded in the feature history (so it can be edited, suppressed and rebuilt), not applied to the solid in place. Select faces first to use them.")  # honest note
+        return self._start_surface("surf_delete")  # same operation
+
     # ---- numbers about the surface bodies ---------------------------------------------------------
     def surface_note(self) -> str:  # text for the part label: bodies, areas and knit reports
         if self.part_shape is None:  # nothing built

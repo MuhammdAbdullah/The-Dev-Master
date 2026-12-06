@@ -106,3 +106,32 @@ def test_curvature_comb_legend_and_draft_in_the_viewport(page):
 def test_curvature_comb_and_draft_buttons_are_live(page):
     for name in ("Curvature comb", "Draft analysis"):
         assert page.tool_buttons[name].isEnabled(), name
+
+
+def test_direct_editing_delete_face_runs_the_surface_delete_on_a_clicked_solid_face(page, monkeypatch):
+    from axiom.engines import features as ftr
+    assert page.add_feature("extrude", {"sketch": "Sketch 1", "depth": 20.0, "z0": 0.0})  # 10 x 10 x 20 block, 2000 mm3
+    ribbon = [b for name, b in page.all_tool_buttons if name == "Delete face"]
+    assert len(ribbon) == 2 and all(b.isEnabled() for b in ribbon)  # Surfaces tab and Direct editing tab: both work now
+    assert "Surfaces > Delete face" in ribbon[0].toolTip() or "Surfaces > Delete face" in ribbon[1].toolTip()  # the tooltip says what it really is
+    topo = page._topos["part"]
+    top = [f.index for f in topo.faces if f.normal and abs(f.normal[2] - 1) < 1e-9][0]
+    page.view.selection = [Pick("part", "face", top, None)]
+    logged = []
+    page.ctx.log = lambda msg, *a, **k: logged.append(msg)
+    monkeypatch.setattr(page, "_ask_params", lambda tool: {"source": srf.SOLID, "faces_from": "picked", "faces": "top", "fill": "no", "continuity": "G0"})
+    assert page.direct_delete_face(), page.reports
+    assert any("Direct editing > Delete face runs the Surfaces Delete face" in m for m in logged)  # honest note
+    assert page.features[-1].kind == "surf_delete"
+    solids, surfaces = srf.split_bodies(page.part_shape)
+    assert not solids and len(surfaces) == 1  # the open box is a shell now
+    assert srf.area(surfaces[0]) == pytest.approx(100 + 4 * 10 * 20, rel=1e-9)  # base 100 + four walls 200 each = 900 mm2
+    # with the fill, the hole is healed and the part is a solid again
+    page.features.pop()
+    page._rebuild_part()
+    page._redraw()
+    top = [f.index for f in page._topos["part"].faces if f.normal and abs(f.normal[2] - 1) < 1e-9][0]  # numbering is rebuilt
+    page.view.selection = [Pick("part", "face", top, None)]
+    monkeypatch.setattr(page, "_ask_params", lambda tool: {"source": srf.SOLID, "faces_from": "picked", "faces": "top", "fill": "yes", "continuity": "G0"})
+    assert page.direct_delete_face(), page.reports
+    assert ftr.volume(page.part_shape) == pytest.approx(10 * 10 * 20, rel=1e-9)
