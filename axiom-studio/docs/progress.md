@@ -16,19 +16,19 @@ Last updated: 5 December 2026 (factory 3D, PLC download, hardware bench, assista
 
 ## External solvers: where each one has really run (branch axiom-solvers)
 
-Golden tests in `tests/test_solvers.py` compare each solver with a hand calculation, a closed-form formula or a second engine. Each test skips with the tool's name when the tool is missing. CI workflow `axiom-solvers.yml` installs the tools and runs them.
+Golden tests in `tests/test_solvers.py` compare each solver with a hand calculation, a closed-form formula or a second engine. Each test skips with the tool's name when the tool is missing. CI workflow `axiom-solvers.yml` installs the tools and runs them; first all-green run 2026-12-06 (Linux 70 pass, Windows 14 pass).
 
 | Solver | Linux (cloud and CI) | Windows | How it is installed for tests | Check |
 |---|---|---|---|---|
 | openEMS 0.37 | Ran, passes | Not yet (WSL in the installer) | Built from repo source (CSXCAD, openEMS, Python wheels) | Microstrip Z0 within 5 % of Hammerstad-Jensen; crosstalk falls with spacing |
-| Elmer 26.2 | Ran, passes | CI tries the official Windows release | Built from repo source | Steady within 0.2 %, transient within 0.2 K of lumped model |
+| Elmer 26.2 | Ran, passes | Ran in CI, passes | Built from repo source (Linux); Elmer nompi Windows zip from the funet mirror (Windows) | Steady within 0.2 %, transient within 0.2 K of lumped model |
 | FastHenry2 | Ran, passes | Not yet | Built from repo source (`-fcommon`) | Inductance within 2 %, resistance within 1 % of closed form |
-| SU2 8.5 | Ran, passes | CI tries the official win64 zip | conda-forge | Laminar duct between fully developed and developing-flow theory |
+| SU2 8.5 / 8.6 | Ran, passes | Ran in CI, passes | conda-forge (Linux); official win64-omp zip (Windows) | Laminar duct between fully developed and developing-flow theory |
 | Xyce (development build) | Ran, passes | Not yet | hdl/containers Docker image | Op point, RC step and -3 dB exact; RB-1 PWM matches ngspice within 5 % |
 | KiCad 9.0.9 kicad-cli | Ran, passes | Ran (Chocolatey) | Official KiCad Docker image | ERC finds known faults; new project passes ERC and DRC; Gerbers, drill, STEP, netlist |
 | FreeCAD 1.1 / 26.3 | Ran, passes | Not yet (bundled by the installer) | conda-forge | Chassis volume exact; panel STEP and factory macro run |
 | ROS 2 Jazzy + Gazebo Harmonic | Ran, passes | Not yet (WSL in the installer) | RoboStack (conda) | Package builds, robot drives 1 m within 15 % and straight |
-| Hopsan 2.24 | Cannot build here (submodules unreachable) | CI tries the portable zip | Official .deb and Windows zip in CI | Ram reaches the stroke end; relief valve caps pressure |
+| Hopsan 2.24 | Ran in CI, passes (cloud cannot download it) | Ran in CI, passes | Official noble .deb and Windows zip in CI | Ram reaches the stroke end; relief valve caps pressure |
 
 ## How close each workspace looks to the tool it follows
 
