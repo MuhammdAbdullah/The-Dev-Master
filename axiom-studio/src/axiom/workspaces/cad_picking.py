@@ -29,7 +29,8 @@ class PickMixin:  # methods added to the CAD workspace
     # ---- bodies with pick data -----------------------------------------------------------
     def _tessellate_pick(self, key: str, shape):  # mesh of a shape with its face/edge maps; picks on this body are dropped when its topology changed
         from ..engines import picking as pk  # picking engine
-        mesh = pk.tessellate(shape)  # triangles and polylines
+        names = self.part_names if key == "part" and getattr(self, "part_shape", None) is shape else None  # persistent names exist for the feature part
+        mesh = pk.tessellate(shape, topology=pk.Topology(shape, names))  # triangles and polylines
         topo = mesh.topology  # numbering
         sig = (tuple((f.type, round(f.area, 3), tuple(round(v, 3) for v in f.centre)) for f in topo.faces), tuple((e.type, round(e.length, 3), tuple(round(v, 3) for v in e.centre)) for e in topo.edges))  # what the numbering means
         if self._topo_sig.get(key) != sig:  # the body changed: old indices mean something else

@@ -9,8 +9,8 @@ from dataclasses import dataclass, field  # records
 
 from .features import FeatureError, _cast, _edges, _faces, _s, bbox  # shared OCP helpers
 
-LIMITS = ("Picks are matched to the rebuilt part by type, position, direction and size, not by true topological names (the kernel has none). "
-          "If an upstream change moves a picked edge or face by more than 30 % of the part size, or two similar edges are equally close, the feature reports an error instead of guessing.")  # honest limits
+LIMITS = ("Picks carry a persistent name made from the operation history of the build (see topo_names.py) and are found again by that name after a rebuild; a pick whose name the history shows as deleted is reported. "
+          "Picks without a name (older files) or whose name the build has never seen are matched by type, position, direction and size instead: if an upstream change moves a picked edge or face by more than 30 % of the part size, or two similar edges are equally close, the feature reports an error instead of guessing.")  # honest limits
 TIGHT_MM = 0.01  # a pick that did not move
 LOOSE_FRACTION = 0.30  # a pick may move this far (fraction of the part diagonal) when its type and direction still match
 AMBIGUITY = 1.5  # the best candidate must be this much closer than the runner-up
@@ -65,8 +65,9 @@ def _dist(a: Vec, b: Vec) -> float:  # distance between points
 
 
 class Topology:  # numbered faces and edges of one shape
-    def __init__(self, shape) -> None:  # explore it once
+    def __init__(self, shape, names=None) -> None:  # explore it once; names: the NameMap of the build that made this shape (optional)
         self.shape = shape  # the solid
+        self.names = names  # persistent names or None
         self.face_shapes = _faces(shape)  # distinct faces in explorer order
         self.edge_shapes = _edges(shape)  # distinct edges in explorer order
         x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
@@ -130,12 +131,36 @@ class Topology:  # numbered faces and edges of one shape
         return f"Edge {index + 1}: {e.type}, length {e.length:.3f} mm{extra}"  # text
 
     # ---- descriptors ---------------------------------------------------------------------
+    def name_of(self, kind: str, index: int) -> str | None:  # persistent name of one face or edge
+        if self.names is None:  # no history
+            return None  # unknown
+        return self.names.name_of((self.face_shapes if kind == "face" else self.edge_shapes)[index])  # name
+
     def descriptor(self, kind: str, index: int) -> dict:  # what a feature stores for a pick
+        d = self._descriptor(kind, index)  # position facts
+        nm = self.name_of(kind, index)  # persistent name
+        if nm:  # known
+            d["name"] = nm  # store it
+        return d  # record
+
+    def _descriptor(self, kind: str, index: int) -> dict:  # position, direction and size facts
         if kind == "face":  # face
             f = self.faces[index]  # facts
             return {"kind": "face", "type": f.type, "c": [round(v, 6) for v in f.centre], "n": [round(v, 6) for v in (f.normal or f.axis or (0, 0, 0))], "size": round(f.area, 6), "index": index}  # record
         e = self.edges[index]  # edge facts
         return {"kind": "edge", "type": e.type, "c": [round(v, 6) for v in e.centre], "n": [round(v, 6) for v in (e.direction or (0, 0, 0))], "size": round(e.length, 6), "index": index}  # record
+
+    def resolve_many(self, desc: dict) -> list[int]:  # every face or edge the pick means in THIS shape: by persistent name first (a split pick gives all pieces), then by position facts
+        kind = desc.get("kind", "edge")  # face or edge
+        name = desc.get("name")  # persistent name
+        if name and self.names is not None and kind in ("face", "edge"):  # history available
+            shapes = self.face_shapes if kind == "face" else self.edge_shapes  # candidates
+            hits = [i for i, s in enumerate(shapes) if any(n == name or n.startswith(name + "#") for n in self.names.names_of(s))]  # same name or a piece of it
+            if hits:  # found
+                return hits  # done
+            if name in self.names.deleted:  # the history says it is gone
+                raise FeatureError(f"A picked {kind} ('{name}') was deleted by feature '{self.names.deleted[name]}'. Pick it again, or change that feature so the {kind} stays.")  # clear error
+        return [self.resolve(desc)]  # no usable name: position matching
 
     def resolve(self, desc: dict) -> int:  # index of the face or edge a descriptor means in THIS shape; FeatureError when it cannot be found safely
         kind = desc.get("kind", "edge")  # face or edge
@@ -175,9 +200,9 @@ class Topology:  # numbered faces and edges of one shape
         for d in descs:  # each
             if d.get("kind", kind) != kind:  # an edge pick used where faces are wanted
                 raise FeatureError(f"A picked {d.get('kind')} was given where a {kind} is needed")  # clear error
-            i = self.resolve(d)  # index
-            if i not in out:  # once
-                out.append(i)  # keep
+            for i in self.resolve_many(d):  # indices
+                if i not in out:  # once
+                    out.append(i)  # keep
         return out  # indices
 
 

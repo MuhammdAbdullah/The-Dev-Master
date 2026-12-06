@@ -145,7 +145,7 @@ class ConfigurationsMixin:  # mixed into the CAD Workspace
 
     def configuration_volume(self, name: str) -> float:  # volume in mm^3 of one variant, built without changing the active shape
         c = self.configset.find(name)  # variant (None = base)
-        return ftr.volume(ftr.build(cfg.apply(self.features, c)))  # exact volume
+        return ftr.volume(ftr.build(self._effective_list(self.features, c)))  # exact volume (variables of that variant included)
 
     def _config_page(self) -> QWidget:  # left tab
         page = QWidget()  # page

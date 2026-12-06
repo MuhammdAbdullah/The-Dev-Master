@@ -1,0 +1,278 @@
+"""Equations dialog and design tables of the Mechanical CAD workspace: global variables, links from variables to feature numbers and sketch dimensions, and a CSV-like grid of variable values per configuration."""  # module purpose
+
+from __future__ import annotations  # modern hints
+
+from PySide6.QtCore import Qt  # flags
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTableWidget,  # widgets
+                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)  # more widgets
+
+from ..engines import configurations as cfgs  # variants
+from ..engines import design_tables as dt  # tables
+from ..engines import equations as eq  # variables
+
+FILE = eq.FILE  # cad/equations.json
+
+
+class EquationsDialog(QDialog):  # three tabs: variables, links, design table
+    def __init__(self, eqs: eq.EquationSet, features: list, configset: cfgs.ConfigSet, parent=None) -> None:  # edits copies
+        super().__init__(parent)  # dialog
+        self.setWindowTitle("Equations, global variables and design table")  # title
+        self.features, self.configset = features, configset  # context
+        col = QVBoxLayout(self)  # stacked
+        self.tabs = QTabWidget()  # tabs
+        col.addWidget(self.tabs)  # add
+        # variables
+        page = QWidget()  # tab
+        v = QVBoxLayout(page)  # stacked
+        self.vars = QTableWidget(0, 4)  # name, expression, value, comment
+        self.vars.setHorizontalHeaderLabels(["Name", "Value or expression", "Evaluated (mm or plain number)", "Comment"])  # header
+        for var in eqs.variables:  # existing
+            self._var_row(var.name, var.expr, var.comment)  # row
+        self.vars.itemChanged.connect(lambda _i: self._refresh_values())  # live evaluation
+        v.addWidget(self.vars)  # table
+        row = QHBoxLayout()  # buttons
+        for text, fn in (("Add variable", lambda: self._var_row("", "0", "")), ("Remove selected", self._remove_var)):  # actions
+            b = QPushButton(text)  # button
+            b.clicked.connect(lambda _c=False, f=fn: f())  # wire
+            row.addWidget(b)  # add
+        row.addStretch(1)  # push left
+        v.addLayout(row)  # buttons
+        self.status = QLabel("")  # errors and results
+        self.status.setWordWrap(True)  # wrap
+        v.addWidget(self.status)  # status
+        self.tabs.addTab(page, "Variables")  # tab
+        # links
+        page = QWidget()  # tab
+        v = QVBoxLayout(page)  # stacked
+        v.addWidget(QLabel("A link makes one number of a feature (or of its sketch) follow an expression. The stored feature keeps its own number; the part is built with the linked value."))  # help
+        self.links = QTableWidget(0, 3)  # feature, parameter, expression
+        self.links.setHorizontalHeaderLabels(["Feature", "Parameter", "Expression"])  # header
+        for ln in eqs.links:  # existing
+            self._link_row(ln.feature, ln.param, ln.expr)  # row
+        v.addWidget(self.links)  # table
+        row = QHBoxLayout()  # buttons
+        for text, fn in (("Add link", lambda: self._link_row("", "", "")), ("Remove selected", self._remove_link)):  # actions
+            b = QPushButton(text)  # button
+            b.clicked.connect(lambda _c=False, f=fn: f())  # wire
+            row.addWidget(b)  # add
+        row.addStretch(1)  # push left
+        v.addLayout(row)  # buttons
+        self.tabs.addTab(page, "Links")  # tab
+        # design table
+        page = QWidget()  # tab
+        v = QVBoxLayout(page)  # stacked
+        v.addWidget(QLabel("Design table: first column is the configuration name, the other columns are variables. Empty cells keep the variable's own value."))  # help
+        self.table = QPlainTextEdit()  # CSV text
+        self.table.setPlainText(dt.to_csv(configset, eqs))  # current grid
+        self.table.textChanged.connect(self._check_table)  # live check
+        v.addWidget(self.table)  # editor
+        self.table_status = QLabel("")  # check result
+        self.table_status.setWordWrap(True)  # wrap
+        v.addWidget(self.table_status)  # status
+        self.tabs.addTab(page, "Design table")  # tab
+        note = QLabel(eq.LIMITS + " " + dt.LIMITS)  # limits
+        note.setWordWrap(True)  # wrap
+        note.setStyleSheet("color:#7E848C;")  # muted
+        col.addWidget(note)  # note
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)  # buttons
+        self.buttons.accepted.connect(self.accept)  # ok
+        self.buttons.rejected.connect(self.reject)  # cancel
+        col.addWidget(self.buttons)  # add
+        self.resize(720, 520)  # size
+        self._refresh_values()  # first evaluation
+
+    # ---- variables ---------------------------------------------------------------------
+    def _var_row(self, name: str, expr: str, comment: str) -> None:  # add one row
+        r = self.vars.rowCount()  # index
+        self.vars.blockSignals(True)  # no live evaluation while filling
+        self.vars.insertRow(r)  # make it
+        self.vars.setItem(r, 0, QTableWidgetItem(name))  # name
+        self.vars.setItem(r, 1, QTableWidgetItem(str(expr)))  # expression
+        shown = QTableWidgetItem("")  # evaluated value
+        shown.setFlags(Qt.ItemIsEnabled)  # read only
+        self.vars.setItem(r, 2, shown)  # put
+        self.vars.setItem(r, 3, QTableWidgetItem(comment))  # comment
+        self.vars.blockSignals(False)  # signals back
+        self._refresh_values()  # evaluate
+
+    def _remove_var(self) -> None:  # delete the selected rows
+        for r in sorted({i.row() for i in self.vars.selectedIndexes()}, reverse=True):  # bottom up
+            self.vars.removeRow(r)  # remove
+        self._refresh_values()  # evaluate
+
+    def variable_set(self) -> eq.EquationSet:  # the variables as typed, with the links
+        out = eq.EquationSet()  # result
+        for r in range(self.vars.rowCount()):  # each row
+            name = (self.vars.item(r, 0).text() if self.vars.item(r, 0) else "").strip()  # name
+            if not name:  # empty row
+                continue  # skip
+            out.variables.append(eq.Variable(name, (self.vars.item(r, 1).text() if self.vars.item(r, 1) else "0").strip() or "0", self.vars.item(r, 3).text() if self.vars.item(r, 3) else ""))  # record
+        for r in range(self.links.rowCount()):  # each link
+            f, p = self._combo_text(r, 0), self._combo_text(r, 1)  # feature and parameter
+            ex = (self.links.item(r, 2).text() if self.links.item(r, 2) else "").strip()  # expression
+            if f and p and ex:  # complete
+                out.links.append(eq.Link(f, p, ex))  # record
+        return out  # set
+
+    def _refresh_values(self) -> None:  # show each variable's value, or the error
+        if not hasattr(self, "status"):  # still building
+            return  # nothing
+        s = self.variable_set()  # as typed
+        self.vars.blockSignals(True)  # do not loop
+        try:  # evaluate
+            s.check()  # names, syntax, cycles
+            vals = s.values()  # values
+            err = ""  # none
+        except eq.EquationError as exc:  # explain
+            vals, err = {}, str(exc)  # message
+        for r in range(self.vars.rowCount()):  # each row
+            name = (self.vars.item(r, 0).text() if self.vars.item(r, 0) else "").strip()  # name
+            cell = self.vars.item(r, 2)  # value cell
+            if cell is not None:  # exists
+                cell.setText(f"{vals[name]:g}" if name in vals else ("error" if err else ""))  # show
+        self.vars.blockSignals(False)  # back
+        self.status.setText(("Error: " + err) if err else f"{len(vals)} variable(s) evaluated.")  # message
+        self.status.setStyleSheet("color:#B42318;" if err else "color:#1F7A3A;")  # red or green
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(not err)  # cannot accept a broken set
+        self._check_table()  # the table depends on the variables
+
+    # ---- links -------------------------------------------------------------------------
+    def _link_row(self, feature: str, param: str, expr: str) -> None:  # add one row
+        r = self.links.rowCount()  # index
+        self.links.insertRow(r)  # make it
+        fbox = QComboBox()  # feature
+        fbox.addItems([f.name for f in self.features])  # choices
+        pbox = QComboBox()  # parameter
+        pbox.setEditable(True)  # allows paths of other entities
+        self.links.setCellWidget(r, 0, fbox)  # put
+        self.links.setCellWidget(r, 1, pbox)  # put
+        self.links.setItem(r, 2, QTableWidgetItem(expr))  # expression
+
+        def fill() -> None:  # parameters of the chosen feature
+            pbox.clear()  # empty
+            ft = next((f for f in self.features if f.name == fbox.currentText()), None)  # feature
+            if ft is not None:  # exists
+                pbox.addItems(eq.link_targets(ft))  # choices
+        fbox.currentIndexChanged.connect(fill)  # follow
+        if feature:  # existing
+            fbox.setCurrentText(feature)  # choose
+        fill()  # first fill
+        if param:  # existing
+            pbox.setCurrentText(param)  # choose
+
+    def _combo_text(self, r: int, c: int) -> str:  # text of a cell combo
+        w = self.links.cellWidget(r, c)  # widget
+        return w.currentText().strip() if w is not None else ""  # text
+
+    def _remove_link(self) -> None:  # delete selected rows
+        for r in sorted({i.row() for i in self.links.selectedIndexes()}, reverse=True):  # bottom up
+            self.links.removeRow(r)  # remove
+
+    # ---- design table ------------------------------------------------------------------
+    def _check_table(self) -> None:  # validate the CSV against the variables as typed
+        if not hasattr(self, "table_status"):  # still building
+            return  # nothing
+        text = self.table.toPlainText()  # grid
+        if not text.strip():  # nothing
+            self.table_status.setText("No design table.")  # message
+            self.table_status.setStyleSheet("")  # plain
+            return  # fine
+        try:  # check
+            cols, rows = dt.parse_table(text)  # read
+            dt.validate(self.variable_set(), cols, rows)  # evaluate
+            self.table_status.setText(f"{len(rows)} configuration(s) in the table, all evaluate.")  # ok
+            self.table_status.setStyleSheet("color:#1F7A3A;")  # green
+        except eq.EquationError as exc:  # explain
+            self.table_status.setText("Error: " + str(exc))  # message
+            self.table_status.setStyleSheet("color:#B42318;")  # red
+
+    def table_text(self) -> str:  # the grid as edited
+        return self.table.toPlainText()  # text
+
+
+class EquationsMixin:  # mixed into the CAD Workspace
+    """Needs features, configset, _rebuild_and_save, _rebuild_part, ctx."""  # class purpose
+
+    def _init_equations(self) -> None:  # load saved variables
+        self.equations = eq.load(self.ctx.project.path(FILE))  # variables and links
+
+    def _save_equations(self) -> None:  # write the file
+        eq.save(self.ctx.project.path(FILE), self.equations)  # file
+        self.ctx.project.dirty = True  # unsaved change
+
+    def variable_values(self) -> dict[str, float]:  # current value of every variable (with the active configuration's overrides)
+        c = self.configset.find(self.configset.active)  # variant
+        return self.equations.values(c.variables if c else None)  # values
+
+    def set_equations(self, new: eq.EquationSet) -> bool:  # replace variables and links and rebuild; refused (and undone) when it does not build
+        try:  # check first
+            new.check()  # names, syntax, cycles
+        except eq.EquationError as exc:  # explain
+            self.ctx.report("Error", f"CAD: Equations: {exc}", "cad")  # Problems tab
+            return False  # refused
+        old = self.equations  # for undo
+        self.equations = new  # try
+        if self.features and not self._rebuild_and_save("Equations"):  # does not build
+            self.equations = old  # put back
+            self._rebuild_part(quiet=True)  # restore the shape
+            return False  # failed
+        self._save_equations()  # file
+        return True  # done
+
+    def set_variable(self, name: str, expr, comment: str | None = None) -> bool:  # add or change one variable
+        new = eq.EquationSet([eq.Variable(v.name, v.expr, v.comment) for v in self.equations.variables], list(self.equations.links))  # copy
+        cur = new.find(name)  # existing
+        if cur is None:  # new variable
+            new.variables.append(eq.Variable(name, str(expr), comment or ""))  # add
+        else:  # change
+            cur.expr = str(expr)  # expression
+            if comment is not None:  # given
+                cur.comment = comment  # note
+        return self.set_equations(new)  # apply
+
+    def delete_variable(self, name: str) -> bool:  # remove a variable (refused while something uses it)
+        users = self.equations.dependents(name)  # who uses it
+        if users:  # in use
+            self.ctx.report("Error", f"CAD: Equations: '{name}' is used by {', '.join(users)}", "cad")  # explain
+            return False  # refused
+        new = eq.EquationSet([v for v in self.equations.variables if v.name != name], list(self.equations.links))  # without it
+        return self.set_equations(new)  # apply
+
+    def add_link(self, feature: str, param: str, expr: str) -> bool:  # make a feature number follow an expression
+        new = eq.EquationSet(list(self.equations.variables), [ln for ln in self.equations.links if (ln.feature, ln.param) != (feature, param)] + [eq.Link(feature, param, expr)])  # replace the same target
+        return self.set_equations(new)  # apply
+
+    def remove_link(self, feature: str, param: str) -> bool:  # make a number independent again
+        new = eq.EquationSet(list(self.equations.variables), [ln for ln in self.equations.links if (ln.feature, ln.param) != (feature, param)])  # without it
+        return self.set_equations(new)  # apply
+
+    def import_design_table(self, text: str) -> bool:  # create or update configurations from CSV text; nothing changes when a row is wrong
+        try:  # validate and apply on a copy
+            before = [(c.name, dict(c.variables)) for c in self.configset.configs]  # for undo
+            names = dt.apply_table(self.configset, self.equations, text)  # apply
+        except eq.EquationError as exc:  # explain
+            self.ctx.report("Error", f"CAD: Design table: {exc}", "cad")  # Problems tab
+            return False  # refused
+        self._save_configurations()  # file and list
+        if self.configset.active in names and self.features and not self._rebuild_and_save("Design table"):  # the active variant does not build
+            for c in self.configset.configs[:]:  # undo
+                old = dict(before).get(c.name)  # earlier variables
+                if old is None:  # new row
+                    self.configset.configs.remove(c)  # remove
+                else:  # restore
+                    c.variables = old  # put back
+            self._rebuild_part(quiet=True)  # restore the shape
+            self._save_configurations()  # file
+            return False  # failed
+        return True  # done
+
+    def equations_tool(self) -> bool:  # ribbon: Equations and design table dialog
+        eqs = eq.EquationSet([eq.Variable(v.name, v.expr, v.comment) for v in self.equations.variables], list(self.equations.links))  # copy to edit
+        dlg = EquationsDialog(eqs, self.features, self.configset, self)  # dialog
+        if not dlg.exec():  # cancelled
+            return False  # nothing changed
+        ok = self.set_equations(dlg.variable_set())  # variables and links
+        table = dlg.table_text()  # grid
+        if ok and table.strip() and table != dt.to_csv(self.configset, self.equations):  # edited
+            ok = self.import_design_table(table)  # configurations
+        return ok  # result

@@ -9,7 +9,7 @@ from pathlib import Path  # files
 
 from .sketch import Sketch  # Axiom sketches feed the extrude and revolve features
 
-LIMITS = "Exact OpenCASCADE solids. Edges and faces are chosen by rule (for example 'top' or 'vertical') or by clicking them in the 3D view; clicked picks are stored as descriptors (type, position, direction, size) and matched again after a rebuild, which is not true topological naming. Sketch relations are solved in the sketch (lines, circles, arcs), not in 3D."  # honest limits
+LIMITS = "Exact OpenCASCADE solids. Edges and faces are chosen by rule (for example 'top' or 'vertical') or by clicking them in the 3D view; clicked picks are stored with a persistent name from the kernel operation history (topo_names.py) plus a descriptor (type, position, direction, size) that is the fallback for older picks and unknown names. Sketch relations are solved in the sketch (lines, circles, arcs), not in 3D."  # honest limits
 EPS = 1e-6  # geometric tolerance, mm
 
 
@@ -81,14 +81,40 @@ def _cast(kind: str, shape):  # downcast a TopoDS_Shape to Edge, Face, ...
     return _s(TopoDS, kind)(shape)  # cast
 
 
+import threading  # the naming context is per thread
+
+_CTX = threading.local()  # .names (NameMap) and .feature (name of the feature being built) during a tracked build
+
+
+def _trk():  # the active NameMap, or None outside a tracked build
+    return getattr(_CTX, "names", None)  # may be missing
+
+
+def _track(maker, inputs: list, suffix: str = "") -> None:  # carry persistent names through one kernel operation
+    names = _trk()  # active map
+    if names is not None:  # tracking
+        names.transfer(maker, inputs, getattr(_CTX, "feature", "?"), suffix)  # history
+
+
 def _fuse(a, b):  # union
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse  # boolean
-    return BRepAlgoAPI_Fuse(a, b).Shape()  # result
+    op = BRepAlgoAPI_Fuse(a, b)  # run
+    _track(op, [a, b])  # names follow the history
+    return op.Shape()  # result
 
 
 def _cut(a, b):  # subtraction
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut  # boolean
-    return BRepAlgoAPI_Cut(a, b).Shape()  # result
+    op = BRepAlgoAPI_Cut(a, b)  # run
+    _track(op, [a, b])  # names follow the history
+    return op.Shape()  # result
+
+
+def _transformed(shape, trsf, suffix: str | None = None):  # transformed copy whose faces and edges keep their names (copies of patterns get the pattern suffix)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    mk = BRepBuilderAPI_Transform(shape, trsf, True)  # copy
+    _track(mk, [shape], getattr(_CTX, "suffix", "") if suffix is None else suffix)  # names
+    return mk.Shape()  # result
 
 
 def _translate(shape, dx: float, dy: float, dz: float):  # moved copy
@@ -96,7 +122,7 @@ def _translate(shape, dx: float, dy: float, dz: float):  # moved copy
     from OCP.gp import gp_Trsf, gp_Vec  # geometry
     t = gp_Trsf()  # transform
     t.SetTranslation(gp_Vec(dx, dy, dz))  # move
-    return BRepBuilderAPI_Transform(shape, t, True).Shape()  # copy
+    return _transformed(shape, t)  # copy
 
 
 def _rotate_z(shape, cx: float, cy: float, degrees: float):  # copy turned about a vertical axis through (cx, cy)
@@ -104,7 +130,7 @@ def _rotate_z(shape, cx: float, cy: float, degrees: float):  # copy turned about
     from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf  # geometry
     t = gp_Trsf()  # transform
     t.SetRotation(gp_Ax1(gp_Pnt(cx, cy, 0), gp_Dir(0, 0, 1)), math.radians(degrees))  # turn
-    return BRepBuilderAPI_Transform(shape, t, True).Shape()  # copy
+    return _transformed(shape, t)  # copy
 
 
 def _mirror(shape, plane: str, at: float):  # mirrored copy across x=at, y=at or z=at
@@ -113,7 +139,7 @@ def _mirror(shape, plane: str, at: float):  # mirrored copy across x=at, y=at or
     normal, origin = {"x": (gp_Dir(1, 0, 0), gp_Pnt(at, 0, 0)), "y": (gp_Dir(0, 1, 0), gp_Pnt(0, at, 0)), "z": (gp_Dir(0, 0, 1), gp_Pnt(0, 0, at))}[plane]  # plane
     t = gp_Trsf()  # transform
     t.SetMirror(gp_Ax2(origin, normal))  # mirror
-    return BRepBuilderAPI_Transform(shape, t, True).Shape()  # copy
+    return _transformed(shape, t)  # copy
 
 
 # ---- sketch to faces ----------------------------------------------------------------
@@ -208,10 +234,25 @@ def _place(tool, sketch: Sketch):  # move a tool built in sketch coordinates (z 
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
     t = gp_Trsf()  # transform
     t.SetTransformation(gp_Ax3(gp_Pnt(*plane.origin), gp_Dir(*plane.normal), gp_Dir(*plane.x)))  # world -> sketch frame
-    return BRepBuilderAPI_Transform(tool, t.Inverted(), True).Shape()  # sketch frame -> world
+    return _transformed(tool, t.Inverted(), "")  # sketch frame -> world, names kept
 
 
 # ---- tools: the solid each feature adds or removes ----------------------------------
+def _name_swept(maker, profile, j: int, first: str, last: str) -> None:  # name the faces of a prism or revolution: the two ends and one side per profile edge
+    names = _trk()  # active map
+    if names is None:  # not tracking
+        return  # nothing
+    from OCP.TopAbs import TopAbs_FACE  # type test
+    base = f"{getattr(_CTX, 'feature', '?')}.o{j}"  # outline name
+    for shp, tag in ((maker.FirstShape(), first), (maker.LastShape(), last)):  # the ends
+        if shp.ShapeType() == TopAbs_FACE:  # a face
+            names.add(shp, f"{base}.{tag}")  # name
+    for k, e in enumerate(_edges(profile)):  # each profile edge
+        for g in maker.Generated(e):  # side faces it swept
+            if g.ShapeType() == TopAbs_FACE:  # a face
+                names.add(g, f"{base}.side{k}")  # name
+
+
 def _tool_extrude(p: dict):  # solid swept from the sketch
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
     from OCP.gp import gp_Vec  # vector
@@ -219,7 +260,11 @@ def _tool_extrude(p: dict):  # solid swept from the sketch
     if depth <= 0:  # must go somewhere
         raise FeatureError("Extrude depth must be greater than zero")  # clear error
     z0 = float(p.get("z0", 0.0))  # start height
-    solids = [BRepPrimAPI_MakePrism(f, gp_Vec(0, 0, depth)).Shape() for f in sketch_faces(_sketch_of(p), z0)]  # one per outline
+    solids = []  # one per outline
+    for j, f in enumerate(sketch_faces(_sketch_of(p), z0)):  # each outline
+        mk = BRepPrimAPI_MakePrism(f, gp_Vec(0, 0, depth))  # sweep it
+        _name_swept(mk, f, j, "bottom", "top")  # semantic names: caps and one side face per sketch edge
+        solids.append(mk.Shape())  # keep
     return _union(solids)  # one tool
 
 
@@ -237,7 +282,12 @@ def _tool_revolve(p: dict):  # solid revolved from the sketch about the sketch x
         lo, hi = (x0, x1) if p.get("axis", "y") == "y" else (y0, y1)  # distance range from the axis
         if lo < -1e-4 and hi > 1e-4:  # both sides
             raise FeatureError(f"The profile crosses the {p.get('axis', 'y')} axis. Draw it on one side of the axis only (for example from x = 0 outwards).")  # clear error
-    return _union([BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, z0), axis), math.radians(angle)).Shape() for f in faces])  # revolved tool
+    solids = []  # one per profile
+    for j, f in enumerate(faces):  # each profile
+        mk = BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, z0), axis), math.radians(angle))  # revolve
+        _name_swept(mk, f, j, "start", "end")  # semantic names
+        solids.append(mk.Shape())  # keep
+    return _union(solids)  # revolved tool
 
 
 def _outer_wire(face):  # the outline of a face
@@ -380,8 +430,11 @@ def _tool_hole_on_face(p: dict, shape):  # hole drilled into a picked flat face,
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
     from .picking import Topology  # numbering
-    topo = Topology(shape)  # explore
-    idx = picked_indices(shape, p.get("picked"), "face")[0]  # the one face
+    topo = Topology(shape, _trk())  # explore
+    found = picked_indices(shape, p.get("picked"), "face")  # the face
+    if len(found) > 1:  # an upstream change split it
+        raise FeatureError(f"The face picked for the hole was split into {len(found)} faces by an earlier change. Pick the face to drill into again.")  # clear error
+    idx = found[0]  # the one face
     info = topo.faces[idx]  # its facts
     if info.normal is None:  # curved
         raise FeatureError("A hole can only be placed on a flat face")  # clear error
@@ -407,13 +460,13 @@ def picked_indices(shape, descs, kind: str) -> list[int]:  # indices in this sha
     from .picking import Topology  # numbering and matching
     if not descs:  # nothing stored
         raise FeatureError(f"No {kind}s are picked. Select {kind}s in the 3D view first, or choose a rule.")  # clear error
-    return Topology(shape).resolve_all(list(descs), kind)  # robust match
+    return Topology(shape, _trk()).resolve_all(list(descs), kind)  # name first, then position facts
 
 
 def select_edges(shape, rule: str, picked=None) -> list:  # edges chosen by rule, or the picked ones when rule is 'picked'
     if rule == "picked":  # clicked in the 3D view
         from .picking import Topology  # numbering
-        topo = Topology(shape)  # explore
+        topo = Topology(shape, _trk())  # explore
         return [topo.edge_shapes[i] for i in picked_indices(shape, picked, "edge")]  # picked edges
     if rule not in EDGE_RULES:  # unknown rule
         raise FeatureError(f"Edge rule must be one of {', '.join(EDGE_RULES)}")  # clear error
@@ -452,29 +505,76 @@ def _face_at(shape, which: str):  # the planar face that is highest ('top') or l
 
 
 # ---- the rebuild --------------------------------------------------------------------
-def build(features: list[Feature]):  # rebuild the part from its history; returns the final shape
+@dataclass  # plain record
+class BuildReport:  # result of a rebuild that does not stop at the first problem
+    shape: object = None  # the part built from every feature before the first failure (None when the first one fails)
+    names: object = None  # NameMap of that shape
+    errors: list = field(default_factory=list)  # (feature index, feature name, reason)
+    not_built: list = field(default_factory=list)  # names of features after the failing one that were not tried
+
+    @property
+    def ok(self) -> bool:  # everything built
+        return not self.errors
+
+
+def build_report(features: list[Feature]) -> BuildReport:  # rebuild from the top; stop at the first failing feature but keep the shape built so far
+    from .topo_names import NameMap  # persistent names
+    rep = BuildReport(names=NameMap())  # result
+    prev = (getattr(_CTX, "names", None), getattr(_CTX, "feature", None), getattr(_CTX, "suffix", ""))  # allow nesting
+    _CTX.names, _CTX.suffix = rep.names, ""  # start tracking
     shape = None  # body so far
     tools: dict[str, tuple[str, object]] = {}  # name -> (mode, tool solid) for patterns and mirror
-    for ft in features:  # in order
-        if ft.suppressed:  # skipped
-            continue  # next
-        try:  # wrap errors with the feature name
-            shape = _apply(ft, shape, tools)  # one step
-        except FeatureError as exc:  # our own clear error
-            raise FeatureError(f"{ft.name}: {exc}") from None  # name it
-        except Exception as exc:  # OpenCASCADE failure
-            raise FeatureError(f"{ft.name}: the CAD kernel could not build this feature ({type(exc).__name__}: {exc})") from exc  # name it
-        if shape is None or shape.IsNull():  # kernel returned nothing
-            raise FeatureError(f"{ft.name}: the result is empty")  # clear error
-    if shape is None:  # no features
-        raise FeatureError("The part has no features yet")  # clear error
-    return shape  # final
+    try:  # always restore the context
+        for idx, ft in enumerate(features):  # in order
+            if ft.suppressed:  # skipped
+                continue  # next
+            _CTX.feature = ft.name  # for names
+            try:  # wrap errors with the feature name
+                new = _apply(ft, shape, tools)  # one step
+                if new is None or new.IsNull():  # kernel returned nothing
+                    raise FeatureError("the result is empty")  # clear error
+                rep.names.finish(new, ft.name)  # forget the gone, name the new
+                shape = new  # accepted
+            except FeatureError as exc:  # our own clear error
+                rep.errors.append((idx, ft.name, str(exc)))  # record
+            except Exception as exc:  # OpenCASCADE failure
+                rep.errors.append((idx, ft.name, f"the CAD kernel could not build this feature ({type(exc).__name__}: {exc})"))  # record
+            if rep.errors:  # stop here, keep what was built
+                rep.not_built = [f.name for f in features[idx + 1:] if not f.suppressed]  # the rest
+                break  # stop
+    finally:  # restore
+        _CTX.names, _CTX.feature, _CTX.suffix = prev  # back
+    rep.shape = shape  # partial or full
+    if shape is None and not rep.errors:  # no features
+        rep.errors.append((0, "", "The part has no features yet"))  # clear error
+    if rep.shape is not None:  # names belong to the final shape only
+        rep.names.prune(rep.shape)  # tidy
+    return rep  # report
+
+
+def build_tracked(features: list[Feature]):  # (final shape, NameMap); raises FeatureError at the first failing feature
+    rep = build_report(features)  # build
+    if rep.errors:  # failed
+        _i, name, msg = rep.errors[0]  # first problem
+        raise FeatureError(f"{name}: {msg}" if name else msg)  # same text as before
+    return rep.shape, rep.names  # result
+
+
+def build(features: list[Feature]):  # rebuild the part from its history; returns the final shape
+    return build_tracked(features)[0]  # shape only
+
+
+def _name_tool(tool, ft: Feature) -> None:  # faces of a tool solid that no history named get ordinal names (feature name + position order)
+    names = _trk()  # active map
+    if names is not None:  # tracking
+        names.name_unnamed_faces(tool, f"{ft.name}.t")  # ordinal names
 
 
 def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     p, kind = ft.p, ft.kind  # shorthand
     if kind in ("extrude", "revolve", "loft", "sweep", "rib"):  # add or remove material from sketches
         tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid, in sketch coordinates
+        _name_tool(tool, ft)  # faces nothing named get ordinal names
         tool = _place(tool, _sketch_of(p))  # on the sketch's plane
         mode = p.get("mode", "add")  # add or cut
         if shape is None:  # first feature must add
@@ -489,6 +589,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     if kind == "hole":  # drilled hole
         top = bbox(shape)[5]  # top of the part
         tool = _tool_hole_on_face(p, shape) if p.get("face") == "picked" else _tool_hole(p, float(p.get("top_z", top)))  # cutter
+        _name_tool(tool, ft)  # names
         tools[ft.name] = ("cut", tool)  # remember
         return _cut(shape, tool)  # drill
     if kind in ("fillet", "chamfer"):  # round or bevel edges
@@ -502,6 +603,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         maker.Build()  # run
         if not maker.IsDone():  # failed
             raise FeatureError(f"{kind} of {size:g} mm does not fit these edges (too large for the geometry?)")  # clear error
+        _track(maker, [shape])  # names follow the history (a filleted edge is deleted, its fillet face is named after it)
         return maker.Shape()  # result
     if kind in ("linear_pattern", "circular_pattern", "mirror"):  # repeat an earlier feature
         src = p.get("source")  # which feature
@@ -513,15 +615,23 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
             n, dx, dy, dz = int(p.get("count", 2)), float(p.get("dx", 0)), float(p.get("dy", 0)), float(p.get("dz", 0))  # settings
             if n < 2 or (dx == dy == dz == 0):  # nothing to repeat
                 raise FeatureError("A linear pattern needs 2 or more copies and a spacing")  # clear error
-            copies = [_translate(tool, dx * i, dy * i, dz * i) for i in range(1, n)]  # extra copies
+            copies = []  # extra copies
+            for i in range(1, n):  # each
+                _CTX.suffix = f"@{ft.name}.{i}"  # copy name
+                copies.append(_translate(tool, dx * i, dy * i, dz * i))  # copy
         elif kind == "circular_pattern":  # round an axis
             n, total = int(p.get("count", 2)), float(p.get("angle", 360.0))  # settings
             if n < 2:  # nothing to repeat
                 raise FeatureError("A circular pattern needs 2 or more copies")  # clear error
             step = total / n if abs(total - 360.0) < EPS else total / (n - 1)  # full circle spaces evenly, partial arcs end on the last copy
-            copies = [_rotate_z(tool, float(p.get("cx", 0)), float(p.get("cy", 0)), step * i) for i in range(1, n)]  # extra copies
+            copies = []  # extra copies
+            for i in range(1, n):  # each
+                _CTX.suffix = f"@{ft.name}.{i}"  # copy name
+                copies.append(_rotate_z(tool, float(p.get("cx", 0)), float(p.get("cy", 0)), step * i))  # copy
         else:  # mirror
+            _CTX.suffix = f"@{ft.name}.1"  # copy name
             copies = [_mirror(tool, p.get("plane", "x"), float(p.get("at", 0.0)))]  # one mirrored copy
+        _CTX.suffix = ""  # done with copies
         for i, c in enumerate(copies, start=1):  # apply each
             tools[f"{ft.name}.{i}"] = (mode, c)  # patterns of patterns work
             shape = _fuse(shape, c) if mode == "add" else _cut(shape, c)  # combine
@@ -547,6 +657,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         draft.Build()  # run
         if not draft.IsDone():  # failed
             raise FeatureError(f"draft of {angle:g} degrees does not fit this part (angle too large, or walls that meet curved faces)")  # clear error
+        _track(draft, [shape])  # names
         return draft.Shape()  # result
     if kind == "shell":  # hollow out, open at the top or bottom face
         from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid  # hollowing
@@ -555,7 +666,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
             raise FeatureError("Wall thickness must be greater than zero")  # clear error
         if p.get("open") == "picked":  # faces clicked in the 3D view
             from .picking import Topology  # numbering
-            topo = Topology(shape)  # explore
+            topo = Topology(shape, _trk())  # explore
             opened = [topo.face_shapes[i] for i in picked_indices(shape, p.get("picked"), "face")]  # picked faces
         else:  # highest or lowest flat face
             opened = [_face_at(shape, p.get("open", "top"))]  # the face
@@ -566,6 +677,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         if not maker.IsDone():  # failed
             blind = any(mode == "cut" for mode, _tool in tools.values())  # something was already cut: pockets and blind holes are what the kernel cannot hollow out
             raise FeatureError(f"shell of {t:g} mm does not fit (walls too thick for the geometry?)" + (". If the part already has pockets or blind holes, put the Shell before them: the CAD kernel cannot hollow out a part with those." if blind else ""))  # clear error
+        _track(maker, [shape])  # names
         return maker.Shape()  # result
     raise FeatureError(f"Unknown feature kind '{kind}'")  # clear error
 

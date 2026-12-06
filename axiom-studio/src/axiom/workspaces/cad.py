@@ -30,6 +30,9 @@ from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
 from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
 from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
+from .cad_rebuild_errors import RebuildErrorsMixin  # clickable per-feature rebuild errors
+from .cad_equations_ui import EquationsMixin  # global variables, equations, design tables
+from ..engines import equations as eqn  # variable maths
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -56,7 +59,8 @@ RIBBON = {  # command tabs in the familiar order
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
-                 ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
+                 ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", ""),
+                 ("Equations", "params", "equations_tool", ""), ("Rebuild errors", "check", "show_rebuild_errors", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
                 ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
@@ -77,10 +81,11 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
+        self._init_rebuild_errors()  # no errors yet
         self.params = self._load_params()  # chassis parameters
         self.result: cad.CadResult | None = None  # last build
         self.board_offset_z = 0.0  # where the PCB sits
@@ -118,6 +123,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self._init_appearance()  # saved colours
         self._init_properties()  # saved custom properties
         self._init_configurations()  # saved variants
+        self._init_equations()  # saved variables and links
         self._init_assembly()  # saved components and mates
         self._init_sheetmetal()  # saved sheet metal part
         self._init_picking_ui()  # click-to-select faces and edges, hidden bodies
@@ -131,6 +137,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.canvas_layout.addWidget(self._build_bottom())  # Model / Motion study tabs and status bar
         self.splitter.setSizes([260, 0, 940, 0, 350])  # starting widths (hidden skeleton panels get none)
         self._refresh_tree()  # planes and origin even before a build
+        self._tree_ready = True  # later rebuilds may redraw the tree
         if self.part_shape is not None:  # saved part
             self._after_part_change('Loaded')  # draw it
         elif self.sm_shape is not None:  # saved sheet metal part only
@@ -247,6 +254,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.filter.textChanged.connect(self._apply_filter)  # live filter
         col.addWidget(self.filter)  # top
         col.addWidget(self.tree, 1)  # tree
+        col.addWidget(self._rebuild_errors_widget())  # failing features, click to go to them
         bar = QLabel("Rollback bar (planned)")  # rollback marker
         bar.setToolTip("Dragging the rollback bar to edit earlier features is planned. See the Roadmap.")  # why
         bar.setStyleSheet("border-top:3px solid #4F8EF7;color:#7E848C;font-size:11px;padding-top:2px;")  # blue bar like the familiar tool
@@ -674,12 +682,13 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         feature = ftr.Feature(kind, self._new_feature_name(tool), params)  # new step
         self._sync_sketches()  # other features see current sketches
         try:  # build before keeping it
-            shape = ftr.build(self.features + [feature])  # whole history
+            shape, names = ftr.build_tracked(self._effective_list(self.features + [feature], self.active_config()))  # whole history, with persistent names
         except ftr.FeatureError as exc:  # does not build
             self.ctx.report("Error", f"CAD: {exc}", "cad")  # Problems tab
             return False  # history unchanged
         self.features.append(feature)  # keep it
         self.part_shape = shape  # result
+        self.record_build(ftr.BuildReport(shape, names))  # clean state, names for picking
         self._after_part_change(feature.name)  # save and redraw
         return True  # done
 
@@ -732,7 +741,10 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
 
     def _effective(self) -> list:  # the features that are built: all of them, or up to the rollback bar
         base = self.features if self.rollback is None else self.features[:self.rollback + 1]  # up to the rollback bar
-        return cfgs.apply(base, self.active_config())  # as seen by the active configuration
+        return self._effective_list(base, self.active_config())  # as seen by the active configuration and the variables
+
+    def _effective_list(self, features: list, config) -> list:  # features with a configuration's overrides and the global variables applied (copies; the stored features are untouched)
+        return eqn.apply(cfgs.apply(features, config), self.equations, config.variables if config is not None else None)  # overrides, then variables
 
     def _freeze_sketches(self, params: dict) -> bool:  # replace sketch names in a dialog result by copies of the sketches (keeping the names); False if one is missing
         for key in ("sketch", "sketch_b"):  # profile, and path or second profile
@@ -793,19 +805,31 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         if self._rebuild_part(quiet=True):  # still builds
             self._after_part_change(f"Sketch '{current.name}' changed")  # redraw
         else:  # open outline or similar
-            self.part_shape = before  # keep the last good shape
-            self.ctx.report("Warning", f"Sketch '{current.name}' no longer builds {', '.join(self.sketch_users(current.name))} (close the outline). The part shows the last good shape.", "cad")  # explain
+            if self.part_shape is None:  # not even the first feature builds
+                self.part_shape = before  # keep the last good shape
+            self._redraw()  # show what is built
+            self.ctx.report("Warning", f"Sketch '{current.name}' no longer builds {', '.join(self.sketch_users(current.name))} (close the outline). The part shows everything before the failing feature; see the rebuild errors list.", "cad")  # explain
 
-    def _rebuild_part(self, quiet: bool = False) -> bool:  # rebuild the shape from the history
+    def _rebuild_part(self, quiet: bool = False) -> bool:  # rebuild the shape from the history; on a failure the part keeps everything before the failing feature and the errors list says which feature and why
         self._sync_sketches()  # features follow their sketches
-        if not self._effective():  # nothing
-            self.part_shape = None  # empty
-            return True  # fine
-        try:  # build
-            self.part_shape = ftr.build(self._effective())  # shape
-        except ftr.FeatureError as exc:  # failed
+        try:  # variables can fail before any feature is built
+            feats = self._effective()  # configuration and equations applied
+        except eqn.EquationError as exc:  # bad variable, link or cycle
+            self.record_build_error("Equations", str(exc))  # list it
             if not quiet:  # tell the user
                 self.ctx.report("Error", f"CAD: {exc}", "cad")  # Problems tab
+            return False  # failed
+        if not feats:  # nothing
+            self.part_shape = None  # empty
+            self.record_build(None)  # no errors
+            return True  # fine
+        report = ftr.build_report(feats)  # shape up to the first failure, errors, persistent names
+        self.part_shape = report.shape  # whole part, or the part before the failing feature
+        self.record_build(report)  # errors list and names for picking
+        if report.errors:  # failed
+            if not quiet:  # tell the user
+                idx, name, reason = report.errors[0]  # first problem
+                self.ctx.report("Error", f"CAD: {name + ': ' if name else ''}{reason}", "cad")  # Problems tab
             return False  # failed
         return True  # ok
 
@@ -1023,6 +1047,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         for text, kids, index in feat_rows:  # feature history rows (right-click: suppress, delete)
             item = QTreeWidgetItem(root, [text])  # row
             item.setData(0, Qt.UserRole, index)  # which feature
+            self._mark_build_state(item, index)  # red when it failed, grey when it was not built
             if self.rollback is not None and index > self.rollback:  # beyond the rollback bar
                 item.setForeground(0, QColor("#8A9099"))  # greyed out, not built
                 item.setText(0, text + " [rolled back]")  # say so

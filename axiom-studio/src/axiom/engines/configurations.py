@@ -18,9 +18,13 @@ class Configuration:  # one variant
     name: str  # shown in the list
     params: dict[str, dict[str, float]] = field(default_factory=dict)  # feature name -> parameter -> value
     suppressed: dict[str, bool] = field(default_factory=dict)  # feature name -> suppressed in this variant
+    variables: dict[str, str] = field(default_factory=dict)  # global variable name -> number or expression in this variant (see equations.py and design_tables.py)
 
     def to_dict(self) -> dict:  # for saving
-        return {"name": self.name, "params": self.params, "suppressed": self.suppressed}  # plain data
+        d = {"name": self.name, "params": self.params, "suppressed": self.suppressed}  # plain data
+        if self.variables:  # only when used
+            d["variables"] = self.variables  # keep
+        return d  # record
 
 
 @dataclass  # plain record
@@ -63,7 +67,7 @@ def load(path: Path) -> ConfigSet:  # read it; a missing or damaged file means n
     try:  # read
         data = json.loads(path.read_text(encoding="utf-8"))  # parse
         configs = [Configuration(str(d["name"]), {str(f): {str(k): float(v) for k, v in p.items()} for f, p in d.get("params", {}).items()},
-                                 {str(f): bool(v) for f, v in d.get("suppressed", {}).items()}) for d in data.get("configs", [])]  # records
+                                 {str(f): bool(v) for f, v in d.get("suppressed", {}).items()}, {str(k): str(v) for k, v in d.get("variables", {}).items()}) for d in data.get("configs", [])]  # records
         cs = ConfigSet(configs, str(data.get("active", BASE)))  # set
     except (OSError, ValueError, KeyError, TypeError, AttributeError):  # missing or broken
         return ConfigSet()  # none
