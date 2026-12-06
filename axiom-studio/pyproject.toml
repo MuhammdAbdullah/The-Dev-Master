@@ -29,6 +29,8 @@ dependencies = [
   "pypdf>=4",
   # Serial and USB CDC monitor for real boards, and real motors from the Touchscreen designer
   "pyserial>=3.5",
+  # Copper geometry for the PCB editor (clearance, pours, DRC, 3D board)
+  "shapely>=2.0",
 ]
 
 # Optional extras

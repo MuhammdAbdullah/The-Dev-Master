@@ -47,22 +47,22 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('View', 'Pick faces and edges, hide and show bodies', PLANNED, ''),  # pick faces and edges, hide and show bodies
     RoadmapItem('Assembly', 'Place the PCB on the chassis', PARTIAL, 'Board outline on 8 mm standoffs; components not shown in 3D yet.'),  # place the pcb on the chassis
     RoadmapItem('Assembly', 'Check PCB mounting holes against the board', DONE, 'Warns when the hole pitch does not fit the board.'),  # check pcb mounting holes against the board
-    RoadmapItem('Assembly', 'Insert components', PLANNED, ''),  # insert components
-    RoadmapItem('Assembly', 'Mates (coincident, concentric, distance, angle)', PLANNED, 'FreeCAD Assembly solver.'),  # mates
-    RoadmapItem('Assembly', 'Exploded view', PARTIAL, 'Exploded drawing with an explode slider; no step-by-step explode editor yet.'),  # exploded view
-    RoadmapItem('Assembly', 'Interference and clearance check', PLANNED, ''),  # interference and clearance check
-    RoadmapItem('Assembly', 'Fasteners library (screws, nuts, standoffs)', PLANNED, ''),  # fasteners library
-    RoadmapItem('Assembly', 'Motion study timeline', PLANNED, 'Robot motion runs in the Robotics workspace (Gazebo).'),  # motion study timeline
-    RoadmapItem('Drawing', 'Standard three views', PARTIAL, 'Drawn from bounding boxes.'),  # standard three views
-    RoadmapItem('Drawing', 'Dimensions', PARTIAL, 'Overall sizes only.'),  # dimensions
-    RoadmapItem('Drawing', 'Title block and sheet formats (ISO, ANSI)', PARTIAL, 'ISO-style A3 frame and title block; ANSI formats planned.'),  # title block and sheet formats
-    RoadmapItem('Drawing', 'Balloons and BOM table', PARTIAL, 'On the exploded view.'),  # balloons and bom table
-    RoadmapItem('Drawing', 'Section and detail views', PLANNED, 'FreeCAD TechDraw.'),  # section and detail views
-    RoadmapItem('Drawing', 'GD&T symbols and tolerances', PLANNED, ''),  # gd&t symbols and tolerances
-    RoadmapItem('Drawing', 'Export PDF, DXF and SVG', DONE, 'From Documents and manufacturing.'),  # export pdf, dxf and svg
+    RoadmapItem('Assembly', 'Insert components', PARTIAL, 'Blocks, cylinders, the chassis part and library fasteners; a file browser for any STEP part is planned.'),  # insert components
+    RoadmapItem('Assembly', 'Mates (coincident, concentric, distance, angle)', DONE, 'Also parallel, perpendicular, gear and rotation drive; Axiom least-squares solver on OpenCASCADE geometry with DOF status. Entities are picked from lists (3D picking planned).'),  # mates
+    RoadmapItem('Assembly', 'Exploded view', DONE, 'Step-by-step explode editor, auto explode and collapse slider; exploded STEP and drawings.'),  # exploded view
+    RoadmapItem('Assembly', 'Interference and clearance check', PARTIAL, 'Exact overlap volumes between parts (screw threads flagged as expected); clearance distances planned.'),  # interference and clearance check
+    RoadmapItem('Assembly', 'Fasteners library (screws, nuts, standoffs)', DONE, 'ISO 4762, 4017, 10642 screws, ISO 4032 nuts, ISO 7089 washers and hex standoffs; insert on a hole with mates. Threads not modelled.'),  # fasteners library
+    RoadmapItem('Assembly', 'Motion study timeline', PARTIAL, 'Timeline with key points driving mates, playback and CSV; kinematic only (no forces). Dynamics run in Robotics (Gazebo).'),  # motion study timeline
+    RoadmapItem('Drawing', 'Standard three views', DONE, 'Front, top, side and isometric by OpenCASCADE hidden-line removal on the exact model, first or third angle.'),  # standard three views
+    RoadmapItem('Drawing', 'Dimensions', PARTIAL, 'Auto overall sizes and hole callouts, picked linear and diameter dimensions with tolerances, measured from the model; not yet tied to edges when the model changes.'),  # dimensions
+    RoadmapItem('Drawing', 'Title block and sheet formats (ISO, ANSI)', DONE, 'ISO A4 to A0 and ANSI A to E sheets, zone borders, ISO 7200 and ASME-style title blocks, projection symbols.'),  # title block and sheet formats
+    RoadmapItem('Drawing', 'Balloons and BOM table', DONE, 'Balloons from the assembly BOM on any view; BOM table above the title block.'),  # balloons and bom table
+    RoadmapItem('Drawing', 'Section and detail views', PARTIAL, 'Straight full sections with hatching and detail circles at any scale; offset, aligned and broken-out sections planned.'),  # section and detail views
+    RoadmapItem('Drawing', 'GD&T symbols and tolerances', DONE, 'All 14 ASME/ISO characteristics, feature control frames with Ø zone, Ⓜ/Ⓛ and datums, datum feature symbols; composite frames planned.'),  # gd&t symbols and tolerances
+    RoadmapItem('Drawing', 'Export PDF, DXF and SVG', DONE, 'Vector PDF, DXF R12 with layers and line types, and SVG from the drawing sheet; also from Documents and manufacturing.'),  # export pdf, dxf and svg
     RoadmapItem('Evaluate', 'Mass properties', DONE, ''),  # mass properties
     RoadmapItem('Evaluate', 'Measure distances and angles', PLANNED, 'Needs picking in the 3D view.'),  # measure distances and angles
-    RoadmapItem('Evaluate', 'Interference detection', PLANNED, ''),  # interference detection
+    RoadmapItem('Evaluate', 'Interference detection', DONE, 'Exact boolean overlap volumes between assembly parts.'),  # interference detection
     RoadmapItem('Evaluate', 'Curvature display', PLANNED, ''),  # curvature display
     RoadmapItem('Side panels', 'Roadmap', DONE, 'This list.'),  # roadmap
     RoadmapItem('Side panels', 'File explorer (project CAD files)', DONE, "Lists the project's cad folder."),  # file explorer

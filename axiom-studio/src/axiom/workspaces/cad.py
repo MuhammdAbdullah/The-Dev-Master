@@ -85,6 +85,8 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.canvas_layout.addWidget(self._build_bottom())  # Model / Motion study tabs and status bar
         self.splitter.setSizes([260, 0, 940, 0, 350])  # starting widths (hidden skeleton panels get none)
         self._refresh_tree()  # planes and origin even before a build
+        from . import cad_plugins  # assembly, motion study and drawing tools (own files, see cad_plugins.py)
+        cad_plugins.attach_all(self)  # wire them into the ribbon, task pane, centre view and bottom tabs
 
     # ---- layout pieces -------------------------------------------------------------------
     def _build_ribbon(self) -> QWidget:  # command ribbon: big buttons, tabs underneath
@@ -330,6 +332,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         tabs.addTab("Motion study (planned)")  # not built
         tabs.setTabEnabled(1, False)  # greyed out
         tabs.setTabToolTip(1, "Motion studies are planned; robot motion runs in the Robotics workspace.")  # why
+        self.model_tabs = tabs  # kept so the assembly plugin can switch on the motion study tab
         col.addWidget(tabs)  # add
         status = QHBoxLayout()  # status bar
         status.setContentsMargins(8, 2, 8, 2)  # small margin
