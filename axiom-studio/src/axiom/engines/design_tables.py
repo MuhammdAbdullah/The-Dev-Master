@@ -51,6 +51,33 @@ def parse_table(text: str) -> tuple[list[str], list[tuple[str, dict[str, str]]]]
     return cols, out  # parsed
 
 
+def parse_lookup_table(name: str, text: str) -> eq.LookupTable:  # a two-column x,y grid (header row optional) as a lookup table for table(name, x)
+    text = text.strip("﻿")  # byte order mark
+    rows = [r for r in csv.reader(io.StringIO(text), csv.excel if "	" not in text and ";" not in text else csv.excel_tab if "	" in text else csv.excel) if any(c.strip() for c in r)]  # no blank lines
+    if rows and not _is_number(rows[0][0]):  # header
+        rows = rows[1:]  # skip it
+    xs: list[float] = []  # x column
+    ys: list[float] = []  # y column
+    for ln, r in enumerate(rows, start=1):  # each data row
+        if len(r) < 2 or not _is_number(r[0]) or not _is_number(r[1]):  # not a pair
+            raise TableError(f"Lookup table '{name}', row {ln}: expected two numbers (x, y)")  # clear error
+        xs.append(float(r[0])); ys.append(float(r[1]))  # keep
+    t = eq.LookupTable(name, xs, ys)  # record
+    try:  # same checks as a saved table
+        t.check()  # name, count, order
+    except eq.EquationError as exc:  # re-raise as a table error
+        raise TableError(str(exc)) from None  # clear error
+    return t  # table
+
+
+def _is_number(text: str) -> bool:  # a cell that is a number
+    try:  # parse
+        float(text)  # try
+        return True  # yes
+    except ValueError:  # no
+        return False  # no
+
+
 def validate(eqs: eq.EquationSet, cols: list[str], rows: list[tuple[str, dict[str, str]]]) -> dict[str, dict[str, float]]:  # every row evaluated against the variables (raises TableError naming the row); returns {configuration: {variable: value}}
     for c in cols:  # known variables
         if eqs.find(c) is None:  # unknown
