@@ -200,6 +200,12 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         form = QFormLayout()  # property form
         self.inputs: dict[str, QDoubleSpinBox] = {}  # number fields
         for f in fields(cad.ChassisParams):  # each parameter
+            if f.name == "hole_type":  # Hole tool style
+                self.hole_type = QComboBox()  # style picker
+                self.hole_type.addItems(list(cad.HOLE_TYPES))  # plain, counterbore, countersink
+                self.hole_type.setCurrentText(self.params.hole_type)  # current
+                form.addRow("Board hole type", self.hole_type)  # row
+                continue  # next
             if f.name == "material":  # text field
                 self.material = QComboBox()  # material picker
                 self.material.addItems(list(cad.DENSITIES))  # materials
@@ -612,7 +618,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
 
     def _read_inputs(self) -> cad.ChassisParams:  # parameters from the fields
         values = {name: box.value() for name, box in self.inputs.items()}  # numbers
-        return cad.ChassisParams(**values, material=self.material.currentText())  # record
+        return cad.ChassisParams(**values, material=self.material.currentText(), hole_type=self.hole_type.currentText())  # record
 
     def _refresh_tree(self) -> None:  # feature tree in the familiar order: bodies, material, planes, origin, features
         self.tree.clear()  # empty

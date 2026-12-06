@@ -444,7 +444,7 @@ class CadParams(OpKind):  # change the parametric chassis (the CAD workspace's f
 
 
 def chassis_problems(p: Any) -> list[str]:  # checks that keep the plate buildable
-    from ..engines.cad import DENSITIES  # materials the CAD engine knows
+    from ..engines.cad import DENSITIES, HOLE_TYPES  # materials and hole styles the CAD engine knows
     problems = []  # collected
     if p.material not in DENSITIES:  # unknown material
         problems.append(f"Material must be one of {', '.join(DENSITIES)}")  # problem
@@ -464,7 +464,15 @@ def chassis_problems(p: Any) -> list[str]:  # checks that keep the plate buildab
         problems.append("Corner fillet is larger than half the plate")  # problem
     elif fillet and abs(p.axle_x) + p.wheel_cut_length / 2 + fillet > p.length / 2:  # rounded corner would meet the wheel notch
         problems.append("Corner fillet runs into the wheel notch")  # problem
-    if chamfer >= p.thickness or p.hole_d / 2 + chamfer >= min(p.board_hole_pitch_x, p.board_hole_pitch_y) / 2:  # chamfer deeper than plate or holes merge
+    kind = getattr(p, "hole_type", "plain")  # Hole tool style
+    if kind not in HOLE_TYPES:  # unknown style
+        problems.append(f"hole_type must be one of {', '.join(HOLE_TYPES)}")  # problem
+    half_gap = min(p.board_hole_pitch_x, p.board_hole_pitch_y) / 2  # a recess must stay clear of the next hole
+    if kind == "counterbore" and (p.cbore_d <= p.hole_d or p.cbore_depth <= 0 or p.cbore_depth >= p.thickness or p.cbore_d / 2 >= half_gap):  # recess does not make sense
+        problems.append("Counterbore must be wider than the hole, shallower than the plate and clear of the next hole")  # problem
+    if kind == "countersink" and (p.csink_d <= p.hole_d or (p.csink_d - p.hole_d) / 2 >= p.thickness or p.csink_d / 2 >= half_gap):  # cone does not make sense
+        problems.append("Countersink must be wider than the hole, no deeper than the plate and clear of the next hole")  # problem
+    if chamfer >= p.thickness or p.hole_d / 2 + chamfer >= half_gap:  # chamfer deeper than plate or holes merge
         problems.append("Hole chamfer is larger than the plate thickness or reaches the next hole")  # problem
     return problems  # list
 
