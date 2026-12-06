@@ -263,3 +263,71 @@ def test_path_sweep_reports_a_clear_path():
     a, local = hinge_with_post(100, 100, 10, 10)  # far away
     r = sw.sweep_path(a, local, "H", 0.0, 90.0, coarse_steps=9, ignore={("Base", "Arm")})  # sweep
     assert r.first_contact is None and r.exact_checks <= 1 and r.intervals_skipped == 9  # boxes clear all 9 intervals; only the start is tested exactly
+
+
+# ---- 5: BOM lists the parts of sub-assemblies -----------------------------------------------------------------------
+def test_bom_lists_sub_assembly_parts_indented_with_multiplied_quantities(tmp_path):
+    from axiom.engines import drawing_bom as db  # BOM
+    gearbox = asm.Assembly([asm.Component("Case-1", "cad/case.step"), asm.Component("Shaft-1", "cad/shaft.step"), asm.Component("Shaft-2", "cad/shaft.step"), asm.Component("Screw-1", "fastener:screw:M4:12"), asm.Component("Screw-2", "fastener:screw:M4:12")])  # 1 case, 2 shafts, 2 screws
+    top = [asm.Component("Frame-1", "cad/frame.step"), asm.Component("Gearbox-1", "assembly:cad/gearbox.asm.json"), asm.Component("Gearbox-2", "assembly:cad/gearbox.asm.json"), asm.Component("Screw-9", "fastener:screw:M4:12")]  # a frame, two gearboxes, one loose screw
+    rows = db.assembly_bom(top, lambda rel: gearbox if rel == "cad/gearbox.asm.json" else None)  # with sub-assembly parts
+    table = [(r.level, r.designation.split(" (")[0] if r.kind == "assembly" else r.designation, r.quantity) for r in rows]  # compact view
+    assert table[0] == (0, "frame", 1) and table[1] == (0, "gearbox", 2)  # frame, then the two gearboxes as one line
+    inner = {d: (lvl, q) for lvl, d, q in table[2:5]}  # the three lines listed under the gearbox: case, shaft, screw
+    assert inner["case"] == (1, 2) and inner["shaft"] == (1, 4)  # 1 case x 2 gearboxes = 2; 2 shafts x 2 = 4
+    screws = [r for r in rows if r.kind == "fastener"]  # both screw lines
+    assert sorted((r.level, r.quantity) for r in screws) == [(0, 1), (1, 4)]  # 2 x 2 = 4 inside, 1 loose
+    assert [r.item for r in rows] == list(range(1, len(rows) + 1))  # numbered once, top to bottom
+    csv = db.bom_csv(rows)  # text
+    assert '"  case"' in csv and '"gearbox (sub-assembly)"' in csv  # indented in the CSV
+    flat = db.assembly_bom(top)  # without a loader: old behaviour, the sub-assembly is one line
+    assert [r.designation for r in flat if r.kind == "assembly"] == ["gearbox (sub-assembly)"] and len(flat) == 3
+    gone = db.assembly_bom(top, lambda rel: None)  # missing file
+    assert any("file missing" in r.designation for r in gone)  # said so
+    loop = db.assembly_bom([asm.Component("G", "assembly:cad/gearbox.asm.json")], lambda rel: asm.Assembly([asm.Component("Inner", "assembly:cad/gearbox.asm.json")]))  # a file that contains itself
+    assert any("cycle" in r.designation for r in loop)  # not expanded forever
+
+
+# ---- 7: the Documents exploded drawing uses the saved explode steps ----------------------------------------------------
+def test_exploded_items_follow_the_saved_steps():
+    from axiom.engines import assembly_view as av  # explode
+    a = asm.Assembly([asm.Component("A", "part"), asm.Component("B", "part", 20, 0, 0)])  # two identical blocks side by side
+    local = {"A": box(10, 10, 5), "B": box(10, 10, 5)}  # shapes
+    a.explode_steps = [asm.ExplodeStep("Lift", ["B"], (0, 0, 2), 30.0)]  # direction length is ignored: 30 mm along +z
+    for progress, dz in ((0.0, 0.0), (0.5, 15.0), (1.0, 30.0), (4.0, 30.0)):  # half way, done, beyond the last step
+        items = {i.name: i for i in av.exploded_items(a, local, progress)}  # boxes
+        assert items["A"].pos == pytest.approx((5.0, 5.0, 2.5), abs=1e-6) and items["A"].size == pytest.approx((10, 10, 5), abs=1e-6)  # A never moves
+        assert items["B"].pos == pytest.approx((25.0, 5.0, 2.5 + dz), abs=1e-6)  # B: centre (20 + 5, 5, 2.5) plus the step
+
+
+def test_documents_exploded_drawing_uses_the_saved_steps(tmp_path):
+    pytest.importorskip("PySide6")  # UI
+    import shutil  # copy fixture
+    from pathlib import Path  # paths
+    from axiom.core.project import Project  # projects
+    from axiom.core.settings import ApiKeyStore, Settings  # settings
+    from axiom.ui.context import AppContext  # shared state
+    from axiom.workspaces.documents import Workspace  # workspace
+    from axiom.workspaces.registry import by_id  # specs
+    from axiom.workspaces.templates import load_robot_buggy  # template
+    from PySide6.QtWidgets import QApplication  # app
+    app = QApplication.instance() or QApplication([])  # needed for widgets
+    p = Project.create(tmp_path / "rb1", "RB-1")  # project
+    load_robot_buggy(p)  # parts, robot
+    a = asm.Assembly([asm.Component("Screw-1", "fastener:screw:M4:12"), asm.Component("Screw-2", "fastener:screw:M4:12", 20, 0, 0)])  # two screws
+    a.explode_steps = [asm.ExplodeStep("Pull", ["Screw-2"], (0, 0, 1), 30.0)]  # one saved step
+    asm.save_assembly(p.path("cad/assembly.json"), a)  # saved
+    ws = Workspace(by_id("docs"), AppContext(p, Settings(), ApiKeyStore(use_keyring=False)))  # workspace
+    assert (ws.explode.minimum(), ws.explode.maximum()) == (0, 10) and ws.explode.value() == 10  # slider counts tenths of ONE step, fully exploded
+    assert "Step 1.0 of 1" in ws.explode_label.text()  # says so
+    full = ws._exploded_sheet()  # drawn from the steps
+    texts = [e[3] for e in full.entities if e[0] == "text"]  # text entities (x, y, text, size)
+    assert any("Saved explode steps of the CAD assembly: 1.0 of 1" in t for t in texts)  # the note
+    assert any("Screw-2" in t for t in texts) and any("Screw-1" in t for t in texts)  # the parts list names the two components
+    ws.explode.setValue(0)  # assembled
+    flat = ws._exploded_sheet()  # again
+    assert [e for e in flat.entities if e[0] == "line"] != [e for e in full.entities if e[0] == "line"]  # the drawing changed with the slider
+    assert any("0.0 of 1" in e[3] for e in flat.entities if e[0] == "text")  # and says where it is
+    shutil.rmtree(p.path("cad"))  # no assembly any more
+    ws.refresh()  # back to the plain factor
+    assert (ws.explode.minimum(), ws.explode.maximum()) == (0, 30)  # old slider

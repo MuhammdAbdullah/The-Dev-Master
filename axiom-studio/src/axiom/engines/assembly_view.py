@@ -7,7 +7,7 @@ from dataclasses import dataclass, field  # records
 from typing import Callable  # type hints
 
 from . import assembly_math as m3  # vectors
-from .assembly import Assembly, ExplodeStep, place  # data model
+from .assembly import Assembly, ExplodeStep, place, placed_shapes  # data model
 from .features import FeatureError, bbox  # errors
 
 LIMITS = "Cost numbers are wall-clock times and counts measured on this machine; memory is an estimate of the triangle storage (72 bytes per triangle), not the real process memory. The cache is keyed by component pose and source object: it cannot see edits inside a source that kept the same object, so rebuild after editing a part."  # honest limits
@@ -63,6 +63,18 @@ def move_shape(shape, v):  # a copy moved by a vector
 def exploded_shapes(asm: Assembly, placed: dict, progress: float) -> dict:  # placed shapes moved by the explode offsets
     off = explode_offsets(asm, progress)  # per component
     return {n: move_shape(s, off.get(n, (0.0, 0.0, 0.0))) for n, s in placed.items()}  # moved
+
+
+def exploded_items(asm: Assembly, local: dict, progress: float) -> list:  # manufacturing AssemblyItems (bounding boxes, centre positions) of the placed components moved by the SAVED explode steps at a progress; used by the Documents exploded drawing
+    from .manufacturing import AssemblyItem  # drawing record
+    placed = placed_shapes(asm, local)  # where everything is
+    off = explode_offsets(asm, progress)  # saved steps
+    items = []  # result
+    for i, (n, s) in enumerate(placed.items(), start=1):  # each component
+        x0, y0, z0, x1, y1, z1 = bbox(s)  # extent
+        o = off.get(n, (0.0, 0.0, 0.0))  # its offset
+        items.append(AssemblyItem(n, (x1 - x0, y1 - y0, z1 - z0), ((x0 + x1) / 2 + o[0], (y0 + y1) / 2 + o[1], (z0 + z1) / 2 + o[2]), i))  # box
+    return items  # items
 
 
 # ---- cache and lightweight mode -------------------------------------------------------------------

@@ -349,7 +349,7 @@ def _iso(p: tuple[float, float, float]) -> tuple[float, float]:  # isometric pro
     return ((x - y) * math.cos(math.radians(30)), (x + y) * math.sin(math.radians(30)) + z)  # standard isometric
 
 
-def exploded_sheet(project: str, items: list[AssemblyItem], lines: list[BomLine] | None = None, factor: float = 1.0) -> Sheet:  # assembly drawing with balloons
+def exploded_sheet(project: str, items: list[AssemblyItem], lines: list[BomLine] | None = None, factor: float = 1.0, note: str | None = None) -> Sheet:  # assembly drawing with balloons
     sheet = Sheet("Exploded assembly", "ASM-001", scale="NTS")  # new sheet, not to scale (isometric fit)
     moved = explode(items, factor)  # exploded copies
     boxes = []  # projected edges per body
@@ -377,7 +377,7 @@ def exploded_sheet(project: str, items: list[AssemblyItem], lines: list[BomLine]
     sheet.text(300, 270, "Parts list", 5)  # parts list heading
     for row, it in enumerate(items):  # parts list rows
         sheet.text(300, 262 - row * 6, f"{it.item:>3}  {it.name}  ({it.size[0]:.0f} x {it.size[1]:.0f} x {it.size[2]:.0f} mm)", 3)  # row
-    sheet.text(30, 275, f"Explode factor {factor:.1f}. Bodies drawn as bounding boxes.", 3.5)  # note
+    sheet.text(30, 275, note or f"Explode factor {factor:.1f}. Bodies drawn as bounding boxes.", 3.5)  # note
     frame_and_title_block(sheet, project)  # border and title
     return sheet  # finished
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field  # records
 from . import fasteners as fst  # fastener designations
 from .manufacturing import Sheet  # drawing sheet
 
-LIMITS_BOM = "Quantities are counted from the assembly's components; grouping is by designation text. Fasteners show the ISO designation of the library part (no thread, grade or finish). Not a purchasing document."  # honest note
+LIMITS_BOM = "Quantities are counted from the assembly's components; grouping is by designation text; the parts of a sub-assembly are listed under it, indented, with quantities multiplied by its copies (a sub-assembly nested inside itself is not expanded). Fasteners show the ISO designation of the library part (no thread, grade or finish). Not a purchasing document."  # honest note
 
 
 @dataclass  # plain record
@@ -17,6 +17,7 @@ class BomRow:  # one BOM line
     quantity: int  # how many components
     kind: str  # "fastener" or "part"
     names: list[str] = field(default_factory=list)  # component names grouped here
+    level: int = 0  # 0 = top level, 1 = inside a sub-assembly, ... (shown indented)
 
 
 def designation_of(source: str) -> tuple[str, str]:  # (designation, kind) for an assembly component source
@@ -26,6 +27,13 @@ def designation_of(source: str) -> tuple[str, str]:  # (designation, kind) for a
             return fst.designation(kind, size, float(length)), "fastener"  # standard name
         except ValueError:  # malformed key
             return source, "fastener"  # show it as is
+    if source.startswith("assembly:"):  # a sub-assembly file
+        stem = source[len("assembly:"):].replace("\\", "/").split("/")[-1]  # file name
+        for ext in (".asm.json", ".json"):  # strip the extension
+            if stem.lower().endswith(ext):
+                stem = stem[: -len(ext)]
+                break
+        return stem + " (sub-assembly)", "assembly"  # named after the file
     if source == "part":  # the feature part
         return "Feature part (CAD)", "part"
     if source == "chassis":  # the RB-1 chassis
@@ -37,25 +45,50 @@ def designation_of(source: str) -> tuple[str, str]:  # (designation, kind) for a
     return stem, "part"  # file part
 
 
-def assembly_bom(components: list) -> list[BomRow]:  # group components (objects with .name and .source) by designation: parts first in order of appearance, then fasteners sorted by designation
+def assembly_bom(components: list, load_sub=None, _level: int = 0, _stack: tuple = (), _mult: int = 1) -> list[BomRow]:  # group components (objects with .name and .source) by designation: parts first in order of appearance, then sub-assemblies, then fasteners sorted by designation. With load_sub (a function from the sub-assembly file name to its Assembly, or None) every sub-assembly is followed by its own parts, indented, with quantities multiplied by the number of copies of the sub-assembly
     groups: dict[str, BomRow] = {}  # designation -> row
+    subs: dict[str, str] = {}  # designation -> sub-assembly file
     for c in components:  # each component
         text, kind = designation_of(c.source)  # what it is
-        row = groups.setdefault(text, BomRow(0, text, 0, kind))  # row for it
+        row = groups.setdefault(text, BomRow(0, text, 0, kind, level=_level))  # row for it
         row.quantity += 1  # one more
         row.names.append(c.name)  # remember which
+        if kind == "assembly":  # remember the file
+            subs[text] = c.source[len("assembly:"):].replace("\\", "/")  # relative path
     parts = [r for r in groups.values() if r.kind == "part"]  # in first-seen order
+    assemblies = [r for r in groups.values() if r.kind == "assembly"]  # sub-assemblies
     fasteners = sorted((r for r in groups.values() if r.kind == "fastener"), key=lambda r: r.designation)  # sorted
-    rows = parts + fasteners  # final order
-    for i, r in enumerate(rows, start=1):  # number the items
-        r.item = i
+    rows: list[BomRow] = []  # final order, flattened
+    for r in parts:  # parts
+        r.quantity *= _mult  # copies of the sub-assembly that holds them
+        rows.append(r)  # keep
+    for r in assemblies:  # each sub-assembly followed by what it holds
+        rel = subs[r.designation]  # file
+        r.quantity *= _mult  # nested copies
+        rows.append(r)  # the assembly line
+        if load_sub is None:  # not expanded
+            continue  # done
+        if rel in _stack:  # cycle: do not recurse
+            r.designation += " [cycle, not expanded]"  # say so
+            continue  # next
+        inner = load_sub(rel)  # its content
+        if inner is None:  # missing file
+            r.designation += " [file missing, parts not listed]"  # say so
+            continue  # next
+        rows += assembly_bom(inner.components, load_sub, _level + 1, _stack + (rel,), r.quantity)  # its parts, quantities multiplied
+    for r in fasteners:  # fasteners
+        r.quantity *= _mult  # copies
+        rows.append(r)  # keep
+    if _level == 0:  # number once, after the whole tree is built
+        for i, r in enumerate(rows, start=1):  # number the items
+            r.item = i
     return rows  # rows
 
 
 def bom_csv(rows: list[BomRow]) -> str:  # CSV text
     out = ["Item,Designation,Quantity,Type,Components"]  # header
     for r in rows:  # each line
-        out.append(f'{r.item},"{r.designation}",{r.quantity},{r.kind},"{" ".join(r.names)}"')  # one row
+        out.append(f'{r.item},"{"  " * r.level}{r.designation}",{r.quantity},{r.kind},"{" ".join(r.names)}"')  # one row
     return "\n".join(out) + "\n"  # text
 
 
@@ -77,7 +110,7 @@ def draw_bom_table(sheet: Sheet, x: float, y: float, rows: list[BomRow], width: 
             cx += w
     put(0, ["Item", "Designation", "Qty", "Type"])  # header
     for i, r in enumerate(rows, start=1):  # data rows
-        put(i, [str(r.item), r.designation, str(r.quantity), r.kind])
+        put(i, [str(r.item), "  " * r.level + r.designation, str(r.quantity), r.kind])
     return height  # table height
 
 
