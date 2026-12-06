@@ -197,7 +197,7 @@ def test_dxf_import_and_export_from_the_workspace(page, tmp_path):  # DXF
     new = page.import_dxf(out)  # read back as a sketch
     assert new is not None and new.name == "DXF o" and len(new.entities) == 5  # four sides and a circle
     assert page.add_feature("extrude", {"sketch": new.name, "depth": 5.0, "z0": 0.0})  # the sketch extrudes: the outline closed up
-    assert volume(page.part_shape) == pytest.approx(50 * 30 * 5, rel=1e-6)  # the outline closed (the extrude tool unions the inner circle, as for sketches drawn here)
+    assert volume(page.part_shape) == pytest.approx((50 * 30 - math.pi * 25) * 5, rel=1e-6)  # the inner circle is a hole: (1500 - 78.54) x 5
     assert not page.export_sketch_dxf("nope", tmp_path / "x.dxf")  # unknown sketch
 
 
@@ -302,3 +302,29 @@ def test_dropping_files_and_library_entries_on_the_view(page, step_file, tmp_pat
     md3 = QMimeData()  # payload
     md3.setUrls([QUrl.fromLocalFile(str(tmp_path / "x.txt"))])  # unknown file
     assert page.handle_drop(md3) == 0 and any("Cannot import" in m for _l, m in page.reports)  # reported
+
+
+def test_recognised_fillet_boss_and_pocket_edit_as_history_steps(page, tmp_path):  # gap: imported solids were not parametric beyond holes
+    s, b, pk = Sketch(name="S"), Sketch(name="B"), Sketch(name="P")  # outlines
+    s.add("rect", 0, 0, 60, 40)  # plate
+    b.add("circle", 30, 20, 5.0)  # boss
+    pk.add("rect", 5, 5, 18, 8)  # pocket
+    feats = [Feature("extrude", "E", {"sketch": s.to_dict(), "sketch_name": "S", "depth": 10.0, "z0": 0.0}), Feature("fillet", "F", {"size": 3.0, "edges": "vertical"}),
+             Feature("extrude", "Boss", {"sketch": b.to_dict(), "sketch_name": "B", "depth": 5.0, "z0": 10.0, "mode": "add"}),
+             Feature("extrude", "Pocket", {"sketch": pk.to_dict(), "sketch_name": "P", "depth": 4.0, "z0": 6.0, "mode": "cut"})]  # history
+    path = tmp_path / "mix.step"  # file
+    io.export_shape(build(feats), path)  # write
+    page.import_path(path)  # import
+    v0 = volume(page.part_shape)  # start
+    corner = lambda r: r * r * (1 - math.pi / 4) * 10  # volume of one vertical R fillet
+    found = page.recognize_features()  # recognise
+    assert page.edit_recognized(next(i for i, f in enumerate(found) if f.kind == "fillet"), "resize", r_new=5.0)  # R3 -> R5
+    assert volume(page.part_shape) == pytest.approx(v0 + corner(3.0) - corner(5.0), rel=1e-6)  # hand value
+    found = page.recognize_features()  # again
+    assert page.edit_recognized(next(i for i, f in enumerate(found) if f.kind == "boss"), "resize", d_new=20.0, h_new=5.0)  # 10 -> 20 mm
+    assert volume(page.part_shape) == pytest.approx(v0 + corner(3.0) - corner(5.0) + math.pi * (100 - 25) * 5, rel=1e-6)  # bigger pin
+    found = page.recognize_features()  # again
+    assert page.edit_recognized(next(i for i, f in enumerate(found) if f.kind == "pocket"), "resize", depth_new=6.0)  # 4 -> 6 deep
+    assert volume(page.part_shape) == pytest.approx(v0 + corner(3.0) - corner(5.0) + math.pi * 75 * 5 - 18 * 8 * 2, rel=1e-6)  # deeper pocket
+    assert [f.kind for f in page.features] == ["imported", "feature_edit", "feature_edit", "feature_edit"]  # saved as history steps
+    assert "fillet resize" in page._feature_label(page.features[1])  # tree label

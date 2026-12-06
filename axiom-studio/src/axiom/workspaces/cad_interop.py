@@ -78,7 +78,7 @@ class RecognizeDialog(QDialog):  # list of recognised features with edit buttons
         self.tree.itemSelectionChanged.connect(self._select)  # highlight
         col.addWidget(self.tree)  # add
         row = QHBoxLayout()  # buttons
-        for text, fn in (("Resize hole...", self._resize), ("Move hole...", self._move), ("Delete hole", self._delete), ("Refresh", self.fill)):  # actions
+        for text, fn in (("Resize...", self._resize), ("Move...", self._move), ("Delete", self._delete), ("Refresh", self.fill)):  # actions
             b = QPushButton(text)  # button
             b.clicked.connect(fn)  # connect
             row.addWidget(b)  # add
@@ -101,7 +101,7 @@ class RecognizeDialog(QDialog):  # list of recognised features with edit buttons
                 continue  # next
             top = QTreeWidgetItem(self.tree, [f"{titles[kind]} ({len(items)})", ""])  # heading
             for i, f in items:  # each
-                row = QTreeWidgetItem(top, [f.label, "resize, move, delete" if f.editable else ""])  # row
+                row = QTreeWidgetItem(top, [f.label, ({"hole": "resize, move, delete", "fillet": "resize, delete", "boss": "resize, move, delete", "pocket": "resize, move, delete"}.get(f.kind, "") if f.editable else "")])  # row
                 row.setData(0, Qt.UserRole, i)  # which
             top.setExpanded(kind != "planar_face")  # flat faces collapsed
 
@@ -114,27 +114,51 @@ class RecognizeDialog(QDialog):  # list of recognised features with edit buttons
         if i is not None:  # a feature
             self.ws.select_recognized(i)  # highlight
 
-    def _resize(self) -> None:  # ask the new diameter
+    def _resize(self) -> None:  # ask the new size of a hole, fillet, boss or pocket
         i = self._current()  # which
-        if i is None or self.ws.recognized[i].kind != "hole":  # nothing usable
+        if i is None:  # nothing selected
             return  # stop
-        d, ok = QInputDialog.getDouble(self, "Resize hole", "New diameter (mm)", self.ws.recognized[i].params["d"], 0.01, 1000.0, 3)  # ask
-        if ok and self.ws.edit_hole(i, "resize", d_new=d):  # apply
-            self.fill()  # refresh
+        f = self.ws.recognized[i]  # feature
+        if f.kind == "hole":  # diameter
+            d, ok = QInputDialog.getDouble(self, "Resize hole", "New diameter (mm)", f.params["d"], 0.01, 1000.0, 3)  # ask
+            if ok and self.ws.edit_hole(i, "resize", d_new=d):  # apply
+                self.fill()  # refresh
+        elif f.kind == "fillet" and f.editable:  # radius
+            r, ok = QInputDialog.getDouble(self, "Resize fillet", "New radius (mm)", f.params["radius"], 0.01, 1000.0, 3)  # ask
+            if ok and self.ws.edit_recognized(i, "resize", r_new=r):  # apply
+                self.fill()  # refresh
+        elif f.kind == "boss" and f.editable:  # diameter and height
+            d, ok = QInputDialog.getDouble(self, "Resize boss", "New diameter (mm)", f.params["d"], 0.01, 10000.0, 3)  # ask
+            h, ok2 = QInputDialog.getDouble(self, "Resize boss", "New height (mm)", f.params["height"], 0.01, 10000.0, 3) if ok else (0.0, False)  # ask
+            if ok2 and self.ws.edit_recognized(i, "resize", d_new=d, h_new=h):  # apply
+                self.fill()  # refresh
+        elif f.kind == "pocket" and f.editable:  # depth
+            depth, ok = QInputDialog.getDouble(self, "Resize pocket", "New depth (mm)", f.params["depth"], 0.01, 10000.0, 3)  # ask
+            if ok and self.ws.edit_recognized(i, "resize", depth_new=depth):  # apply
+                self.fill()  # refresh
 
     def _move(self) -> None:  # ask the shift
         i = self._current()  # which
-        if i is None or self.ws.recognized[i].kind != "hole":  # nothing usable
+        if i is None or self.ws.recognized[i].kind not in ("hole", "boss", "pocket"):  # nothing movable
             return  # stop
-        dx, ok1 = QInputDialog.getDouble(self, "Move hole", "Shift in x (mm)", 0.0, -10000, 10000, 3)  # ask
-        dy, ok2 = QInputDialog.getDouble(self, "Move hole", "Shift in y (mm)", 0.0, -10000, 10000, 3) if ok1 else (0.0, False)  # ask
-        dz, ok3 = QInputDialog.getDouble(self, "Move hole", "Shift in z (mm)", 0.0, -10000, 10000, 3) if ok2 else (0.0, False)  # ask
-        if ok3 and self.ws.edit_hole(i, "move", dx=dx, dy=dy, dz=dz):  # apply
+        kind = self.ws.recognized[i].kind  # what
+        dx, ok1 = QInputDialog.getDouble(self, f"Move {kind}", "Shift in x (mm)", 0.0, -10000, 10000, 3)  # ask
+        dy, ok2 = QInputDialog.getDouble(self, f"Move {kind}", "Shift in y (mm)", 0.0, -10000, 10000, 3) if ok1 else (0.0, False)  # ask
+        dz, ok3 = QInputDialog.getDouble(self, f"Move {kind}", "Shift in z (mm)", 0.0, -10000, 10000, 3) if ok2 else (0.0, False)  # ask
+        if not ok3:  # cancelled
+            return  # stop
+        done = self.ws.edit_hole(i, "move", dx=dx, dy=dy, dz=dz) if kind == "hole" else self.ws.edit_recognized(i, "move", dx=dx, dy=dy, dz=dz)  # apply
+        if done:  # changed
             self.fill()  # refresh
 
-    def _delete(self) -> None:  # fill the hole
+    def _delete(self) -> None:  # fill the hole or pocket, remove the boss, sharpen the fillet
         i = self._current()  # which
-        if i is not None and self.ws.recognized[i].kind == "hole" and self.ws.edit_hole(i, "delete"):  # apply
+        if i is None:  # nothing selected
+            return  # stop
+        kind = self.ws.recognized[i].kind  # what
+        if kind == "hole" and self.ws.edit_hole(i, "delete"):  # apply
+            self.fill()  # refresh
+        elif kind in ("fillet", "boss", "pocket") and self.ws.edit_recognized(i, "delete"):  # apply
             self.fill()  # refresh
 
 
@@ -503,6 +527,18 @@ class InteropMixin:  # methods added to the CAD workspace
         params = {"op": op, "x": mid[0], "y": mid[1], "z": mid[2], "d_old": f.params["d"]}  # which hole
         params.update({k: float(v) for k, v in values.items()})  # new size or shift
         feature = ftr.Feature("hole_edit", self._free_name(f"Hole {op}", {g.name for g in self.features}), params)  # step
+        return self._append_features([feature], feature.name)  # build
+
+    def edit_recognized(self, i: int, op: str, **values) -> bool:  # resize, move or delete a recognised fillet, boss or pocket: a 'feature_edit' step in the history
+        f = self.recognized[i]  # recognised feature
+        if f.kind not in ("fillet", "boss", "pocket") or not f.editable:  # not supported
+            self.ctx.report("Warning", f"CAD: {f.label} cannot be edited (fillets with one straight round face, bosses standing on a flat face and pockets can).", "cad")  # explain
+            return False  # stop
+        pt = {"fillet": f.params.get("mid"), "boss": f.params.get("centre"), "pocket": f.params.get("centre")}[f.kind]  # reference point
+        old = {"fillet": ("r_old", f.params.get("radius")), "boss": ("d_old", f.params.get("d")), "pocket": ("depth_old", f.params.get("depth"))}[f.kind]  # size that identifies it
+        params = {"target": f.kind, "op": op, "x": pt[0], "y": pt[1], "z": pt[2], old[0]: old[1]}  # which one
+        params.update({k: float(v) for k, v in values.items()})  # new size or shift
+        feature = ftr.Feature("feature_edit", self._free_name(f"{f.kind.capitalize()} {op}", {g.name for g in self.features}), params)  # step
         return self._append_features([feature], feature.name)  # build
 
     def edit_interop_feature(self, index: int) -> bool:  # double-click on an imported or hole-edit row

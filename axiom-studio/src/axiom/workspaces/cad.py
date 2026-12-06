@@ -762,7 +762,7 @@ class Workspace(InteropMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, Histo
 
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
-        if f.kind in ("imported", "hole_edit"):  # files and hole edits
+        if f.kind in ("imported", "hole_edit", "feature_edit"):  # files and hole edits
             return self.edit_interop_feature(index)  # their own editor
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
         dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
@@ -878,7 +878,7 @@ class Workspace(InteropMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, Histo
         p = f.p  # parameters
         extra = {"extrude": f"{p.get('depth', 0):g} mm", "revolve": f"{p.get('angle', 360):g}°", "hole": f"Ø{p.get('d', 0):g}", "fillet": f"R{p.get('size', 0):g}",  # sizes
                  "chamfer": f"{p.get('size', 0):g} mm", "linear_pattern": f"{p.get('count', 0)} x {p.get('source', '')}", "circular_pattern": f"{p.get('count', 0)} x {p.get('source', '')}",  # patterns
-                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm", "loft": f"{p.get('height', 0):g} mm", "sweep": f"{p.get('sketch_b_name', '')}", "rib": f"{p.get('thickness', 0):g} x {p.get('depth', 0):g} mm", "draft": f"{p.get('angle', 0):g}°", "imported": f"{p.get('source', '')}", "hole_edit": f"{p.get('op', '')} Ø{p.get('d_old', 0):g}"}.get(f.kind, "")  # more
+                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm", "loft": f"{p.get('height', 0):g} mm", "sweep": f"{p.get('sketch_b_name', '')}", "rib": f"{p.get('thickness', 0):g} x {p.get('depth', 0):g} mm", "draft": f"{p.get('angle', 0):g}°", "imported": f"{p.get('source', '')}", "hole_edit": f"{p.get('op', '')} Ø{p.get('d_old', 0):g}", "feature_edit": f"{p.get('target', '')} {p.get('op', '')}"}.get(f.kind, "")  # more
         return f"{f.name} ({extra})" + (" [suppressed]" if f.suppressed else "")  # row
 
     def _tree_menu(self, pos) -> None:  # right-click on a feature row: suppress, unsuppress, delete

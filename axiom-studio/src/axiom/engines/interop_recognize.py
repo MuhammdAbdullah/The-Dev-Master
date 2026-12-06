@@ -262,9 +262,10 @@ def recognize(shape, topology=None) -> list[Recognized]:  # find features of a s
             text += f", counterbore Ø{p['cbore_d']:.3g} x {p['cbore_depth']:.3g}" if style == "counterbore" else (f", countersink Ø{p['csink_d']:.3g} x {p['csink_angle']:.0f}°" if style == "countersink" else "")  # extra
             out.append(Recognized("hole", text, sorted(set(idx + extra)), p, True))  # record
         elif full and not c.concave:  # a round boss or pin
-            out.append(Recognized("boss", f"Cylindrical boss Ø{2 * c.radius:.3g} x {hi - lo:.3g} mm", idx, {"d": 2 * c.radius, "height": hi - lo, "axis": ax, "centre": tuple(base[i] + ax[i] * (lo + hi) / 2 for i in range(3))}))  # record
+            bp = {"d": 2 * c.radius, "height": hi - lo, "axis": ax, "centre": tuple(base[i] + ax[i] * (lo + hi) / 2 for i in range(3)), "p_low": tuple(base[i] + ax[i] * lo for i in range(3)), "p_high": tuple(base[i] + ax[i] * hi for i in range(3)), "base_end": _boss_base_end(g, lo, hi, ax, amap)}  # numbers; base_end says which end stands on a bigger face
+            out.append(Recognized("boss", f"Cylindrical boss Ø{2 * c.radius:.3g} x {hi - lo:.3g} mm", idx, bp, bool(bp["base_end"])))  # record
         elif span <= math.radians(91):  # a fillet
-            out.append(Recognized("fillet", f"Fillet R{c.radius:.3g} ({'inside' if c.concave else 'outside'} corner)", idx, {"radius": c.radius, "concave": c.concave, "length": hi - lo}))  # record
+            out.append(Recognized("fillet", f"Fillet R{c.radius:.3g} ({'inside' if c.concave else 'outside'} corner)", idx, {"radius": c.radius, "concave": c.concave, "length": hi - lo, "mid": face_mid(c.face)[0], "straight": len(idx) == 1}, len(idx) == 1))  # record; editable when one straight cylinder face
         else:  # larger partial wall: slot end or half round
             out.append(Recognized("round_wall", f"Round wall R{c.radius:.3g}, {math.degrees(span):.0f}°", idx, {"radius": c.radius, "angle": math.degrees(span)}))  # record
     claimed = {i for r in out if r.kind == "hole" for i in r.params["extra_faces"]}  # step and cone faces owned by a hole
@@ -368,7 +369,27 @@ def _pocket(solid, shape, face, i, faces, amap, eps, index_of, info):  # a flat 
         return None  # no
     x0, y0, z0, x1, y1, z1 = bbox(face)  # floor extent
     size = sorted([x1 - x0, y1 - y0, z1 - z0], reverse=True)[:2]  # two largest extents (axis aligned estimate)
-    return Recognized("pocket", f"Pocket {size[0]:.3g} x {size[1]:.3g} mm, {top:.3g} mm deep (floor {info.area:.4g} mm²)", [i] + [index_of(w) for w in walls], {"depth": top, "floor_area": info.area, "normal": n, "centre": c0, "size": tuple(size)})  # record
+    return Recognized("pocket", f"Pocket {size[0]:.3g} x {size[1]:.3g} mm, {top:.3g} mm deep (floor {info.area:.4g} mm²)", [i] + [index_of(w) for w in walls], {"depth": top, "floor_area": info.area, "normal": n, "centre": c0, "size": tuple(size)}, True)  # record; editable by filling and recutting
+
+
+def _boss_base_end(g: dict, lo: float, hi: float, ax, amap) -> str:  # "low" or "high" when exactly one end stands on a face bigger than the pin's own disc; "" for a free pin or a boss with a drawn-in end
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface  # geometry
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Plane  # types
+    from OCP.TopAbs import TopAbs_WIRE  # kind
+    from .features import _unique  # distinct explorer
+    kinds = {}  # end -> "disc" or "base"
+    for name, t_end in (("low", lo), ("high", hi)):  # both ends
+        for f in g["faces"]:  # wall faces
+            for e in _edges(f.face):  # each edge
+                if BRepAdaptor_Curve(e).GetType() != GeomAbs_Circle or abs(_dot(_edge_mid(e), ax) - t_end) > 1e-5:  # not this end's circle
+                    continue  # next
+                for nb in _neighbours(amap, e, f.face):  # the face beyond
+                    if BRepAdaptor_Surface(nb).GetType() != GeomAbs_Plane:  # curved: not a flat base
+                        kinds[name] = "other"  # no
+                    else:  # flat
+                        kinds[name] = "disc" if len(_unique(nb, TopAbs_WIRE, "Wire")) == 1 and len(_edges(nb)) == 1 else "base"  # a lone disc closes the pin; anything else is the face it stands on
+    pair = (kinds.get("low"), kinds.get("high"))  # classification
+    return "low" if pair == ("base", "disc") else ("high" if pair == ("disc", "base") else "")  # editable only when one end is a base
 
 
 # ---- summaries ----------------------------------------------------------------------
@@ -450,3 +471,237 @@ def apply_hole_edit(shape, p: dict):  # feature 'hole_edit': op = resize | move 
     if volume(out) <= 0:  # nothing left
         raise FeatureError("The edited hole removes the whole part")  # clear error
     return out  # result
+
+
+# ---- editing fillets, bosses and pockets ----------------------------------------------
+def _nearest(found: list, kind: str, point, value: float, key: str, value_tol: float, point_key: str, max_dist: float) -> Recognized:  # the recognised feature of this kind and size whose reference point is nearest the given point
+    best, best_d = None, None  # result
+    for f in found:  # every feature
+        if f.kind != kind or abs(f.params[key] - value) > max(value_tol, 1e-3 * abs(value)) or not f.editable:  # wrong kind, size or not editable
+            continue  # next
+        d = math.sqrt(sum((a - b) ** 2 for a, b in zip(f.params[point_key], point)))  # distance of the reference point
+        if best_d is None or d < best_d:  # nearer
+            best, best_d = f, d  # keep
+    if best is None or best_d > max_dist:  # none close enough
+        raise FeatureError(f"No editable {kind} of size {value:g} mm near ({point[0]:.2f}, {point[1]:.2f}, {point[2]:.2f}) in the current model (did an earlier feature change it?)")  # clear error
+    return best  # found
+
+
+def _unify(shape):  # merge faces that lie on the same surface (a filler leaves seams)
+    from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain  # merger
+    u = ShapeUpgrade_UnifySameDomain(shape, True, True, True)  # merger
+    u.Build()  # run
+    return u.Shape()  # result
+
+
+def _prism_of_polygon(points: list, vec) -> object:  # solid from a planar polygon pushed along a vector
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon  # builders
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
+    from OCP.gp import gp_Pnt, gp_Vec  # geometry
+    mp = BRepBuilderAPI_MakePolygon()  # wire
+    for q in points:  # corners
+        mp.Add(gp_Pnt(*q))  # point
+    mp.Close()  # close
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(mp.Wire(), True).Face(), gp_Vec(*vec)).Shape()  # prism
+
+
+def _fillet_corner(face) -> dict:  # the sharp corner a straight cylindrical fillet face rounds off: kite O-T1-C-T2 at the start of the face and the axial length
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # surface
+    from OCP.BRepTools import BRepTools  # parameter range
+    a = BRepAdaptor_Surface(face)  # surface
+    cyl = a.Cylinder()  # geometry
+    u0, u1, v0, v1 = _s(BRepTools, "UVBounds")(face)  # parameter box
+    ax = _v(cyl.Axis().Direction())  # unit axis
+    loc = _v(cyl.Location())  # point on the axis
+    r = cyl.Radius()  # radius
+    o0 = tuple(loc[i] + v0 * ax[i] for i in range(3))  # axis point at the start
+    om = tuple(loc[i] + (v0 + v1) / 2 * ax[i] for i in range(3))  # axis point in the middle
+    r1 = _norm(_sub(_v(a.Value(u0, (v0 + v1) / 2)), om))  # radial direction at one side
+    r2 = _norm(_sub(_v(a.Value(u1, (v0 + v1) / 2)), om))  # radial direction at the other side
+    s = tuple(x + y for x, y in zip(r1, r2))  # their sum points at the corner
+    ss = _dot(s, s)  # squared length
+    if ss < 1e-9:  # a half round: no corner
+        raise FeatureError("This round wall is a half circle or more; it has no sharp corner to rebuild")  # clear error
+    c0 = tuple(o0[i] + 2 * r * s[i] / ss for i in range(3))  # corner at the start (distance r / cos(half angle))
+    t1 = tuple(o0[i] + r * r1[i] for i in range(3))  # tangent point
+    t2 = tuple(o0[i] + r * r2[i] for i in range(3))  # tangent point
+    length = v1 - v0  # axial length
+    return {"kite": [o0, t1, c0, t2], "vec": tuple(length * x for x in ax), "corner_mid": tuple(c0[i] + length / 2 * ax[i] for i in range(3)), "length": length, "radius": r}  # data
+
+
+def _edge_near(shape, point, length: float):  # the straight edge of this length whose middle is at the point
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve
+    from OCP.GeomAbs import GeomAbs_Line  # type
+    best, best_d = None, None  # result
+    for e in _edges(shape):  # each edge
+        c = BRepAdaptor_Curve(e)  # curve
+        if c.GetType() != GeomAbs_Line or abs((c.LastParameter() - c.FirstParameter()) - length) > 1e-4 * max(1.0, length):  # not a line of that length
+            continue  # next
+        d = math.sqrt(sum((a - b) ** 2 for a, b in zip(_edge_mid(e), point)))  # distance of its middle
+        if best_d is None or d < best_d:  # nearer
+            best, best_d = e, d  # keep
+    if best is None or best_d > 1e-3 * max(1.0, length):  # nothing there
+        raise FeatureError("The sharp corner of the fillet could not be found again after rebuilding it (the fillet may end in another feature)")  # clear error
+    return best  # edge
+
+
+def edit_fillet(shape, p: dict):  # resize (r_new) or delete a straight cylindrical fillet: put the sharp corner back, then round it again
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet  # builder
+    from .features import _cut, _fuse  # booleans
+    from .picking import Topology  # numbering
+    topo = Topology(shape)  # same numbering as recognition
+    hit = _nearest(recognize(shape, topo), "fillet", (p["x"], p["y"], p["z"]), float(p["r_old"]), "radius", 1e-3, "mid", 1.0)  # the fillet
+    k = _fillet_corner(topo.face_shapes[hit.faces[0]])  # sharp corner data
+    wedge = _prism_of_polygon(k["kite"], k["vec"])  # the kite: covers the fillet's missing or extra material
+    sharp = _unify(_cut(shape, wedge) if hit.params["concave"] else _fuse(shape, wedge))  # outside corner: add the kite; inside corner: remove it
+    op = p.get("op", "resize")  # what to do
+    if op == "delete":  # sharp again
+        return sharp  # result
+    if op != "resize":  # nonsense
+        raise FeatureError("Fillet edit must be resize or delete")  # clear error
+    r_new = float(p.get("r_new", k["radius"]))  # new radius
+    if r_new <= 0:  # nonsense
+        raise FeatureError("Fillet radius must be greater than zero")  # clear error
+    maker = BRepFilletAPI_MakeFillet(sharp)  # builder
+    maker.Add(r_new, _edge_near(sharp, k["corner_mid"], k["length"]))  # round the restored edge
+    maker.Build()  # run
+    if not maker.IsDone():  # failed
+        raise FeatureError(f"A fillet of R{r_new:g} does not fit this corner (too large for the geometry?)")  # clear error
+    return maker.Shape()  # result
+
+
+def edit_boss(shape, p: dict):  # resize (d_new, h_new), move (dx, dy, dz across the base) or delete a round boss that stands on a flat base
+    from .features import _cut, _fuse  # booleans
+    hit = _nearest(recognize(shape), "boss", (p["x"], p["y"], p["z"]), float(p["d_old"]), "d", 1e-3, "centre", 1.0)  # the boss
+    hp = hit.params  # numbers
+    low_is_base = hp["base_end"] == "low"  # which end stands on the base
+    b = hp["p_low"] if low_is_base else hp["p_high"]  # centre of the base end
+    t = hp["p_high"] if low_is_base else hp["p_low"]  # centre of the free end
+    u = _norm(_sub(t, b))  # direction away from the base
+    cutter = _cylinder_solid(b, t, hp["d"] / 2, 0.0, 1.0)  # whole pin, a little beyond its free end
+    bare = _unify(_cut(shape, cutter))  # base without the pin
+    op = p.get("op", "resize")  # what to do
+    if op == "delete":  # base only
+        return bare  # result
+    if op not in ("resize", "move"):  # nonsense
+        raise FeatureError("Boss edit must be resize, move or delete")  # clear error
+    d_new, h_new = float(p.get("d_new", hp["d"])), float(p.get("h_new", hp["height"]))  # new size
+    if d_new <= 0 or h_new <= 0:  # nonsense
+        raise FeatureError("Boss diameter and height must be greater than zero")  # clear error
+    shift = (float(p.get("dx", 0.0)), float(p.get("dy", 0.0)), float(p.get("dz", 0.0))) if op == "move" else (0.0, 0.0, 0.0)  # sideways move
+    shift = _sub(shift, tuple(_dot(shift, u) * x for x in u))  # stays on the base plane
+    b2 = tuple(b[i] + shift[i] for i in range(3))  # new base centre
+    t2 = tuple(b2[i] + u[i] * h_new for i in range(3))  # new free end
+    out = _unify(_fuse(bare, _cylinder_solid(b2, t2, d_new / 2)))  # new pin on the same base plane
+    if volume(out) <= volume(bare):  # nothing joined
+        raise FeatureError("The edited boss no longer touches the part")  # clear error
+    return out  # result
+
+
+def _wire_points(face) -> list:  # corners of a face's outline in order (straight edges only)
+    from OCP.BRep import BRep_Tool  # points
+    from OCP.BRepTools import BRepTools_WireExplorer  # ordered walk
+    from .features import _outer_wire  # outline
+    ex = BRepTools_WireExplorer(_outer_wire(face))  # walk
+    pts = []  # corners
+    while ex.More():  # each edge
+        from OCP.TopExp import TopExp  # vertices
+        v = _s(TopExp, "FirstVertex")(ex.Current(), True)  # start of the edge in walk order
+        pts.append(_v(_s(BRep_Tool, "Pnt")(v)))  # point
+        ex.Next()  # next
+    return pts  # corners
+
+
+def _polygon_wire(points: list):  # closed polygon wire
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon  # builder
+    from OCP.gp import gp_Pnt  # point
+    mp = BRepBuilderAPI_MakePolygon()  # builder
+    for q in points:  # corners
+        mp.Add(gp_Pnt(*q))  # point
+    mp.Close()  # close
+    return mp.Wire()  # wire
+
+
+def _plane_axes(n) -> tuple:  # two in-plane unit axes for a normal: a world axis projected into the plane, and the normal crossed with it
+    ref = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)  # a world axis not parallel to the normal
+    e1 = _norm(_sub(ref, tuple(_dot(ref, n) * x for x in n)))  # in-plane
+    e2 = (n[1] * e1[2] - n[2] * e1[1], n[2] * e1[0] - n[0] * e1[2], n[0] * e1[1] - n[1] * e1[0])  # normal x e1
+    return e1, e2  # axes
+
+
+def edit_pocket(shape, p: dict):  # change depth (depth_new), size (size_new = [along e1, along e2]) or position (dx, dy, dz) of a pocket with straight walls, or delete it
+    from OCP.BRep import BRep_Tool  # points
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # copy
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve type
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # face
+    from OCP.GeomAbs import GeomAbs_Line  # type
+    from OCP.TopAbs import TopAbs_VERTEX, TopAbs_WIRE  # kinds
+    from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec  # geometry
+    from .features import _cut, _fuse, _unique  # booleans
+    from .picking import Topology  # numbering
+    topo = Topology(shape)  # same numbering as recognition
+    hit = _nearest(recognize(shape, topo), "pocket", (p["x"], p["y"], p["z"]), float(p["depth_old"]), "depth", 1e-4, "centre", 1.0)  # the pocket
+    hp = hit.params  # numbers
+    floor = topo.face_shapes[hit.faces[0]]  # the pocket floor
+    n = _norm(hp["normal"])  # out of the floor into the void
+    depth = hp["depth"]  # old depth
+    filler = BRepPrimAPI_MakePrism(floor, gp_Vec(*(depth * x for x in n))).Shape()  # the void above the floor
+    v0 = volume(shape)  # before
+    filled = _unify(_fuse(shape, filler))  # solid again
+    if abs(volume(filled) - v0 - hp["floor_area"] * depth) > 1e-6 * max(1.0, v0):  # the walls are not straight up from the floor
+        raise FeatureError("This pocket has sloped, filleted or stepped walls: only pockets with straight walls can be edited")  # clear error
+    op = p.get("op", "resize")  # what to do
+    if op == "delete":  # filled
+        return filled  # result
+    if op not in ("resize", "move"):  # nonsense
+        raise FeatureError("Pocket edit must be resize, move or delete")  # clear error
+    depth_new = float(p.get("depth_new", depth))  # new depth
+    if depth_new <= 0:  # nonsense
+        raise FeatureError("Pocket depth must be greater than zero")  # clear error
+    e1, e2 = _plane_axes(n)  # in-plane axes
+    pts = [_v(_s(BRep_Tool, "Pnt")(v)) for v in _unique(floor, TopAbs_VERTEX, "Vertex")]  # floor corners
+    a1, a2 = [_dot(q, e1) for q in pts], [_dot(q, e2) for q in pts]  # their coordinates
+    w1, w2 = max(a1) - min(a1), max(a2) - min(a2)  # old extents
+    centre = tuple(((max(a1) + min(a1)) / 2) * e1[i] + ((max(a2) + min(a2)) / 2) * e2[i] + _dot(pts[0], n) * n[i] for i in range(3))  # middle of the floor
+    face = floor  # the outline to recut
+    if "size_new" in p:  # resize the outline about its middle
+        s1, s2 = float(p["size_new"][0]) / w1, float(p["size_new"][1]) / w2  # scale factors
+        if s1 <= 0 or s2 <= 0:  # nonsense
+            raise FeatureError("Pocket size must be greater than zero")  # clear error
+        def moved(q):  # a floor corner scaled about the middle along e1 and e2
+            d = _sub(q, centre)  # offset
+            c1, c2 = _dot(d, e1), _dot(d, e2)  # in-plane parts
+            return tuple(q[i] + (s1 - 1) * c1 * e1[i] + (s2 - 1) * c2 * e2[i] for i in range(3))  # stretched
+        if all(BRepAdaptor_Curve(e).GetType() == GeomAbs_Line for e in _edges(floor)) and len(_unique(floor, TopAbs_WIRE, "Wire")) == 1:  # straight outline: move its corners (keeps the floor a true plane)
+            ring = _wire_points(floor)  # corners in order
+            face = BRepBuilderAPI_MakeFace(_polygon_wire([moved(q) for q in ring]), True).Face()  # new floor
+        elif abs(s1 - s2) < 1e-9:  # curved outline: only an even scale keeps it exact
+            t = gp_Trsf()  # transform
+            t.SetScale(gp_Pnt(*centre), s1)  # about the middle
+            face = BRepBuilderAPI_Transform(floor, t, True).Shape()  # scaled
+        else:  # not supported
+            raise FeatureError("A pocket with a curved or islanded outline can only be scaled evenly (same factor along both directions)")  # clear error
+    shift = (float(p.get("dx", 0.0)), float(p.get("dy", 0.0)), float(p.get("dz", 0.0))) if op == "move" else (0.0, 0.0, 0.0)  # sideways move
+    shift = _sub(shift, tuple(_dot(shift, n) * x for x in n))  # stays in the floor plane
+    down = depth - depth_new  # the floor moves up (positive) or down (negative) along the normal
+    move = tuple(shift[i] + n[i] * down for i in range(3))  # total move of the floor outline
+    t = gp_Trsf()  # transform
+    t.SetTranslation(gp_Vec(*move))  # shift
+    face = BRepBuilderAPI_Transform(face, t, True).Shape()  # new floor outline
+    cutter = BRepPrimAPI_MakePrism(face, gp_Vec(*((depth_new + 1.0) * x for x in n))).Shape()  # up to a little above the old opening
+    out = _unify(_cut(filled, cutter))  # cut the new pocket
+    if volume(out) <= 0:  # nothing left
+        raise FeatureError("The edited pocket removes the whole part")  # clear error
+    return out  # result
+
+
+def apply_feature_edit(shape, p: dict):  # feature 'feature_edit': target = fillet | boss | pocket
+    target = p.get("target")  # kind
+    if target == "fillet":  # round corner
+        return edit_fillet(shape, p)  # edit
+    if target == "boss":  # pin
+        return edit_boss(shape, p)  # edit
+    if target == "pocket":  # recess
+        return edit_pocket(shape, p)  # edit
+    raise FeatureError("Feature edit target must be fillet, boss or pocket")  # clear error

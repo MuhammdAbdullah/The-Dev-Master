@@ -863,10 +863,12 @@ def apply_feature(ft, shape, tools: dict):  # called by features._apply for kind
     from . import interop_recognize as rec  # recognition and editing
     if ft.kind == "hole_edit":  # resize, move or delete a hole found by recognition
         return rec.apply_hole_edit(shape, p)  # new shape
+    if ft.kind == "feature_edit":  # resize, move or delete a recognised fillet, boss or pocket
+        return rec.apply_feature_edit(shape, p)  # new shape
     raise FeatureError(f"Unknown interop feature kind '{ft.kind}'")  # clear error
 
 
-KINDS = ("imported", "hole_edit")  # feature kinds handled here
+KINDS = ("imported", "hole_edit", "feature_edit")  # feature kinds handled here
 
 
 # ---- writing files ------------------------------------------------------------------

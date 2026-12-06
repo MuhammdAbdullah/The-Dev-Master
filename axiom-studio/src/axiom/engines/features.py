@@ -513,7 +513,7 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
 
 def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     p, kind = ft.p, ft.kind  # shorthand
-    if kind in ("imported", "hole_edit"):  # bodies from files and edits of recognised holes (engines/interop.py)
+    if kind in ("imported", "hole_edit", "feature_edit"):  # bodies from files and edits of recognised holes (engines/interop.py)
         from . import interop  # lazy: interop imports this module
         return interop.apply_feature(ft, shape, tools)  # shape
     if kind in ("extrude", "revolve", "loft", "sweep", "rib"):  # add or remove material from sketches
