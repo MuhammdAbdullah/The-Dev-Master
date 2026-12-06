@@ -39,7 +39,7 @@ RIBBON = {  # command tabs in the familiar order
     "Assembly": [("Insert component", "component", None, "Add more parts"), ("Mate", "mate", None, "Coincident, concentric, distance, angle"),  # planned
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", None, "Screws, nuts, standoffs"), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", None, "Distances and angles"), ("Interference", "interference", None, "Clash check"), ("Curvature", "stress", None, "Curvature display"),  # inspect
-                 ("Section view", "section", None, "Clipping plane"), ("Export STEP and STL", "export", "export_files", "")],  # outputs
+                 ("Section view", "section", "section_view", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section view", "detail", None, "FreeCAD TechDraw"), ("Detail view", "detail", None, "FreeCAD TechDraw"),  # views
                 ("Smart dimension", "dimension", None, "Dimensions from the model"), ("GD&T", "annotation", None, "Geometric tolerances"), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_drawings", ""),  # annotation
                 ("Title block", "drawing", "open_drawings", ""), ("ANSI sheet", "drawing", None, "ANSI sheet formats (ISO A3 works)")],  # sheets
@@ -87,6 +87,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.features = ftr.load_features(self._part_file())  # saved feature history
         self.part_shape = None  # result of the feature history
         self.rollback: int | None = None  # rollback bar: build only features up to this index (None = all)
+        self.section: tuple[str, float, str] | None = None  # section view: (axis, position, side kept)
         if self.features and self._ocp_ok():  # rebuild the saved part
             self._rebuild_part(quiet=True)  # shape
         self.canvas_layout.addWidget(self._build_bottom())  # Model / Motion study tabs and status bar
@@ -623,6 +624,31 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self._after_part_change(feature.name)  # save and redraw
         return True  # done
 
+    def section_view(self) -> bool:  # ribbon Evaluate > Section view
+        if self.part_shape is None:  # needs a feature part
+            self.ctx.report("Warning", "Section view: build a part first (sketch, then Extrude).", "cad")  # explain
+            return False  # stop
+        x0, y0, z0, x1, y1, z1 = ftr.bbox(self.part_shape)  # extent
+        dlg = fui.SectionDialog({"x": (x0, x1), "y": (y0, y1), "z": (z0, z1)}, self)  # form
+        return dlg.exec() and self.set_section(*dlg.values())  # apply
+
+    def set_section(self, axis: str, at: float, keep: str) -> bool:  # cut the displayed part at a plane (display only; the part and STEP stay whole)
+        if self.part_shape is None:  # nothing to cut
+            return False  # stop
+        try:  # check before keeping it
+            ftr.section(self.part_shape, axis, at, keep)  # trial cut
+        except ftr.FeatureError as exc:  # plane misses or nothing left
+            self.ctx.report("Error", f"CAD: Section view: {exc}", "cad")  # Problems tab
+            return False  # refused
+        self.section = (axis, at, keep)  # remember
+        self._redraw()  # show it
+        self.ctx.log(f"Section view: {axis} = {at:g} mm, keeping the {keep} side. Display only: the part, STEP and mass are whole.")  # console
+        return True  # done
+
+    def clear_section(self) -> None:  # back to the whole part
+        self.section = None  # off
+        self._redraw()  # show it
+
     def set_suppressed(self, index: int, suppressed: bool) -> bool:  # turn a feature off or on and rebuild
         old = self.features[index].suppressed  # remember
         self.features[index].suppressed = suppressed  # change
@@ -741,7 +767,15 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self._show_extrudes()  # bodies made by the older mesh extrude
         if self.part_shape is not None:  # feature part
             shift = (self.params.length / 2 + 40.0) if self.result is not None else 0.0  # beside the chassis, not inside it
-            self.view.add_body(cad.read_stl(self.ctx.project.path("cad/part.stl")), "#9AA4B1", (shift, 0.0, 0.0))  # grey body
+            stl = self.ctx.project.path("cad/part.stl")  # whole part
+            if self.section is not None:  # section view: show the cut solid instead
+                try:  # the plane may have left the part after an edit
+                    cad.occt_write_stl(ftr.section(self.part_shape, *self.section), self.ctx.project.path("cad/part_section.stl"))  # cut mesh
+                    stl = self.ctx.project.path("cad/part_section.stl")  # show it
+                except ftr.FeatureError as exc:  # no longer valid
+                    self.section = None  # back to the whole part
+                    self.ctx.report("Warning", f"Section view cleared: {exc}", "cad")  # explain
+            self.view.add_body(cad.read_stl(stl), "#9AA4B1", (shift, 0.0, 0.0))  # grey body
 
     def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
         if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0}):  # build it
@@ -795,8 +829,11 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         style.addAction("Shaded", lambda: self._set_display("shaded"))  # works
         style.addAction("Wireframe", lambda: self._set_display("wireframe"))  # works
         menu.addAction("Rebuild", self.rebuild)  # works
+        menu.addAction("Section view...", self.section_view)  # works for feature parts
+        if self.section is not None:  # a section is showing
+            menu.addAction("Clear section", self.clear_section)  # back to whole
         menu.addSeparator()  # planned below
-        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Section view (Planned)", "Perspective (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
+        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Perspective (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
             menu.addAction(name).setEnabled(False)  # shown greyed out
         menu.popup(self.view.mapToGlobal(pos))  # show it
         self._last_menu = menu  # keep for tests

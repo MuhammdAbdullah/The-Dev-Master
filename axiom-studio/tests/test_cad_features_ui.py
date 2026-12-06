@@ -226,3 +226,26 @@ def test_rollback_bar(page):  # build only up to a feature
     assert any("Roll forward" in m for _l, m in page.reports)  # explained
     page.set_rollback(None)  # roll forward
     assert volume(page) == pytest.approx(full, rel=1e-9)  # everything again
+
+
+def test_section_view_is_display_only(page):  # cut view, whole part
+    plate(page)  # 40 x 30 x 10
+    assert page.tool_buttons["Section view"].isEnabled()  # ribbon tool works
+    n = len(page.view.bodies)  # bodies drawn
+    assert page.set_section("y", 0.0, "below")  # cut through the middle
+    assert len(page.view.bodies) == n  # one body replaced by the cut one
+    assert page.ctx.project.path("cad/part_section.stl").exists()  # cut mesh written
+    assert volume(page) == pytest.approx(12000, rel=1e-9)  # part is still whole
+    assert not page.set_section("z", 99.0, "below")  # plane misses the part
+    assert page.section == ("y", 0.0, "below")  # previous section kept
+    assert any("outside the part" in m for _l, m in page.reports)  # explained
+    page.clear_section()  # back to whole
+    assert page.section is None  # off
+
+
+def test_section_dialog_starts_in_the_middle(page, qtbot):  # sensible defaults
+    dlg = fui.SectionDialog({"x": (-20, 20), "y": (-15, 15), "z": (0, 10)}, page)  # form
+    qtbot.addWidget(dlg)  # cleanup
+    assert dlg.values() == ("y", 0.0, "below")  # centre of the y range
+    dlg.axis.setCurrentText("z")  # change plane
+    assert dlg.values()[1] == 5.0  # centre of the z range
