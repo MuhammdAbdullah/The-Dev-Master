@@ -364,7 +364,7 @@ class InteropMixin:  # methods added to the CAD workspace
         safe = re.sub(r"[^\w-]+", "_", name)  # file-safe
         path = self._imports_dir() / f"{safe}.stl"  # file
         _write_triangles_stl(res.mesh, path)  # keep the triangles
-        self.ref_meshes.append({"name": name, "file": f"{io.IMPORT_DIR}/{path.name}"})  # remember
+        self.ref_meshes.append({"name": name, "file": f"{io.IMPORT_DIR}/{path.name}", "colour": res.colour})  # remember (colour from OBJ/3MF when the file had one)
         self._save_refs()  # save
         self._redraw()  # draw
         self.ctx.log(f"Imported {name} as a reference mesh ({len(res.mesh)} triangles): shown in the view, not editable and not part of mass or export.")  # console
@@ -444,16 +444,23 @@ class InteropMixin:  # methods added to the CAD workspace
                     top = roots.pop()  # keep its name
                     rows = [(n, s, c, g.partition("/")[2]) for n, s, c, g in rows]  # one level up
                 io.write_step_assembly(rows, path, units, top_name=top)  # assembly STEP, groups kept
-            elif path.suffix.lower() == ".3mf" and len(parts) > 1:  # one object per component
-                io.write_3mf([(n, s) for n, s, _c, _g in parts], path, units)  # assembly 3MF
+            elif path.suffix.lower() in (".3mf", ".obj") and len(parts) > 1:  # one object per component, with its colour
+                (io.write_3mf if path.suffix.lower() == ".3mf" else io.write_obj)([(n, s, c) for n, s, c, _g in parts], path, units)  # assembly 3MF or OBJ + MTL
             else:  # one shape
-                whole = parts[0][1] if len(parts) == 1 else io.compound([s for _n, s, _c, _g in parts])  # compound for a mesh or IGES
-                io.export_shape(whole, path, units)  # write
+                whole = parts[0][1] if len(parts) == 1 else io.compound([s for _n, s, _c, _g in parts])  # compound for IGES, STL or BREP
+                colour, faces = (parts[0][2], self._export_face_colours(whole)) if len(parts) == 1 else ("", {})  # colours for OBJ and 3MF
+                io.export_shape(whole, path, units, colour=colour, face_colours=faces)  # write
         except (ftr.FeatureError, OSError) as exc:  # failed
             self.ctx.report("Error", f"CAD: Export {path.name}: {exc}", "cad")  # Problems tab
             return False  # failed
         self.ctx.log(f"Exported {path} ({len(parts)} body/bodies, unit {units}).")  # console
         return True  # done
+
+    def _export_face_colours(self, shape) -> dict:  # {face index: colour} of the coloured faces the part took over from imported files (none when the user coloured the whole part)
+        if shape is not self.part_shape or "part" in self.appearance:  # not the feature part, or one colour for all of it
+            return {}  # none
+        groups = io.colour_groups(shape, self._imported_colour_map())  # colour -> faces
+        return {i: c for c, idx in groups.items() for i in idx}  # per face
 
     def export_sketch_dxf(self, name: str, path, units: str = "mm") -> bool:  # a sketch as DXF (mm unless told)
         sketch = next((s for s in self.sketches if s.name == name), None)  # find
@@ -522,7 +529,7 @@ class InteropMixin:  # methods added to the CAD workspace
         for m in self.ref_meshes:  # each
             path = self.ctx.project.path(m["file"])  # file
             if path.exists():  # present
-                self.view.add_body(cad.read_stl(path), "#8FB8DE", key=f"ref:{m['name']}")  # blue-grey: reference only
+                self.view.add_body(cad.read_stl(path), m.get("colour") or "#8FB8DE", key=f"ref:{m['name']}")  # blue-grey: reference only
 
     # ---- recognition and editing -----------------------------------------------------------
     def recognize_features(self) -> list:  # find holes, fillets, bosses, pockets and flat faces in the current part

@@ -16,7 +16,7 @@ from .features import FeatureError, _cast, _edges, _faces, _s, bbox, volume  # s
 LIMITS = ("Imports are as good as the file: STEP, IGES and BREP carry exact surfaces, STL, OBJ and 3MF carry only triangles. "
           "A triangle mesh becomes a solid only when it is closed and has at most 4000 flat regions after merging coplanar triangles; curved meshes stay triangle facets (a cylinder is many flat faces, so hole recognition does not see it) or are kept as a reference mesh. "
           "Units come from the file when it says (STEP, 3MF, DXF header) and are assumed millimetres otherwise; check the size after import. "
-          "Healing fixes small gaps and bad edge data; it cannot invent missing faces. Colours and names are kept for STEP only.")  # honest limits
+          "Healing fixes small gaps and bad edge data; it cannot invent missing faces. Colours and names are kept for STEP; OBJ (with its .mtl) and 3MF carry body and face colours in both directions, STL, IGES and BREP carry none. A flat face takes the majority colour of its triangles.")  # honest limits
 
 UNIT_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8, "um": 0.001}  # unit -> millimetres
 IMPORT_FORMATS = {".step": "STEP", ".stp": "STEP", ".iges": "IGES", ".igs": "IGES", ".brep": "BREP", ".brp": "BREP", ".stl": "STL", ".obj": "OBJ", ".3mf": "3MF"}  # suffix -> format
@@ -83,6 +83,7 @@ class ImportResult:  # what a file contained
     is_assembly: bool = False  # more than one part, or an assembly tree in the file
     warnings: list[str] = field(default_factory=list)  # things to tell the user
     health: HealthReport | None = None  # check of the shape
+    colour: str = ""  # dominant colour of a reference mesh
 
 
 # ---- small shape helpers ------------------------------------------------------------
@@ -309,14 +310,45 @@ def write_brep(shape, path: Path) -> None:  # BREP file
 
 
 # ---- triangle meshes ----------------------------------------------------------------
-def read_obj(path: Path) -> list:  # triangles from a Wavefront OBJ (polygons are fanned)
+def norm_hex(c) -> str:  # "#RRGGBB" in capitals from "#rrggbb", "#RRGGBBAA" or "" (anything else gives "")
+    c = (c or "").strip()  # text
+    if len(c) in (7, 9) and c[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]):  # a hex colour
+        return c[:7].upper()  # drop alpha
+    return ""  # none
+
+
+def _rgb_hex(r: float, g: float, b: float) -> str:  # 0..1 floats -> "#RRGGBB"
+    return "#%02X%02X%02X" % tuple(max(0, min(255, round(v * 255))) for v in (r, g, b))  # text
+
+
+def read_obj_colours(path: Path) -> tuple[list, list]:  # (triangles, colour of each triangle as "#RRGGBB" or "") from an OBJ and the MTL file it names (Kd colours)
+    path = Path(path)  # accept strings
     verts: list = []  # points
     tris: list = []  # result
-    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():  # each line
+    cols: list = []  # per-triangle colour
+    materials: dict = {}  # name -> "#RRGGBB"
+    current = ""  # active material colour
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():  # each line
         parts = line.split()  # words
         if not parts:  # blank
             continue  # skip
-        if parts[0] == "v" and len(parts) >= 4:  # vertex
+        if parts[0] == "mtllib" and len(parts) >= 2:  # colour library next to the file
+            mtl = path.parent / " ".join(parts[1:])  # its path
+            try:  # a missing library only loses colours
+                name = ""  # material being read
+                for ml in mtl.read_text(encoding="utf-8", errors="replace").splitlines():  # each MTL line
+                    w = ml.split()  # words
+                    if not w:  # blank
+                        continue  # skip
+                    if w[0] == "newmtl" and len(w) >= 2:  # new material
+                        name = " ".join(w[1:])  # its name
+                    elif w[0] == "Kd" and len(w) >= 4 and name:  # diffuse colour
+                        materials[name] = _rgb_hex(float(w[1]), float(w[2]), float(w[3]))  # keep
+            except (OSError, ValueError):  # unreadable
+                pass  # no colours
+        elif parts[0] == "usemtl" and len(parts) >= 2:  # switch material
+            current = materials.get(" ".join(parts[1:]), "")  # its colour
+        elif parts[0] == "v" and len(parts) >= 4:  # vertex
             verts.append((float(parts[1]), float(parts[2]), float(parts[3])))  # keep
         elif parts[0] == "f" and len(parts) >= 4:  # face
             idx = []  # vertex numbers
@@ -325,13 +357,23 @@ def read_obj(path: Path) -> list:  # triangles from a Wavefront OBJ (polygons ar
                 idx.append(i - 1 if i > 0 else len(verts) + i)  # zero-based
             for k in range(1, len(idx) - 1):  # fan
                 tris.append((verts[idx[0]], verts[idx[k]], verts[idx[k + 1]]))  # triangle
-    return tris  # triangles
+                cols.append(current)  # its colour
+    return tris, cols  # result
+
+
+def read_obj(path: Path) -> list:  # triangles from a Wavefront OBJ (polygons are fanned)
+    return read_obj_colours(path)[0]  # triangles only
 
 
 _3MF_UNITS = {"micron": 0.001, "millimeter": 1.0, "centimeter": 10.0, "inch": 25.4, "foot": 304.8, "meter": 1000.0}  # 3MF unit names -> mm
 
 
 def read_3mf(path: Path) -> tuple[list, str]:  # triangles (millimetres) and the file's unit name
+    tris, _cols, unit = read_3mf_colours(path)  # geometry
+    return tris, unit  # without colours
+
+
+def read_3mf_colours(path: Path) -> tuple[list, list, str]:  # triangles (millimetres), the colour of each ("#RRGGBB" or "") from base materials and colour groups, and the unit name
     with zipfile.ZipFile(path) as z:  # container
         model = next((n for n in z.namelist() if n.lower().endswith(".model")), None)  # the model part
         if model is None:  # nothing
@@ -340,7 +382,21 @@ def read_3mf(path: Path) -> tuple[list, str]:  # triangles (millimetres) and the
     unit = root.get("unit", "millimeter")  # declared unit
     factor = _3MF_UNITS.get(unit, 1.0)  # to mm
     ns = root.tag.split("}")[0] + "}" if root.tag.startswith("{") else ""  # namespace
-    objects: dict = {}  # id -> ("mesh", tris) or ("comp", [(id, matrix)])
+    objects: dict = {}  # id -> ("mesh", tris, colours) or ("comp", [(id, matrix)])
+    palettes: dict = {}  # resource id -> list of "#RRGGBB" (base materials and colour groups)
+    for el in root.iter():  # every element
+        tag = el.tag.split("}")[-1]  # name without namespace
+        if tag == "basematerials":  # material list
+            palettes[el.get("id")] = [norm_hex(b.get("displaycolor")) for b in el if b.tag.split("}")[-1] == "base"]  # colours
+        elif tag == "colorgroup":  # colour list of the materials extension
+            palettes[el.get("id")] = [norm_hex(c.get("color")) for c in el if c.tag.split("}")[-1] == "color"]  # colours
+
+    def pick(pid, index) -> str:  # a palette entry
+        pal = palettes.get(pid)  # list
+        try:  # missing or out of range means no colour
+            return pal[int(index)] if pal is not None else ""  # colour
+        except (TypeError, ValueError, IndexError):  # bad number
+            return ""  # none
 
     def matrix(text: str | None):  # 3MF transform "m00 m01 m02 m10 ... m30 m31 m32"
         if not text:  # none
@@ -358,29 +414,34 @@ def read_3mf(path: Path) -> tuple[list, str]:  # triangles (millimetres) and the
         mesh = obj.find(ns + "mesh")  # geometry
         if mesh is not None:  # triangles
             vs = [(float(v.get("x")), float(v.get("y")), float(v.get("z"))) for v in mesh.iter(ns + "vertex")]  # points
-            tr = [(vs[int(t.get("v1"))], vs[int(t.get("v2"))], vs[int(t.get("v3"))]) for t in mesh.iter(ns + "triangle")]  # triangles
-            objects[oid] = ("mesh", tr)  # keep
+            tr, tc = [], []  # triangles and their colours
+            base = pick(obj.get("pid"), obj.get("pindex"))  # colour of the whole object
+            for t in mesh.iter(ns + "triangle"):  # each triangle
+                tr.append((vs[int(t.get("v1"))], vs[int(t.get("v2"))], vs[int(t.get("v3"))]))  # corners
+                own = pick(t.get("pid") or obj.get("pid"), t.get("p1")) if t.get("p1") is not None else ""  # its own colour
+                tc.append(own or base)  # own colour first, then the object's
+            objects[oid] = ("mesh", tr, tc)  # keep
         else:  # components
             comps = obj.find(ns + "components")  # list
             objects[oid] = ("comp", [(c.get("objectid"), matrix(c.get("transform"))) for c in (comps.iter(ns + "component") if comps is not None else [])])  # references
 
-    def expand(oid: str, m, depth: int = 0) -> list:  # triangles of an object with its transforms
-        kind, data = objects.get(oid, ("mesh", []))  # entry
-        if kind == "mesh":  # leaf
-            return [tuple(apply(m, p) for p in t) for t in data] if m else list(data)  # moved
+    def expand(oid: str, m, depth: int = 0) -> list:  # (triangle, colour) pairs of an object with its transforms
+        entry = objects.get(oid, ("mesh", [], []))  # entry
+        if entry[0] == "mesh":  # leaf
+            return [(tuple(apply(m, p) for p in t) if m else t, c) for t, c in zip(entry[1], entry[2])]  # moved
         out: list = []  # result
         if depth > 8:  # runaway reference
             return out  # stop
-        for cid, cm in data:  # each component
+        for cid, cm in entry[1]:  # each component
             sub = expand(cid, cm, depth + 1)  # its triangles
-            out += [tuple(apply(m, p) for p in t) for t in sub] if m else sub  # moved by the parent
+            out += [(tuple(apply(m, p) for p in t), c) for t, c in sub] if m else sub  # moved by the parent
         return out  # triangles
 
-    tris: list = []  # result
+    pairs: list = []  # result
     items = list(root.iter(ns + "item"))  # build items
     for it in items or [type("I", (), {"get": lambda self, k, d=None: {"objectid": o}.get(k, d)})() for o in objects]:  # no build section: take everything
-        tris += expand(it.get("objectid"), matrix(it.get("transform")))  # triangles
-    return [tuple(tuple(c * factor for c in p) for p in t) for t in tris], unit  # millimetres
+        pairs += expand(it.get("objectid"), matrix(it.get("transform")))  # triangles
+    return [tuple(tuple(c * factor for c in p) for p in t) for t, _c in pairs], [c for _t, c in pairs], unit  # millimetres
 
 
 def weld_mesh(tris: list, tol: float = 1e-5) -> tuple[list, list]:  # unique vertices and index triangles (degenerate ones dropped)
@@ -597,6 +658,53 @@ def mesh_of(shape, deflection: float = 0.05) -> tuple[list, list]:  # (vertices,
     return weld_mesh(tris, 1e-6)  # shared vertices
 
 
+def _dominant(cols: list) -> str:  # the most common non-empty colour
+    count: dict = {}  # colour -> triangles
+    for c in cols:  # each
+        if c:  # coloured
+            count[c] = count.get(c, 0) + 1  # tally
+    return max(count, key=count.get) if count else ""  # winner
+
+
+def _mesh_colours_to_part(part, tris: list, cols: list) -> str:  # give the solid made from a coloured mesh its colours: the main colour for the body, other colours on the flat faces whose triangles carry them (by majority). Returns a note for the user, or "".
+    if not cols or not any(cols):  # no colours in the file
+        return ""  # nothing
+    main = _dominant(cols)  # body colour
+    part.colour = main  # whole body
+    if len(set(cols)) <= 1:  # one colour only
+        return f"Colour {main} read from the file."  # done
+    faces = _faces(part.shape)  # solid faces
+    if len(faces) * len(tris) > 4_000_000:  # too slow in plain Python
+        return f"The mesh has several colours; the whole body was given the main one ({main}) because it is too large to match colours to faces."  # honest note
+    from .interop_recognize import face_mid  # outward normal and a point of a face
+    cen, nrm = [], []  # per triangle centre and unit normal
+    for t in tris:  # each triangle
+        n = _cross(_sub(t[1], t[0]), _sub(t[2], t[0]))  # normal
+        ln = math.sqrt(_dot(n, n)) or 1.0  # length
+        nrm.append((n[0] / ln, n[1] / ln, n[2] / ln))  # unit
+        cen.append(tuple(sum(t[k][i] for k in range(3)) / 3 for i in range(3)))  # centre
+    given = 0  # faces with another colour
+    for face in faces:  # each solid face
+        try:  # curved faces are skipped
+            pt, n = face_mid(face)  # a point and normal
+        except Exception:  # not usable
+            continue  # next
+        x0, y0, z0, x1, y1, z1 = exact_bbox(face)  # extent
+        tol = 1e-3 + 1e-4 * max(x1 - x0, y1 - y0, z1 - z0)  # slack
+        votes: dict = {}  # colour -> triangles
+        for i, c in enumerate(cen):  # each triangle
+            if _dot(nrm[i], n) < 0.9999 or abs(_dot(_sub(c, pt), n)) > tol:  # not in this plane
+                continue  # next
+            if x0 - tol <= c[0] <= x1 + tol and y0 - tol <= c[1] <= y1 + tol and z0 - tol <= c[2] <= z1 + tol:  # inside the face's box
+                votes[cols[i]] = votes.get(cols[i], 0) + 1  # vote
+        if votes:  # triangles found
+            win = max(votes, key=votes.get)  # majority
+            if win and win != main:  # differs from the body colour
+                part.face_colours.append((face, win))  # keep
+                given += 1  # count
+    return f"Colours read from the file: body {main}, {given} face(s) in other colours (a flat face takes the majority colour of its triangles)."  # note
+
+
 # ---- the generic importer -----------------------------------------------------------
 def detect_format(path: Path) -> str:  # format from the file suffix
     fmt = IMPORT_FORMATS.get(Path(path).suffix.lower())  # lookup
@@ -629,12 +737,13 @@ def import_file(path: Path, units: str | None = None, heal: bool = False, mesh_t
             res.scale, res.units, res.unit_source = UNIT_MM[units], units, "user"  # note
             res.shape = res.parts[0].shape = scale_shape(shape, res.scale)  # apply
     else:  # triangle meshes
+        tri_cols: list = []  # colour of each triangle (OBJ with MTL, 3MF materials)
         if fmt == "STL":  # STL
             tris, unit, src = cad.read_stl(path), "mm", "assumed"  # triangles
         elif fmt == "OBJ":  # OBJ
-            tris, unit, src = read_obj(path), "mm", "assumed"  # triangles
+            (tris, tri_cols), unit, src = read_obj_colours(path), "mm", "assumed"  # triangles
         else:  # 3MF knows its unit
-            tris, unit_name = read_3mf(path)  # triangles in mm
+            tris, tri_cols, unit_name = read_3mf_colours(path)  # triangles in mm
             unit, src = {"micron": "um", "millimeter": "mm", "centimeter": "cm", "inch": "in", "foot": "ft", "meter": "m"}.get(unit_name, "mm"), "file"  # unit
         if not tris:  # empty
             raise FeatureError(f"{path.name} contains no triangles")  # clear error
@@ -648,10 +757,15 @@ def import_file(path: Path, units: str | None = None, heal: bool = False, mesh_t
         res.mesh = tris  # triangles kept for display
         solid, reason = mesh_to_solid(tris) if mesh_to_brep else (None, "conversion switched off")  # try a solid
         if solid is not None:  # converted
-            res.shape, res.parts = solid, [Part(path.stem, solid)]  # solid body
+            part = Part(path.stem, solid)  # solid body
+            res.shape, res.parts = solid, [part]  # keep
+            note = _mesh_colours_to_part(part, tris, tri_cols)  # file colours onto the solid
+            if note:  # something to say
+                res.warnings.append(note)  # tell
             res.warnings.append(f"Mesh converted to a solid with {count(solid, 'face')} flat faces (coplanar triangles merged). Curved surfaces are facets, not true cylinders.")  # honest note
         else:  # reference mesh only
             res.warnings.append(f"Kept as a reference mesh (not editable): {reason}.")  # honest note
+            res.colour = _dominant(tri_cols)  # one colour for the whole reference mesh
     if res.shape is not None:  # a B-rep exists
         res.health = check(res.shape)  # always report
         if heal and not (res.health.valid and res.health.free_edges == 0):  # needs fixing
@@ -983,31 +1097,117 @@ def write_stl(shape, path: Path, units: str = "mm", binary: bool = True, deflect
         Path(path).write_text("\n".join(lines) + "\n", encoding="ascii")  # write
 
 
-def write_obj(shape, path: Path, units: str = "mm", deflection: float = 0.05) -> None:  # Wavefront OBJ with shared vertices
-    verts, idx = mesh_of(shape, deflection)  # mesh
+def _mesh_tagged(shape, deflection: float = 0.05) -> tuple[list, list, list]:  # (vertices, triangles as index triples, face index of each triangle in features._faces order)
+    from OCP.BRep import BRep_Tool  # triangulation
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh  # mesher
+    from OCP.TopAbs import TopAbs_REVERSED  # orientation
+    from OCP.TopLoc import TopLoc_Location  # placement
+    BRepMesh_IncrementalMesh(shape, deflection, False, 0.3, True)  # mesh it
+    tris, tags = [], []  # triangles and their face numbers
+    for fi, face in enumerate(_faces(shape)):  # each face
+        loc = TopLoc_Location()  # placement
+        tri = _s(BRep_Tool, "Triangulation")(face, loc)  # mesh
+        if tri is None:  # not meshed
+            continue  # skip
+        trsf = loc.Transformation()  # placement
+        nodes = [_xyz(tri.Node(k).Transformed(trsf)) for k in range(1, tri.NbNodes() + 1)]  # points
+        flip = face.Orientation() == TopAbs_REVERSED  # keep outward winding
+        for k in range(1, tri.NbTriangles() + 1):  # each
+            a, b, c = (tri.Triangle(k).Value(j) - 1 for j in (1, 2, 3))  # corners
+            if flip:  # reversed face
+                b, c = c, b  # swap
+            tris.append((nodes[a], nodes[b], nodes[c]))  # keep
+            tags.append(fi)  # which face
+    index: dict = {}  # rounded point -> number
+    verts: list = []  # points
+    out, out_tags = [], []  # welded triangles
+    for t, tag in zip(tris, tags):  # weld like weld_mesh, keeping the face number
+        ids = []  # corner numbers
+        for q in t:  # each corner
+            key = (round(q[0] * 1e6), round(q[1] * 1e6), round(q[2] * 1e6))  # grid cell
+            if key not in index:  # new
+                index[key] = len(verts)  # number
+                verts.append((float(q[0]), float(q[1]), float(q[2])))  # keep
+            ids.append(index[key])  # number
+        if len(set(ids)) == 3:  # not collapsed
+            out.append(tuple(ids))  # keep
+            out_tags.append(tag)  # its face
+    return verts, out, out_tags  # result
+
+
+def _body_list(shapes) -> list:  # normalise the shapes given to the mesh writers to [(name, shape, colour, {face index: colour})]
+    if not isinstance(shapes, list):  # one shape
+        shapes = [("Part", shapes)]  # wrap
+    out = []  # result
+    for it in shapes:  # each body
+        name, shape = it[0], it[1]  # name and geometry
+        colour = norm_hex(it[2]) if len(it) > 2 else ""  # whole-body colour
+        faces = {int(k): norm_hex(v) for k, v in (it[3] or {}).items() if norm_hex(v)} if len(it) > 3 else {}  # colours of single faces
+        out.append((name, shape, colour, faces))  # record
+    return out  # list
+
+
+def write_obj(shapes, path: Path, units: str = "mm", deflection: float = 0.05) -> None:  # Wavefront OBJ with shared vertices; shapes = one shape or [(name, shape[, "#RRGGBB"[, {face index: colour}]])]. Colours go into a .mtl file next to it.
+    path = Path(path)  # accept strings
+    bodies = _body_list(shapes)  # normalised
     f = 1.0 / _unit_factor(units)  # mm -> unit
-    lines = [f"# Axiom Studio, units: {units}"] + [f"v {v[0] * f:.9g} {v[1] * f:.9g} {v[2] * f:.9g}" for v in verts] + [f"f {a + 1} {b + 1} {c + 1}" for a, b, c in idx]  # text
-    Path(path).parent.mkdir(parents=True, exist_ok=True)  # folder
-    Path(path).write_text("\n".join(lines) + "\n", encoding="ascii")  # write
+    coloured = any(b[2] or b[3] for b in bodies)  # needs an MTL file
+    lines = [f"# Axiom Studio, units: {units}"] + ([f"mtllib {path.stem}.mtl"] if coloured else [])  # header
+    palette: dict = {}  # colour -> material name
+    offset = 0  # vertex numbers continue across bodies
+    body_lines: list = []  # faces
+    for name, shape, colour, faces in bodies:  # each body
+        verts, idx, tags = _mesh_tagged(shape, deflection)  # mesh
+        lines += [f"v {v[0] * f:.9g} {v[1] * f:.9g} {v[2] * f:.9g}" for v in verts]  # vertices
+        if len(bodies) > 1 or name != "Part":  # name the object
+            body_lines.append("o " + re.sub(r"\s+", "_", name))  # object
+        current = None  # active material
+        for (a, b, c), tag in zip(idx, tags):  # each triangle
+            col = faces.get(tag, colour)  # its colour
+            if col != current and (col or current is not None):  # material change
+                mat = palette.setdefault(col, f"c_{col[1:]}") if col else None  # material name
+                body_lines.append(f"usemtl {mat}" if mat else "usemtl none")  # switch
+                current = col  # remember
+            body_lines.append(f"f {a + 1 + offset} {b + 1 + offset} {c + 1 + offset}")  # triangle
+        offset += len(verts)  # next body
+    path.parent.mkdir(parents=True, exist_ok=True)  # folder
+    path.write_text("\n".join(lines + body_lines) + "\n", encoding="ascii")  # write
+    if coloured:  # material library
+        mtl = ["# Axiom Studio materials"]  # header
+        for col, mat in palette.items():  # each colour
+            r, g, b = (int(col[i:i + 2], 16) / 255 for i in (1, 3, 5))  # sRGB
+            mtl += [f"newmtl {mat}", f"Kd {r:.4f} {g:.4f} {b:.4f}", "Ka 0 0 0", "d 1", ""]  # material
+        mtl += ["newmtl none", "Kd 0.6 0.6 0.6", ""]  # uncoloured faces
+        path.with_suffix(".mtl").write_text("\n".join(mtl) + "\n", encoding="ascii")  # write
 
 
 _3MF_UNIT_NAME = {"mm": "millimeter", "cm": "centimeter", "m": "meter", "in": "inch", "ft": "foot", "um": "micron"}  # our unit -> 3MF unit
 
 
-def write_3mf(shapes: list, path: Path, units: str = "mm", deflection: float = 0.05) -> None:  # 3MF: shapes = [(name, shape)] or a single shape; coordinates in the chosen unit
-    if not isinstance(shapes, list):  # one shape
-        shapes = [("Part", shapes)]  # wrap
+def write_3mf(shapes, path: Path, units: str = "mm", deflection: float = 0.05) -> None:  # 3MF: shapes = one shape or [(name, shape[, "#RRGGBB"[, {face index: colour}]])]; coordinates in the chosen unit; colours as base materials
+    bodies = _body_list(shapes)  # normalised
     f = 1.0 / _unit_factor(units)  # mm -> unit
+    palette: list = []  # colours in order
+    def cindex(col: str) -> int:  # position in the palette
+        if col not in palette:  # new
+            palette.append(col)  # add
+        return palette.index(col)  # number
+    n = len(bodies)  # object ids 1..n, the material list comes after them
     objs, items = [], []  # xml pieces
-    for i, (name, shape) in enumerate(shapes, start=1):  # each body
-        verts, idx = mesh_of(shape, deflection)  # mesh
+    for i, (name, shape, colour, faces) in enumerate(bodies, start=1):  # each body
+        verts, idx, tags = _mesh_tagged(shape, deflection)  # mesh
         vx = "".join(f'<vertex x="{v[0] * f:.9g}" y="{v[1] * f:.9g}" z="{v[2] * f:.9g}"/>' for v in verts)  # vertices
-        tx = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in idx)  # triangles
+        tx = []  # triangles
+        for (a, b, c), tag in zip(idx, tags):  # each
+            col = faces.get(tag)  # its own colour
+            tx.append(f'<triangle v1="{a}" v2="{b}" v3="{c}" pid="{n + 1}" p1="{cindex(col)}"/>' if col else f'<triangle v1="{a}" v2="{b}" v3="{c}"/>')  # triangle
         safe = re.sub(r'[<>&"]', "_", name)  # xml-safe
-        objs.append(f'<object id="{i}" type="model" name="{safe}"><mesh><vertices>{vx}</vertices><triangles>{tx}</triangles></mesh></object>')  # object
+        attr = f' pid="{n + 1}" pindex="{cindex(colour)}"' if colour else ""  # colour of the whole body
+        objs.append(f'<object id="{i}" type="model" name="{safe}"{attr}><mesh><vertices>{vx}</vertices><triangles>{"".join(tx)}</triangles></mesh></object>')  # object
         items.append(f'<item objectid="{i}"/>')  # build item
+    mats = (f'<basematerials id="{n + 1}">' + "".join(f'<base name="{c[1:]}" displaycolor="{c}FF"/>' for c in palette) + '</basematerials>') if palette else ""  # colours
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="' + _3MF_UNIT_NAME[units] + '" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
-             '<resources>' + "".join(objs) + '</resources><build>' + "".join(items) + '</build></model>')  # document
+             '<resources>' + mats + "".join(objs) + '</resources><build>' + "".join(items) + '</build></model>')  # document
     types = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'  # content types
     rels = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'  # package relationship
     Path(path).parent.mkdir(parents=True, exist_ok=True)  # folder
@@ -1017,7 +1217,7 @@ def write_3mf(shapes: list, path: Path, units: str = "mm", deflection: float = 0
         z.writestr("3D/3dmodel.model", model)  # geometry
 
 
-def export_shape(shape, path: Path, units: str = "mm", binary_stl: bool = True) -> str:  # write one shape; the format comes from the suffix; returns the format name
+def export_shape(shape, path: Path, units: str = "mm", binary_stl: bool = True, colour: str = "", face_colours: dict | None = None) -> str:  # write one shape; the format comes from the suffix; returns the format name. colour and face_colours ({face index: "#RRGGBB"}) are written to OBJ (.mtl) and 3MF; STEP keeps its own colours; STL, IGES and BREP cannot carry colours.
     path = Path(path)  # accept strings
     fmt = {".step": "STEP", ".stp": "STEP", ".iges": "IGES", ".igs": "IGES", ".brep": "BREP", ".stl": "STL", ".obj": "OBJ", ".3mf": "3MF"}.get(path.suffix.lower())  # format
     if fmt is None:  # unknown
@@ -1033,9 +1233,9 @@ def export_shape(shape, path: Path, units: str = "mm", binary_stl: bool = True) 
     elif fmt == "STL":  # STL
         write_stl(shape, path, units, binary_stl)  # write
     elif fmt == "OBJ":  # OBJ
-        write_obj(shape, path, units)  # write
+        write_obj([(path.stem, shape, colour, face_colours or {})], path, units)  # write
     else:  # 3MF
-        write_3mf([(path.stem, shape)], path, units)  # write
+        write_3mf([(path.stem, shape, colour, face_colours or {})], path, units)  # write
     return fmt  # done
 
 

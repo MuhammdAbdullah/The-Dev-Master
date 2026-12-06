@@ -409,3 +409,16 @@ def test_imported_step_groups_show_as_folders_in_the_tree_and_survive_export(pag
     assert page.export_to(out)  # write
     again = io.read_step(out)  # read
     assert sorted(p.path.split("/")[-2:] for p in again.parts if p.name.startswith("Cover")) == [["Lid", "Cover-1"]]  # still under Lid
+
+
+def test_workspace_exports_and_imports_colours_through_obj_and_3mf(page, tmp_path):  # gap: colours survived STEP only
+    page.part_shape = build(plate(holes=()))  # a plain plate
+    page.appearance["part"] = "#CC3300"  # the user coloured the part
+    for ext in (".obj", ".3mf"):  # both formats
+        out = tmp_path / f"coloured{ext}"  # file
+        assert page.export_to(out)  # write
+        res = io.import_file(out)  # read back
+        assert volume(res.shape) == pytest.approx(60 * 40 * 10, rel=1e-6) and res.parts[0].colour == "#CC3300"  # geometry and colour
+    # an imported mesh with a colour is drawn in it
+    page.import_path(tmp_path / "coloured.obj")  # the body comes back as a solid with its colour
+    assert {c for _sig, c in page._imported_colour_map()} == {"#CC3300"}  # the file's colour is kept on the imported faces
