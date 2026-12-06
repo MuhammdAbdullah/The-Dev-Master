@@ -1,4 +1,4 @@
-"""Rebuild errors list of the Mechanical CAD workspace: after every rebuild, each failing feature is listed with its reason; click an entry to select that feature in the tree (double-click to edit it). The part keeps showing everything built before the failing feature."""  # module purpose
+"""Rebuild errors list of the Mechanical CAD workspace: after every rebuild, each failing feature is listed with its reason; click an entry to select that feature in the tree (double-click to edit it). Features that do not use a failing one still build, so every independent failure is listed; features that refer to a failed one (as pattern source, by a picked face or edge name, or as a sketch plane) are listed as not built."""  # module purpose
 
 from __future__ import annotations  # modern hints
 
@@ -10,11 +10,12 @@ NO_FEATURE = -1  # entries that are not a feature (the equations)
 
 
 class RebuildErrorsMixin:  # mixed into the CAD Workspace
-    """Needs features, tree, left_stack, edit_feature, ctx. `build_errors` is a list of (feature index, feature name, reason); `build_not_built` the names after the failing feature."""  # class purpose
+    """Needs features, tree, left_stack, edit_feature, ctx. `build_errors` is a list of (feature index, feature name, reason); `build_not_built` the names of features skipped because they use a failed one, `build_skipped` maps each to that failed feature."""  # class purpose
 
     def _init_rebuild_errors(self) -> None:  # empty state
         self.build_errors: list[tuple[int, str, str]] = []  # failures of the last rebuild
-        self.build_not_built: list[str] = []  # features after the first failure that were not tried
+        self.build_not_built: list[str] = []  # features that were not tried because they use a failed feature
+        self.build_skipped: dict[str, str] = {}  # skipped feature -> the failed feature it uses
         self.part_names = None  # persistent names of the part shape (set by the rebuild)
 
     def _rebuild_errors_widget(self) -> QWidget:  # list under the feature tree
@@ -37,12 +38,14 @@ class RebuildErrorsMixin:  # mixed into the CAD Workspace
     def record_build(self, report) -> None:  # remember the outcome of a rebuild (a BuildReport, or None to clear) and refresh the list and tree
         self.build_errors = list(report.errors) if report is not None else []  # failures
         self.build_not_built = list(report.not_built) if report is not None else []  # not tried
+        self.build_skipped = {n: because for _i, n, because in getattr(report, "skipped", [])} if report is not None else {}  # why
         self.part_names = report.names if report is not None else None  # for picking
         self._fill_rebuild_errors()  # list
 
     def record_build_error(self, name: str, reason: str, index: int = NO_FEATURE) -> None:  # an error that came from outside the feature build (equations)
         self.build_errors = [(index, name, reason)]  # only this one
         self.build_not_built = []  # unknown
+        self.build_skipped = {}  # unknown
         self.part_names = None  # no names
         self._fill_rebuild_errors()  # list
 
@@ -58,11 +61,11 @@ class RebuildErrorsMixin:  # mixed into the CAD Workspace
             item.setToolTip("Click to select this feature in the tree. Double-click to edit it.")  # help
             lst.addItem(item)  # add
         for name in self.build_not_built:  # features after the failure
-            item = QListWidgetItem(f"Not built: {name} (comes after the failing feature)")  # text
+            item = QListWidgetItem(f"Not built: {name} (uses {self.build_skipped.get(name, 'a failed feature')}, which failed)")  # text
             item.setForeground(QColor("#7E848C"))  # grey
             item.setFlags(Qt.ItemIsEnabled)  # not clickable
             lst.addItem(item)  # add
-        self.rebuild_errors_title.setText(f"Rebuild errors ({len(self.build_errors)}): the part shows everything before the first one" if self.build_errors else "")  # header
+        self.rebuild_errors_title.setText(f"Rebuild errors ({len(self.build_errors)}): independent features still build" if self.build_errors else "")  # header
         self.rebuild_errors_box.setVisible(bool(self.build_errors))  # show or hide
         if getattr(self, "_tree_ready", False):  # tree marks follow
             self._refresh_tree()  # redraw rows

@@ -70,6 +70,30 @@ def parse_lookup_table(name: str, text: str) -> eq.LookupTable:  # a two-column 
     return t  # table
 
 
+def tables_to_text(tables: list) -> str:  # all lookup tables as editable text: a [name] line, then x,y rows
+    out: list[str] = []  # lines
+    for t in tables:  # each
+        out.append(f"[{t.name}]")  # header
+        out += [f"{x:g},{y:g}" for x, y in zip(t.xs, t.ys)]  # rows
+        out.append("")  # blank line between tables
+    return "\n".join(out).strip() + ("\n" if out else "")  # text
+
+
+def parse_tables_text(text: str) -> list[eq.LookupTable]:  # the text written by tables_to_text (raises TableError naming the table)
+    blocks: list[tuple[str, list[str]]] = []  # (name, lines)
+    for raw in text.splitlines():  # each line
+        line = raw.strip()  # tidy
+        if not line:  # blank
+            continue  # skip
+        if line.startswith("[") and line.endswith("]"):  # a new table
+            blocks.append((line[1:-1].strip(), []))  # start
+        elif blocks:  # a row
+            blocks[-1][1].append(line)  # keep
+        else:  # before any header
+            raise TableError("Lookup tables start with a line like [speed_curve]")  # clear error
+    return [parse_lookup_table(n, "\n".join(rows)) for n, rows in blocks]  # tables
+
+
 def _is_number(text: str) -> bool:  # a cell that is a number
     try:  # parse
         float(text)  # try

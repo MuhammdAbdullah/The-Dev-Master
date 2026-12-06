@@ -25,7 +25,7 @@ class EquationsDialog(QDialog):  # three tabs: variables, links, design table
         page = QWidget()  # tab
         v = QVBoxLayout(page)  # stacked
         self.vars = QTableWidget(0, 4)  # name, expression, value, comment
-        self.vars.setHorizontalHeaderLabels(["Name", "Value or expression", "Evaluated (mm or plain number)", "Comment"])  # header
+        self.vars.setHorizontalHeaderLabels(["Name", "Value or expression", "Evaluated (mm, deg, g or plain)", "Comment"])  # header
         for var in eqs.variables:  # existing
             self._var_row(var.name, var.expr, var.comment)  # row
         self.vars.itemChanged.connect(lambda _i: self._refresh_values())  # live evaluation
@@ -58,6 +58,32 @@ class EquationsDialog(QDialog):  # three tabs: variables, links, design table
         row.addStretch(1)  # push left
         v.addLayout(row)  # buttons
         self.tabs.addTab(page, "Links")  # tab
+        # suppress when
+        page = QWidget()  # tab
+        v = QVBoxLayout(page)  # stacked
+        v.addWidget(QLabel("A feature is suppressed while its condition is true (any non-zero value), for example width > 50 or use_hole == 0. Variables and configurations drive it."))  # help
+        self.rules = QTableWidget(0, 2)  # feature, condition
+        self.rules.setHorizontalHeaderLabels(["Feature", "Suppress when"])  # header
+        for r in eqs.suppress_when:  # existing
+            self._rule_row(r.feature, r.expr)  # row
+        v.addWidget(self.rules)  # table
+        row = QHBoxLayout()  # buttons
+        for text, fn in (("Add rule", lambda: self._rule_row("", "")), ("Remove selected", self._remove_rule)):  # actions
+            b = QPushButton(text)  # button
+            b.clicked.connect(lambda _c=False, f=fn: f())  # wire
+            row.addWidget(b)  # add
+        row.addStretch(1)  # push left
+        v.addLayout(row)  # buttons
+        self.tabs.addTab(page, "Suppress when")  # tab
+        # lookup tables
+        page = QWidget()  # tab
+        v = QVBoxLayout(page)  # stacked
+        v.addWidget(QLabel("Lookup tables for table(name, x) in expressions: a [name] line, then one x,y pair per line with x increasing. Values between rows are interpolated; outside the range is an error."))  # help
+        self.lookup = QPlainTextEdit()  # text
+        self.lookup.setPlainText(dt.tables_to_text(eqs.tables))  # current tables
+        self.lookup.textChanged.connect(lambda: self._refresh_values())  # live check
+        v.addWidget(self.lookup)  # editor
+        self.tabs.addTab(page, "Lookup tables")  # tab
         # design table
         page = QWidget()  # tab
         v = QVBoxLayout(page)  # stacked
@@ -107,6 +133,17 @@ class EquationsDialog(QDialog):  # three tabs: variables, links, design table
             if not name:  # empty row
                 continue  # skip
             out.variables.append(eq.Variable(name, (self.vars.item(r, 1).text() if self.vars.item(r, 1) else "0").strip() or "0", self.vars.item(r, 3).text() if self.vars.item(r, 3) else ""))  # record
+        for r in range(self.rules.rowCount()):  # each suppress rule
+            f = self.rules.cellWidget(r, 0).currentText().strip() if self.rules.cellWidget(r, 0) is not None else ""  # feature
+            ex = (self.rules.item(r, 1).text() if self.rules.item(r, 1) else "").strip()  # condition
+            if f and ex:  # complete
+                out.suppress_when.append(eq.SuppressRule(f, ex))  # record
+        try:  # tables from the text box
+            out.tables = dt.parse_tables_text(self.lookup.toPlainText()) if hasattr(self, "lookup") else []  # lookup tables
+            self._lookup_err = ""  # fine
+        except eq.EquationError as exc:  # a table is wrong: the check reports it
+            self._lookup_err = str(exc)  # message
+            out.tables = []  # none
         for r in range(self.links.rowCount()):  # each link
             f, p = self._combo_text(r, 0), self._combo_text(r, 1)  # feature and parameter
             ex = (self.links.item(r, 2).text() if self.links.item(r, 2) else "").strip()  # expression
@@ -120,16 +157,18 @@ class EquationsDialog(QDialog):  # three tabs: variables, links, design table
         s = self.variable_set()  # as typed
         self.vars.blockSignals(True)  # do not loop
         try:  # evaluate
+            if getattr(self, "_lookup_err", ""):  # the table text is wrong
+                raise eq.EquationError(self._lookup_err)  # report it
             s.check()  # names, syntax, cycles
-            vals = s.values()  # values
+            vals, dims = s.values(), s.dims()  # values and units
             err = ""  # none
         except eq.EquationError as exc:  # explain
-            vals, err = {}, str(exc)  # message
+            vals, dims, err = {}, {}, str(exc)  # message
         for r in range(self.vars.rowCount()):  # each row
             name = (self.vars.item(r, 0).text() if self.vars.item(r, 0) else "").strip()  # name
             cell = self.vars.item(r, 2)  # value cell
             if cell is not None:  # exists
-                cell.setText(f"{vals[name]:g}" if name in vals else ("error" if err else ""))  # show
+                cell.setText(f"{vals[name]:g} {eq.dim_unit(dims.get(name))}".strip() if name in vals else ("error" if err else ""))  # show with its unit
         self.vars.blockSignals(False)  # back
         self.status.setText(("Error: " + err) if err else f"{len(vals)} variable(s) evaluated.")  # message
         self.status.setStyleSheet("color:#B42318;" if err else "color:#1F7A3A;")  # red or green
@@ -159,6 +198,20 @@ class EquationsDialog(QDialog):  # three tabs: variables, links, design table
         fill()  # first fill
         if param:  # existing
             pbox.setCurrentText(param)  # choose
+
+    def _rule_row(self, feature: str, expr: str) -> None:  # add one suppress rule row
+        r = self.rules.rowCount()  # index
+        self.rules.insertRow(r)  # make it
+        fbox = QComboBox()  # feature
+        fbox.addItems([f.name for f in self.features])  # choices
+        if feature:  # existing
+            fbox.setCurrentText(feature)  # choose
+        self.rules.setCellWidget(r, 0, fbox)  # put
+        self.rules.setItem(r, 1, QTableWidgetItem(expr))  # condition
+
+    def _remove_rule(self) -> None:  # delete selected rows
+        for r in sorted({i.row() for i in self.rules.selectedIndexes()}, reverse=True):  # bottom up
+            self.rules.removeRow(r)  # remove
 
     def _combo_text(self, r: int, c: int) -> str:  # text of a cell combo
         w = self.links.cellWidget(r, c)  # widget
@@ -220,7 +273,7 @@ class EquationsMixin:  # mixed into the CAD Workspace
         return True  # done
 
     def set_variable(self, name: str, expr, comment: str | None = None) -> bool:  # add or change one variable
-        new = eq.EquationSet([eq.Variable(v.name, v.expr, v.comment) for v in self.equations.variables], list(self.equations.links))  # copy
+        new = self.equations.copy()  # copy
         cur = new.find(name)  # existing
         if cur is None:  # new variable
             new.variables.append(eq.Variable(name, str(expr), comment or ""))  # add
@@ -235,15 +288,28 @@ class EquationsMixin:  # mixed into the CAD Workspace
         if users:  # in use
             self.ctx.report("Error", f"CAD: Equations: '{name}' is used by {', '.join(users)}", "cad")  # explain
             return False  # refused
-        new = eq.EquationSet([v for v in self.equations.variables if v.name != name], list(self.equations.links))  # without it
+        new = self.equations.copy()  # copy
+        new.variables = [v for v in new.variables if v.name != name]  # without it
         return self.set_equations(new)  # apply
 
     def add_link(self, feature: str, param: str, expr: str) -> bool:  # make a feature number follow an expression
-        new = eq.EquationSet(list(self.equations.variables), [ln for ln in self.equations.links if (ln.feature, ln.param) != (feature, param)] + [eq.Link(feature, param, expr)])  # replace the same target
+        new = self.equations.copy()  # copy
+        new.links = [ln for ln in new.links if (ln.feature, ln.param) != (feature, param)] + [eq.Link(feature, param, expr)]  # replace the same target
         return self.set_equations(new)  # apply
 
     def remove_link(self, feature: str, param: str) -> bool:  # make a number independent again
-        new = eq.EquationSet(list(self.equations.variables), [ln for ln in self.equations.links if (ln.feature, ln.param) != (feature, param)])  # without it
+        new = self.equations.copy()  # copy
+        new.links = [ln for ln in new.links if (ln.feature, ln.param) != (feature, param)]  # without it
+        return self.set_equations(new)  # apply
+
+    def add_suppress_rule(self, feature: str, expr: str) -> bool:  # suppress a feature while a condition on the variables is true
+        new = self.equations.copy()  # copy
+        new.suppress_when = [r for r in new.suppress_when if r.feature != feature] + [eq.SuppressRule(feature, expr)]  # one rule per feature
+        return self.set_equations(new)  # apply
+
+    def remove_suppress_rule(self, feature: str) -> bool:  # the feature is no longer suppressed by a condition
+        new = self.equations.copy()  # copy
+        new.suppress_when = [r for r in new.suppress_when if r.feature != feature]  # without it
         return self.set_equations(new)  # apply
 
     def import_design_table(self, text: str) -> bool:  # create or update configurations from CSV text; nothing changes when a row is wrong
@@ -267,7 +333,7 @@ class EquationsMixin:  # mixed into the CAD Workspace
         return True  # done
 
     def equations_tool(self) -> bool:  # ribbon: Equations and design table dialog
-        eqs = eq.EquationSet([eq.Variable(v.name, v.expr, v.comment) for v in self.equations.variables], list(self.equations.links))  # copy to edit
+        eqs = self.equations.copy()  # copy to edit
         dlg = EquationsDialog(eqs, self.features, self.configset, self)  # dialog
         if not dlg.exec():  # cancelled
             return False  # nothing changed

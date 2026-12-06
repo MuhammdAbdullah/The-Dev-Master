@@ -519,6 +519,10 @@ class EquationSet:  # all variables and links of the part
     tables: list[LookupTable] = field(default_factory=list)  # lookup tables for table(name, x)
     suppress_when: list[SuppressRule] = field(default_factory=list)  # conditions that suppress features
 
+    def copy(self) -> "EquationSet":  # an independent copy of everything
+        return EquationSet([Variable(v.name, v.expr, v.comment) for v in self.variables], [Link(ln.feature, ln.param, ln.expr) for ln in self.links],
+                           [LookupTable(t.name, list(t.xs), list(t.ys)) for t in self.tables], [SuppressRule(r.feature, r.expr) for r in self.suppress_when])  # records
+
     def find(self, name: str) -> Variable | None:  # variable by name
         return next((v for v in self.variables if v.name == name), None)  # match
 

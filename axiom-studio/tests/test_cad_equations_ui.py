@@ -96,10 +96,10 @@ def test_rebuild_errors_list_names_feature_and_keeps_part_before_it(page):  # br
     assert not page._rebuild_part()
     assert [(i, n) for i, n, _r in page.build_errors] == [(1, bad.name)]
     assert "greater than zero" in page.build_errors[0][2]
-    assert page.build_not_built == [after.name]
-    assert vol(page) == pytest.approx(40 * 30 * 10, rel=1e-9)  # the plate before the failing hole
+    assert page.build_not_built == []  # the later hole does not use the failed one, so it is still built
+    assert vol(page) == pytest.approx(40 * 30 * 10 - math.pi * 1.0 * 10, rel=1e-9)  # the plate with the later 2 mm hole (r = 1, through 10 mm)
     lst = page.rebuild_errors_list
-    assert lst.count() == 2 and lst.item(0).text().startswith(f"Error in {bad.name}") and "Not built" in lst.item(1).text()
+    assert lst.count() == 1 and lst.item(0).text().startswith(f"Error in {bad.name}")
     assert page.rebuild_errors_title.text().startswith("Rebuild errors (1)")
     assert not page.rebuild_errors_box.isHidden()
     row = page.go_to_feature(lst.item(0).data(Qt.UserRole))  # click: go to feature

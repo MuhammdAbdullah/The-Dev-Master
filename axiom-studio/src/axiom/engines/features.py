@@ -519,27 +519,49 @@ def _face_at(shape, which: str):  # the planar face that is highest ('top') or l
 
 # ---- the rebuild --------------------------------------------------------------------
 @dataclass  # plain record
-class BuildReport:  # result of a rebuild that does not stop at the first problem
-    shape: object = None  # the part built from every feature before the first failure (None when the first one fails)
+class BuildReport:  # result of a rebuild that continues past a failing feature when later features do not depend on it
+    shape: object = None  # the part built from every feature that built (None when none did)
     names: object = None  # NameMap of that shape
-    errors: list = field(default_factory=list)  # (feature index, feature name, reason)
-    not_built: list = field(default_factory=list)  # names of features after the failing one that were not tried
+    errors: list = field(default_factory=list)  # (feature index, feature name, reason) of every feature that failed on its own
+    not_built: list = field(default_factory=list)  # names of features that were not tried because they depend on a failed feature
+    skipped: list = field(default_factory=list)  # (feature index, feature name, name of the failed feature it depends on)
 
     @property
     def ok(self) -> bool:  # everything built
         return not self.errors
 
 
-def build_report(features: list[Feature]) -> BuildReport:  # rebuild from the top; stop at the first failing feature but keep the shape built so far
+def _refers_to(value, name: str) -> bool:  # a feature parameter (any nesting) names another feature: as its source, in a picked face or edge name, or as a sketch plane
+    import re  # whole-name match
+    pat = re.compile(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])")  # "Extrude 1" but not "Extrude 10"
+    if isinstance(value, str):  # text
+        return bool(pat.search(value))  # found
+    if isinstance(value, dict):  # mapping
+        return any(_refers_to(v, name) for v in value.values())  # inside
+    if isinstance(value, (list, tuple)):  # sequence
+        return any(_refers_to(v, name) for v in value)  # inside
+    return False  # numbers and the like
+
+
+def build_report(features: list[Feature]) -> BuildReport:  # rebuild from the top; a failing feature is listed and the rebuild goes on with every later feature that does not refer to it (by source, picked name or plane) and still has a body to work on
     from .topo_names import NameMap  # persistent names
     rep = BuildReport(names=NameMap())  # result
     prev = (getattr(_CTX, "names", None), getattr(_CTX, "feature", None), getattr(_CTX, "suffix", ""))  # allow nesting
     _CTX.names, _CTX.suffix = rep.names, ""  # start tracking
     shape = None  # body so far
     tools: dict[str, tuple[str, object]] = {}  # name -> (mode, tool solid) for patterns and mirror
+    dead: list[str] = []  # features that failed or were skipped: later features that refer to them cannot be built
     try:  # always restore the context
         for idx, ft in enumerate(features):  # in order
             if ft.suppressed:  # skipped
+                continue  # next
+            because = next((d for d in dead if _refers_to(ft.p, d)), None)  # a failed feature it uses
+            if because is None and shape is None and dead:  # the base body failed: nothing to build on
+                because = dead[0]  # the base
+            if because is not None:  # cannot be built
+                rep.skipped.append((idx, ft.name, because))  # record
+                rep.not_built.append(ft.name)  # list
+                dead.append(ft.name)  # features that use this one are skipped too
                 continue  # next
             _CTX.feature = ft.name  # for names
             try:  # wrap errors with the feature name
@@ -548,13 +570,13 @@ def build_report(features: list[Feature]) -> BuildReport:  # rebuild from the to
                     raise FeatureError("the result is empty")  # clear error
                 rep.names.finish(new, ft.name)  # forget the gone, name the new
                 shape = new  # accepted
+                continue  # next
             except FeatureError as exc:  # our own clear error
                 rep.errors.append((idx, ft.name, str(exc)))  # record
             except Exception as exc:  # OpenCASCADE failure
                 rep.errors.append((idx, ft.name, f"the CAD kernel could not build this feature ({type(exc).__name__}: {exc})"))  # record
-            if rep.errors:  # stop here, keep what was built
-                rep.not_built = [f.name for f in features[idx + 1:] if not f.suppressed]  # the rest
-                break  # stop
+            tools.pop(ft.name, None)  # a failed feature leaves no tool for patterns
+            dead.append(ft.name)  # later features that use it are skipped
     finally:  # restore
         _CTX.names, _CTX.feature, _CTX.suffix = prev  # back
     rep.shape = shape  # partial or full
@@ -568,7 +590,7 @@ def build_report(features: list[Feature]) -> BuildReport:  # rebuild from the to
 def build_tracked(features: list[Feature]):  # (final shape, NameMap); raises FeatureError at the first failing feature
     rep = build_report(features)  # build
     if rep.errors:  # failed
-        _i, name, msg = rep.errors[0]  # first problem
+        _i, name, msg = rep.errors[0]  # first problem (the others are in the report)
         raise FeatureError(f"{name}: {msg}" if name else msg)  # same text as before
     return rep.shape, rep.names  # result
 
