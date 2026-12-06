@@ -1,0 +1,141 @@
+"""Weldments, Mold tools and Direct editing tabs inside the CAD workspace (headless, offscreen Qt): ribbon wiring, workflows, saved files, BOM rows."""  # module purpose
+
+import json  # saved files
+import math  # hand calculations
+
+import pytest  # fixtures
+
+pytest.importorskip("OCP")  # the kernel is optional
+
+from axiom.engines import features as ftr  # volumes
+from axiom.engines import weldments as wdm  # cut list
+from axiom.engines.picking import Pick  # picks
+from tests.test_cad_features_ui import page, plate  # noqa: F401  shared fixture: a CAD page with a 40 x 30 sketch (Sketch 1) and a disc (Sketch 2)
+
+
+def pick_faces(page, *descs):  # select faces of the part by (type, normal) in the way the 3D view would
+    topo = page._topos["part"]
+    chosen = []
+    for want in descs:
+        i = next(f.index for f in topo.faces if f.type == want[0] and (want[1] is None or (f.normal and sum(a * b for a, b in zip(f.normal, want[1])) > 0.99)))
+        chosen.append(Pick("part", "face", i))
+    page.view.selection = chosen
+
+
+def test_ribbon_tabs_are_wired_not_planned(page):
+    for name in ("Structural member", "Trim/extend", "End cap", "Gusset", "Fillet bead", "Cut list", "Draft analysis", "Parting line", "Shut-off surfaces", "Parting surface", "Tooling split", "Scale",
+                 "Move face", "Offset face", "Delete face", "Replace face", "Split", "Combine"):
+        assert page.tool_buttons[name].isEnabled(), name
+
+
+# ---- weldments ---------------------------------------------------------------------
+def test_weldment_workflow_cut_list_bom_and_reload(page):
+    from axiom.engines.sketch import Sketch
+    frame = Sketch(name="Frame")
+    frame.add("rect", 0, 0, 600, 400)
+    page.sketches.append(frame)
+    assert page.add_wd_members("SHS 40x40x3", "Frame")  # four mitred sides
+    assert len(page.weldment.members) == 4 and len([j for j in page.wd_built.joints if j.kind == "mitre"]) == 4
+    assert page.add_wd_members("RHS 60x40x3", None, [(100, 100, 0), (100, 100, 300)])  # a post on a 3D path
+    assert page.add_wd_cap("Member5", 1, 5.0) and page.add_wd_weld("Member5", "Member1", 4.0, None)
+    assert not page.add_wd_members("SHS 40x40x3", "nonexistent")  # refused
+    assert not page.add_wd_members("NOPE 1", "Frame") and "Unknown profile" in page.reports[-1][1]
+    rows = wdm.cut_list(page.weldment, page.wd_built)
+    shs = [r for r in rows if r.profile.startswith("SHS")]
+    assert sorted((r.length, r.quantity) for r in shs) == [(440.0, 2), (640.0, 2)]  # centre-line 400 / 600 plus 40 mm for the long points
+    assert shs[0].mass_each == pytest.approx(444 * (600 if shs[0].length > 600 else 400) * 7850e-9, rel=1e-6)
+    csv = page.ctx.project.path("cad/cut_list.csv").read_text()
+    assert "SHS 40x40x3" in csv and "Fillet welds (1)" in csv
+    assert page.wd_cut_list()
+    saved = json.loads(page.ctx.project.path("cad/weldment.json").read_text())
+    assert len(saved["members"]) == 5 and len(saved["caps"]) == 1 and len(saved["welds"]) == 1
+    page._init_weldments()  # a new session
+    assert len(page.weldment.members) == 5 and page.wd_built is not None
+    top = page.tree.topLevelItem(0)
+    texts = [top.child(i).text(0) for i in range(top.childCount())]
+    assert any(t.startswith("Weldment (5 members") for t in texts)
+    from axiom.engines import drawing_bom
+    bom = wdm.bom_rows_from_file(page.ctx.project.path("cad/weldment.json"), 3)
+    assert bom and bom[0].item == 3 and sum(r.quantity for r in bom) == 5 and isinstance(bom[0], drawing_bom.BomRow)
+
+
+def test_trim_extend_and_gusset_through_the_page(page):
+    assert page.add_wd_members("SHS 40x40x3", None, [(0, 0, 0), (500, 0, 0)])
+    assert page.add_wd_members("SHS 40x40x3", None, [(0, 0, 0), (0, 500, 0)])
+    assert page.add_wd_gusset("Member1", "Member2", 100, 100, 6)
+    assert ftr.volume(page.wd_built.gussets[0][1]) == pytest.approx(0.5 * 100 * 100 * 6, rel=1e-9)
+    assert page.add_wd_members("SHS 40x40x3", None, [(300, -200, 0), (300, -50, 0)])
+    assert page.trim_extend_wd("Member3", 1, "Member1")
+    assert page.weldment.member("Member3").p1 == pytest.approx((300, 0, 0))
+    assert not page.trim_extend_wd("Member3", 1, "Member3") and "parallel" in page.reports[-1][1]  # a member cannot reach itself
+    assert not page.add_wd_gusset("Member1", "Member3", 50, 50, 5) and "do not meet at an end" in page.reports[-1][1]
+
+
+# ---- mold tools ---------------------------------------------------------------------
+def test_mold_tools_on_the_plate(page):
+    plate(page, 10.0)  # 40 x 30 x 10
+    rows = page.run_draft_analysis((0, 0, 1), 1.0)
+    assert sum(r.status == "insufficient" for r in rows) == 4 and sum(r.status == "cavity" for r in rows) == 1
+    assert len(page.mold_overlay) == 6 and page.view.bodies  # coloured faces are drawn
+    assert page.mold_draft_analysis() is True and not page.mold_overlay  # second click clears
+    pl = page.find_parting_line((0, 0, 1))
+    assert pl.length == pytest.approx(140.0) and pl.height == pytest.approx(10.0)
+    area = page.make_parting_surface((0, 0, 1), 5.0, 10.0)
+    assert area == pytest.approx(60 * 50 - 40 * 30)
+    sp = page.make_tooling_split((0, 0, 1), 5.0, 10.0)
+    assert sp.balance_error < 1e-9 and sp.part_volume == pytest.approx(12000.0, rel=1e-9)
+    assert page.ctx.project.path("cad/mold_core.step").exists() and page.ctx.project.path("cad/mold_cavity.step").exists()
+    assert page.set_mold_shrinkage(0.01, "ABS")
+    sp2 = page.make_tooling_split((0, 0, 1), 5.0, 10.0)
+    assert sp2.part_volume == pytest.approx(12000.0 * 1.01 ** 3, rel=1e-9)
+    assert json.loads(page.ctx.project.path("cad/mold.json").read_text())["shrink"] == 0.01
+    assert page.find_shut_offs((0, 0, 1)) == []  # no holes
+    assert page.make_tooling_split((0, 0, 1), 500.0) is None and "outside the block" in page.reports[-1][1]
+
+
+def test_mold_tools_need_a_part(page):
+    assert page.run_draft_analysis((0, 0, 1)) is None and "build a part first" in page.reports[-1][1]
+
+
+# ---- direct editing -----------------------------------------------------------------
+def test_direct_move_face_is_a_history_feature_and_rebuilds(page):
+    plate(page, 10.0)
+    base = ftr.volume(page.part_shape)
+    pick_faces(page, ("plane", (0, 0, 1)))
+    page._ask_form = lambda title, fields, note="": {"distance": 4.0}
+    assert page.de_move_face()
+    assert ftr.volume(page.part_shape) == pytest.approx(base + 1200 * 4.0, rel=1e-6)
+    assert page.features[-1].kind == "direct" and page.features[-1].name == "Move face 1"
+    assert ftr.volume(ftr.build(ftr.load_features(page._part_file()))) == pytest.approx(base + 4800, rel=1e-6)  # saved and rebuilt
+    page.edit_feature(len(page.features) - 1)  # double-click: new distance from the form
+    page._ask_form = lambda title, fields, note="": {"distance": -3.0}
+    assert page.edit_direct_feature(len(page.features) - 1)
+    assert ftr.volume(page.part_shape) == pytest.approx(base - 1200 * 3.0, rel=1e-6)
+
+
+def test_direct_offset_delete_replace_and_split(page):
+    plate(page, 10.0)
+    page._ask_form = lambda title, fields, note="": {"distance": 2.0}
+    pick_faces(page, ("plane", (1, 0, 0)))
+    assert page.de_offset_face() and ftr.volume(page.part_shape) == pytest.approx(42 * 30 * 10, rel=1e-6)
+    pick_faces(page, ("plane", (0, 0, 1)))
+    assert not page.de_replace_face() and "click 2 faces" in page.reports[-1][1]  # needs two picks
+    page._ask_form = lambda title, fields, note="": {"axis": "z", "at": 4.0, "keep": "below"}
+    assert page.de_split()
+    assert ftr.volume(page.part_shape) == pytest.approx(42 * 30 * 4, rel=1e-6)
+    page.view.selection = []
+    assert not page.de_delete_face() and "click a face" in page.reports[-1][1]
+
+
+def test_combine_with_sheet_metal_body(page):
+    plate(page, 10.0)
+    assert not page.de_combine() and "second solid body" in page.reports[-1][1]  # nothing to combine with
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    page.sm_shape = BRepPrimAPI_MakeBox(gp_Pnt(0, -15, 0), 30, 30, 10).Shape()  # overlaps the right half of the plate: 20 x 30 x 10
+    assert page.combine_bodies("intersect", "sheet metal")
+    assert ftr.volume(page.combined_shape) == pytest.approx(20 * 30 * 10, rel=1e-9)
+    assert page.combine_bodies("union", "sheet metal")
+    assert ftr.volume(page.combined_shape) == pytest.approx(12000 + 9000 - 6000, rel=1e-9)
+    assert page.ctx.project.path("cad/combined.step").exists()
+    assert not page.combine_bodies("union", "nothing")

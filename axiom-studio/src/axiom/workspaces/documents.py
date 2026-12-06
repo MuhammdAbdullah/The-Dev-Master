@@ -178,10 +178,12 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
 
     def _bom_sheet(self):  # BOM table of the CAD assembly with fasteners grouped by designation
         comps = self._assembly_components()  # components
-        if not comps:  # nothing
+        from ..engines import drawing_bom, weldments  # BOM grouping, weldment cut list
+        rows = drawing_bom.assembly_bom(comps) if comps else []  # assembly lines
+        rows += weldments.bom_rows_from_file(self.ctx.project.path("cad/weldment.json"), len(rows) + 1)  # one line per weldment cut length
+        if not rows:  # nothing
             return None  # no sheet
-        from ..engines import drawing_bom  # BOM grouping
-        return drawing_bom.bom_sheet(self.ctx.project.model.name, "assembly", drawing_bom.assembly_bom(comps))  # sheet
+        return drawing_bom.bom_sheet(self.ctx.project.model.name, "assembly", rows)  # sheet
 
     def _cad_part_shape(self):  # the CAD workspace's feature part as an OpenCASCADE shape, or None
         path = self.ctx.project.path("cad/part.step")  # exported by Mechanical CAD

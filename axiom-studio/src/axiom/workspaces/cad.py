@@ -22,6 +22,9 @@ from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components,
 from .cad_drawings import DrawingMixin  # drawing options: sections, details, GD&T, sheet formats
 from .cad_appearance import AppearanceMixin  # colours per part and component
 from .cad_sheetmetal import SheetMetalMixin  # sheet metal: flanges, hems, flat pattern
+from .cad_weldments import WeldmentsMixin  # weldments: members, trims, cut list
+from .cad_mold import MoldMixin  # mold tools: draft, parting line, tooling split
+from .cad_directedit import DirectEditMixin  # direct editing: move, delete, replace face, split, combine
 from .cad_configurations import ConfigurationsMixin  # variants of the part
 from ..engines import configurations as cfgs  # variant maths
 from .cad_history_ui import HistoryMixin  # version history
@@ -61,10 +64,10 @@ RIBBON = {  # command tabs in the familiar order
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
                 ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
     "Sheet metal": [("Base flange", "extrude", "sm_base_flange", ""), ("Edge flange", "plane", "sm_edge_flange", ""), ("Hem", "fillet", "sm_hem", ""), ("Jog", "chamfer", None, "Two opposite bends that offset a flange"), ("Sketched bend", "sketch", None, "Bend along a sketched line"), ("Flatten", "plane", "sm_flatten", "Flat pattern and DXF"), ("Corner relief", "cut", "sm_corner_relief", "")],  # sheet metal
-    "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
+    "Weldments": [("Structural member", "pattern", "wd_structural_member", ""), ("Trim/extend", "trim", "wd_trim_extend", ""), ("End cap", "rect", "wd_end_cap", ""), ("Gusset", "rib", "wd_gusset", ""), ("Fillet bead", "fillet", "wd_fillet_bead", ""), ("Cut list", "params", "wd_cut_list", "")],  # frames
     "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
-    "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
-    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
+    "Mold tools": [("Draft analysis", "draft", "mold_draft_analysis", ""), ("Parting line", "line", "mold_parting_line", ""), ("Shut-off surfaces", "plane", "mold_shut_off", ""), ("Parting surface", "plane", "mold_parting_surface", ""), ("Tooling split", "cut", "mold_tooling_split", ""), ("Scale", "dimension", "mold_scale", "")],  # molds
+    "Direct editing": [("Move face", "extrude", "de_move_face", ""), ("Offset face", "offset", "de_offset_face", ""), ("Delete face", "cut", "de_delete_face", ""), ("Replace face", "plane", "de_replace_face", ""), ("Split", "section", "de_split", ""), ("Combine", "mate", "de_combine", "")],  # direct edits
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
@@ -77,7 +80,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, WeldmentsMixin, MoldMixin, DirectEditMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -120,6 +123,9 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self._init_configurations()  # saved variants
         self._init_assembly()  # saved components and mates
         self._init_sheetmetal()  # saved sheet metal part
+        self._init_weldments()  # saved weldment
+        self._init_mold()  # saved mold settings
+        self._init_direct()  # saved combined body
         self._init_picking_ui()  # click-to-select faces and edges, hidden bodies
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
@@ -758,6 +764,8 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
 
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
+        if f.kind == "direct":  # direct edits have their own small form
+            return self.edit_direct_feature(index)  # edit
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
         dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
         return dlg.exec() and self.update_feature(index, dlg.values())  # apply
@@ -859,6 +867,9 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             else:  # section: display only, not pickable
                 self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part")  # grey body unless coloured
         self._draw_sheetmetal()  # sheet metal body
+        self._draw_weldment()  # weldment members
+        self._draw_mold()  # draft colours, core and cavity
+        self._draw_direct()  # combined body
         self._prune_picks()  # picks on bodies that are gone
 
     def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
@@ -1020,6 +1031,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
                 QTreeWidgetItem(item, [kid])  # child row
         self._add_assembly_rows(root)  # components and mates
         self._add_sheetmetal_rows(root)  # sheet metal part
+        self._add_weldment_rows(root)  # weldment
         for text, kids, index in feat_rows:  # feature history rows (right-click: suppress, delete)
             item = QTreeWidgetItem(root, [text])  # row
             item.setData(0, Qt.UserRole, index)  # which feature

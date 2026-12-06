@@ -92,14 +92,14 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## Specialist tools
 
 - [~] **Sheet metal**: Base flange from a sketch (circles become holes), edge flange and hem (front, back, left, right or edge N; up or down; any angle, inside radius), corner relief, bend allowance BA = angle x (R + K x T), flat pattern with flat area and DXF export (saved in cad/sheetmetal.json). Checks: flange under 2 x thickness, radius under the material minimum, K outside 0 to 1. Typical K and radius values only, verify with your shop. Jog, sketched bend, mouse-picked edges, forming tools and springback are planned.
-- [ ] **Weldments and structural members**: 
+- [~] **Weldments and structural members**: Library of 65 sections (square and rectangular tube, angle, channel UPN, I-beam IPE/HEA, flat bar, round tube; sharp-cornered so 1 to 4 % light), members along sketch lines or a typed 3D path (roll, axis position), mitre corners and butt/tee trims against the other member, trim/extend to another member axis, end caps, triangular gussets, fillet welds as annotations (0.5 s^2 L weld metal), cut list with long-point lengths, cut angles, quantity, length and mass as CSV (cad/cut_list.csv) and as rows in the BOM. Saved in cad/weldment.json. Not built: 3D weld bead drawn from the joint, coped tube ends, bent members, corner treatments for 3+ members, weld strength.
 - [ ] **Surfaces**: 
-- [ ] **Mold tools**: 
-- [ ] **Direct editing (move face, delete face)**: 
+- [~] **Mold tools**: Draft analysis against a pull direction (angle per face, coloured in the view, undercuts with a neutral plane), parting line for a pull direction, flat shut-off patches over through holes, planar parting surface, tooling split into core and cavity blocks (core + cavity + part = block checked), shrinkage scaling with typical values per resin. Planar parting only; no hidden-undercut (visibility) test, no slides, cooling, ejectors or gates; faces that change draft sign inside need the plane through their equator.
+- [~] **Direct editing (move face, delete face)**: Move face (flat), offset face (also resizes holes and bosses), delete face with heal, replace face by the plane of another face, split by a plane, and combine, subtract or intersect with another body, from faces clicked in the 3D view; the edits are history features and rebuild. Kernel offsets can fail when a face runs into another feature (the edit is then refused). No drag handles, no tangent-chain selection, combine result is a separate body.
 
 ## Files
 
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 43 partly, 7 planned.
+Totals: 17 work, 46 partly, 4 planned.
