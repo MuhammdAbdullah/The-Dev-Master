@@ -172,7 +172,7 @@ jobs:
           python -X faulthandler -m pytest -q -rs packaging/tests
           "pytest exit code: $LASTEXITCODE"
           exit $LASTEXITCODE
-      # Start every bundled Windows engine on this real Windows machine (WSL 2 cannot run on hosted runners)
+      # Start every bundled Windows engine on this real Windows machine (before installing, so WSL engines are checked later, after the silent install imports them)
       - name: Engine self-check (bundled engines)
         # Inside the app folder
         working-directory: axiom-studio
@@ -225,7 +225,7 @@ jobs:
           if ($p.ExitCode) { Get-Content -Tail 40 "$env:AXB\install.log"; exit 1 }
           $bytes = (Get-ChildItem -Recurse -File $dir | Measure-Object Length -Sum).Sum
           "INSTALLED SIZE: {0:N1} GB" -f ($bytes / 1GB) | Tee-Object "$env:AXB\sizes.txt"
-          $c = Start-Process -Wait -PassThru -FilePath "$dir\Axiom Engine Setup.exe" -ArgumentList "--self-check", "$env:AXB\installed-check.json", "--no-wsl"
+          $c = Start-Process -Wait -PassThru -FilePath "$dir\Axiom Engine Setup.exe" -ArgumentList "--self-check", "$env:AXB\installed-check.json"
           Get-Content "$env:AXB\installed-check.txt"
           if ($c.ExitCode) { "installed engine check failed"; exit 1 }
           Get-Content "$env:LOCALAPPDATA\Axiom Studio\engine-check.txt" -ErrorAction SilentlyContinue
