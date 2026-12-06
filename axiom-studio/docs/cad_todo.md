@@ -54,7 +54,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Exploded view**: Exploded drawing with an explode slider; no step-by-step explode editor yet.
 - [~] **Interference and clearance check**: Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.
 - [~] **Fasteners library (screws, nuts, standoffs)**: Socket head cap screws (ISO 4762), hex nuts (ISO 4032), plain washers (ISO 7089) and hex standoffs, M2 to M12, built from the standard tables and inserted as assembly components (mates, interference and clearance work on them). No threads, no automatic placement into holes. They are counted in the assembly BOM (Documents and manufacturing).
-- [ ] **Motion study timeline**: Robot motion runs in the Robotics workspace (Gazebo).
+- [~] **Motion study timeline**: Keyframes for component position and angles (Key here), linear or eased interpolation, play and scrub slider under the viewport, interference check on every frame with a result table, PNG export of the frames, and a robot joint trajectory (URDF joints, forward kinematics) previewed on components named after the links. Kinematic only: no forces or contact, mates are not re-solved, angles are interpolated as plain numbers, clashes between frames can be missed.
 
 ## Drawing
 
@@ -72,6 +72,11 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Measure distances and angles**: Smallest distance between two components, with the closest points; or pick two faces or edges in the 3D view for the smallest distance, the distance between the click points and the angle (two flat faces: between outward normals and interior angle; two straight edges: acute angle). No vertex snapping, radius or diameter readout, or persistent measurement annotations yet.
 - [~] **Interference detection**: Same check as in Assembly: overlap volume per pair, reported in the Problems tab.
 - [ ] **Curvature display**: 
+- [~] **Section properties**: Area, centroid, second moments, product, principal moments and angle, polar moment and radii of gyration of the planar cut at x, y or z = value, exact from OpenCASCADE. Geometry only; no stress.
+- [~] **Thickness analysis**: Wall thickness by ray casting from every display triangle, coloured in bands, minimum and its place. An estimate: over-reads at wedges, depends on the mesh fineness.
+- [~] **Draft and undercut analysis**: For one pull direction: angle of every face to the pull, faces that need draft, faces that straddle the parting plane, and undercuts by a straight-line blocking test; coloured. No parting-line search, no slides.
+- [~] **Mass table and centre-of-mass marker**: Volume, mass and centre of every body in the assembly (or the part) and the combined centre with a marker in the viewport. One density for all bodies unless given per body.
+- [~] **Check model**: OpenCASCADE validity check, self-intersection test, edges and faces below a size, open edges, negative volume; findings go to the Problems tab. No repair.
 
 ## Side panels
 
@@ -80,12 +85,12 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Design library**: The fastener library only. Saved personal parts and templates are planned.
 - [~] **Appearances**: A colour for the chassis, the feature part and each component: material presets or any colour, saved with the project, listed in the Display tab. Colour only: no textures, shine, transparency or decals; not per face.
 - [x] **Custom properties**: Name/value pairs (Part number, Vendor, Description, Cost and your own) for the part, chassis and each component, saved in cad/properties.json. They appear in the Documents BOM (Mechanical lines) and the part number is used on the CAD part drawing. Text only: no cost roll-up, no property-driven drawing notes.
-- [ ] **Simulation advisor**: 
+- [~] **Simulation advisor**: Guesses supports and loads from the shape (slender bar: fixed end and tip load; parallel holes: bolts and self weight; flat base: fixed bottom, load on top) or from two clicked faces, takes the material from the part, suggests an element size from the wall thickness and small holes with a memory estimate, and writes a pre-filled static study linked to the exported STEP. Verified against P L^3 / (3 E I) with Gmsh and CalculiX on the real STEP. Rule-based guesses and a 100 N placeholder load: review every one.
 
 ## Axiom links
 
 - [x] **Send mass properties to the robot (URDF link)**: Updates base_link mass, inertia and mesh.
-- [~] **Send to Analysis**: Opens Analysis; studies run on simple shapes, not this part yet.
+- [~] **Send to Analysis**: Exports the part as STEP and adds the advisor study (replaced, not duplicated) to Analysis; Analysis meshes it with Gmsh and solves with CalculiX. Static studies only; no hand-check column for STEP parts yet.
 - [x] **Send to Documents (drawings, BOM)**: Opens the drawing sheets.
 - [~] **PCB enclosure fit**: Checks mounting holes against the board outline.
 
@@ -102,4 +107,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 43 partly, 7 planned.
+Totals: 17 work, 50 partly, 5 planned.

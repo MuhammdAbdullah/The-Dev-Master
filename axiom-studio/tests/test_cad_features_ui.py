@@ -46,7 +46,7 @@ def volume(page):  # volume of the current part
 def test_ribbon_feature_tools_are_enabled_and_the_rest_stay_planned(page):  # no silent gaps
     for name in ("Extrude", "Extruded cut", "Revolve", "Revolved cut", "Hole", "Fillet", "Chamfer", "Linear pattern", "Circular pattern", "Mirror", "Shell", "Sweep", "Loft", "Rib", "Draft", "Reference plane", "Reference axis", "Reference point", "Sketch on plane"):  # built
         assert page.tool_buttons[name].isEnabled(), name  # works
-    for name in ("Motion study",):  # not built
+    for name in ("Curvature",):  # not built
         assert not page.tool_buttons[name].isEnabled() and "Planned" in page.tool_buttons[name].text(), name  # tagged
 
 
@@ -271,7 +271,7 @@ def two_plates(page, mate_gap=0.0):  # a plate part inserted twice, the second m
 def test_assembly_ribbon_tools_work_and_the_rest_stay_planned(page):  # honest ribbon
     for name in ("Insert component", "Mate", "Interference", "Measure", "Fasteners"):  # built
         assert page.tool_buttons[name].isEnabled(), name  # works
-    for name in ("Explode editor", "Motion study"):  # not built
+    for name in ("Explode editor",):  # not built
         assert not page.tool_buttons[name].isEnabled() and "Planned" in page.tool_buttons[name].text(), name  # tagged
 
 

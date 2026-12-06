@@ -18,6 +18,7 @@ from ..engines import sketch as sk  # Axiom sketches and extrude
 from ..engines import refgeom as rg  # reference planes
 from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
 from . import cad_features_ui as fui  # feature dialogs
+from .cad_analysis_tools import AnalysisToolsMixin  # simulation advisor, motion study, evaluate extras
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
 from .cad_drawings import DrawingMixin  # drawing options: sections, details, GD&T, sheet formats
 from .cad_appearance import AppearanceMixin  # colours per part and component
@@ -54,8 +55,9 @@ RIBBON = {  # command tabs in the familiar order
                ("Relations", "constraint", "tool_relation", ""),  # horizontal, vertical, coincident, equal, parallel, perpendicular, tangent, fixed
                ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", "")],  # editing tools
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
-                 ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
+                 ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", "motion_study_tool", "")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
+                 ("Section properties", "section", "section_properties_tool", ""), ("Thickness", "measure", "thickness_tool", ""), ("Draft and undercut", "draft", "draft_tool", ""), ("Mass table", "mass", "mass_table_tool", ""), ("Check model", "check", "check_model_tool", ""), ("Simulation advisor", "stress", "simulation_advisor_tool", ""), ("Clear colours", "rebuild", "clear_analysis_display", ""),  # analysis extras
                  ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
@@ -77,7 +79,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(AnalysisToolsMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -119,6 +121,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self._init_properties()  # saved custom properties
         self._init_configurations()  # saved variants
         self._init_assembly()  # saved components and mates
+        self._init_analysis_tools()  # saved motion timeline
         self._init_sheetmetal()  # saved sheet metal part
         self._init_picking_ui()  # click-to-select faces and edges, hidden bodies
         self.interference_result: list = []  # last interference check
@@ -955,7 +958,9 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
     def open_drawings(self) -> None:  # drawings live in Documents and manufacturing
         self.ctx.open_in.emit("docs")  # switch workspace
 
-    def open_analysis(self) -> None:  # stress studies live in Analysis
+    def open_analysis(self) -> None:  # stress studies live in Analysis; a modelled part is sent along as a pre-filled study
+        if self.part_shape is not None:  # something to analyse
+            self.advise_simulation(open_analysis=False, quiet=True)  # write the study (replaces the earlier one)
         self.ctx.open_in.emit("analysis")  # switch workspace
 
     def export_files(self) -> None:  # STEP and STL are written on every rebuild
