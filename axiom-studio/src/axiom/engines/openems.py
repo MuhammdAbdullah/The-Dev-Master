@@ -69,14 +69,22 @@ fdtd.SetCSX(csx)  # attach it
 mesh = csx.GetGrid()  # FDTD grid
 mesh.SetDeltaUnit(unit)  # grid in mm
 res = C0 / (FMAX * np.sqrt(ER)) / unit / {m.cells_per_wavelength}  # cell size from cells per wavelength
+res = min(res, L / 60)  # enough cells along the line for the ports and the 8-cell absorbing layers at both ends
+fine = W / 8  # eight cells across the trace so the fields at its edges are resolved
 span = 15 * W + (GAP + W if COUPLED else 0)  # model half-width
-mesh.AddLine("x", [-L / 2, L / 2])  # line ends
-mesh.AddLine("y", [-span, span, -W / 2, W / 2])  # model sides and trace edges
+mesh.AddLine("x", np.arange(-L / 2, L / 2 + res / 2, res))  # even cells along the line (ports need lines along their length)
+mesh.AddLine("y", [-span, span])  # model sides
+def trace_lines(y0, y1):  # mesh lines across one trace
+    mesh.AddLine("y", np.linspace(y0, y1, 9))  # eight cells across the trace
+    mesh.AddLine("y", [y0 - fine / 3, y0 + 2 * fine / 3, y1 - 2 * fine / 3, y1 + fine / 3])  # openEMS "third rule" at both edges (field singularity)
+trace_lines(-W / 2, W / 2)  # aggressor trace
 if COUPLED:  # pair only
-    mesh.AddLine("y", [W / 2 + GAP, 1.5 * W + GAP])  # victim trace edges
-mesh.AddLine("z", np.linspace(0, H, 5))  # cells through the substrate
+    trace_lines(W / 2 + GAP, 1.5 * W + GAP)  # victim trace
+    mesh.AddLine("y", np.linspace(W / 2, W / 2 + GAP, max(3, int(GAP / fine) + 1)))  # cells in the gap between the traces
+mesh.AddLine("z", np.linspace(0, H, 9))  # eight cells through the substrate
 mesh.AddLine("z", [H + 10 * H])  # air above the board
-mesh.SmoothMeshLines("all", res, 1.4)  # grade the grid
+mesh.SmoothMeshLines("y", res, 1.3)  # grade the grid sideways from the fine trace cells
+mesh.SmoothMeshLines("z", res, 1.3)  # grade the grid upwards into the air
 
 kappa = 2 * np.pi * FMAX / 2 * 8.854e-12 * ER * TAND  # conductivity equivalent to the loss tangent at mid band
 sub = csx.AddMaterial("substrate", epsilon=ER, kappa=kappa)  # substrate material

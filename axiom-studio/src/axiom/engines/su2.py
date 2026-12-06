@@ -47,7 +47,8 @@ def write_config(st: DuctStudy, path: Path, mesh_name: str = "duct.su2") -> Path
         "MARKER_ANALYZE= ( inlet, outlet )", "MARKER_ANALYZE_AVERAGE= AREA", "MARKER_MONITORING= ( wall )",  # monitored surfaces
         "NUM_METHOD_GRAD= GREEN_GAUSS", "CFL_NUMBER= 20", "CONV_NUM_METHOD_FLOW= FDS", "MUSCL_FLOW= YES",  # numerics
         "LINEAR_SOLVER= FGMRES", "LINEAR_SOLVER_PREC= ILU", "LINEAR_SOLVER_ITER= 10",  # linear solver
-        f"ITER= {st.iterations}", "CONV_RESIDUAL_MINVAL= -8", "CONV_FIELD= RMS_PRESSURE",  # stopping
+        f"ITER= {st.iterations}", "CONV_FIELD= SURFACE_PRESSURE_DROP",  # stop when the pressure drop settles (absolute residuals start tiny at low speed and stopped the run after 5 iterations)
+        "CONV_STARTITER= 100", "CONV_CAUCHY_ELEMS= 100", "CONV_CAUCHY_EPS= 1E-6",  # at least 100 iterations, then 100 iterations without change
         f"MESH_FILENAME= {mesh_name}", "MESH_FORMAT= SU2", "TABULAR_FORMAT= CSV",  # files
         "SCREEN_OUTPUT= (INNER_ITER, RMS_PRESSURE, RMS_VELOCITY-X)",  # console columns
         "HISTORY_OUTPUT= (ITER, RMS_RES, FLOW_COEFF)", "CONV_FILENAME= history",  # history columns
