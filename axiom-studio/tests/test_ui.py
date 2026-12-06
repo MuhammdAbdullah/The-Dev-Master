@@ -172,7 +172,7 @@ def test_cad_ribbon_marks_planned_tools_and_roadmap(window):  # unfinished CAD t
     from axiom.workspaces import cad_roadmap as rm  # roadmap data
     window.open_workspace("cad")  # Mechanical CAD
     page = window.pages["cad"]  # its page
-    assert not page.tool_buttons["Reference plane"].isEnabled() and "Planned" in page.tool_buttons["Reference plane"].text()  # planned tool tagged
+    assert not page.tool_buttons["Motion study"].isEnabled() and "Planned" in page.tool_buttons["Motion study"].text()  # planned tool tagged
     assert page.tool_buttons["Rebuild"].isEnabled()  # working tool enabled
     assert page.roadmap.topLevelItemCount() >= 5  # roadmap groups shown
     doc = Path(__file__).resolve().parents[1] / "docs" / "cad_todo.md"  # checklist file

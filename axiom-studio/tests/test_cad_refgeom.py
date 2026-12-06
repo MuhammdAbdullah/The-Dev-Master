@@ -143,3 +143,77 @@ def test_refset_roundtrip_axes_points(tmp_path):
 def test_tests_import_this_copy():
     import axiom
     assert "refplanes" in axiom.__file__
+
+
+# ---- workspace ----------------------------------------------------------------------
+from axiom.core.project import Project  # noqa: E402
+from axiom.core.settings import ApiKeyStore, Settings  # noqa: E402
+from axiom.ui.context import AppContext  # noqa: E402
+from axiom.ui.main_window import MainWindow  # noqa: E402
+
+
+@pytest.fixture
+def page(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("AXIOM_SETTINGS_DIR", str(tmp_path / "settings"))
+    ctx = AppContext(Project.create(tmp_path / "proj", "Test project"), Settings(), ApiKeyStore(use_keyring=False))
+    win = MainWindow(ctx)
+    win.confirm_close = False
+    qtbot.addWidget(win)
+    win.open_workspace("cad")
+    p = win.pages["cad"]
+    p.reports = []
+    p.ctx.report = lambda level, msg, ws="": p.reports.append((level, msg))
+    return p
+
+
+def tree_texts(page):
+    out = []
+    root = page.tree.topLevelItem(0)
+    for i in range(root.childCount()):
+        out.append(root.child(i).text(0))
+    return out
+
+
+def test_workspace_plane_sketch_extrude_and_persistence(page):
+    assert page.add_reference({"item": "plane", "how": "Offset from a plane", "base": "Front plane", "value": 10, "about": "x", "rule": "top", "value_": 0, "p1": (0, 0, 0), "p2": (0, 0, 0), "p3": (0, 0, 0)})
+    assert page.refs.planes[0].name == "Plane 1" and page.refs.planes[0].origin == (0, -10, 0)
+    assert any(t.startswith("Plane 1") for t in tree_texts(page))
+    assert len(page.view.ref_overlays) == 1 and page.view.ref_overlays[0]["kind"] == "plane"
+    assert page.start_sketch_on("Plane 1")
+    sketch = page.sketches[-1]
+    assert sketch.plane == "Plane 1" and sketch.plane_def is not None
+    sketch.add("rect", 0, 0, 20, 10)
+    assert page.add_feature("extrude", {"sketch": sketch.name, "depth": 5, "z0": 0.0})
+    b = ftr.bbox(page.part_shape)  # u = x 0..20, v = z 0..10, along -y from y = -10 to -15
+    assert b == pytest.approx((0, -15, 0, 20, -10, 10), abs=1e-6)
+    assert ftr.volume(page.part_shape) == pytest.approx(1000, rel=1e-6)
+    assert page.refs.plane_named("Plane 1") is not None
+    # reload the saved project data
+    refs = rg.load_refs(page._refs_file())
+    assert [p.name for p in refs.planes] == ["Plane 1"]
+    page._save_sketches()
+    sketches, _ = load_sketches(page._sketch_file())
+    assert sketches[-1].plane == "Plane 1" and sketches[-1].placement().origin == (0, -10, 0)
+    page.view.resize(300, 300)
+    page.view.grab()  # painting the overlay does not crash
+
+
+def test_face_plane_needs_a_part_and_bad_input_is_reported(page):
+    base = {"item": "plane", "how": "On a face of the part", "base": "Top plane", "value": 0, "about": "x", "rule": "top", "p1": (0, 0, 0), "p2": (0, 0, 0), "p3": (0, 0, 0)}
+    assert not page.add_reference(base) and "Build a part first" in page.reports[-1][1]
+    assert not page.add_reference({**base, "how": "Through three points", "p2": (1, 1, 1), "p3": (2, 2, 2)}) and "one line" in page.reports[-1][1]
+    s = Sketch("Sketch 1")
+    s.add("rect", 0, 0, 20, 10)
+    page.sketches.append(s)
+    assert page.add_feature("extrude", {"sketch": "Sketch 1", "depth": 5, "z0": 0.0})
+    assert page.add_reference(base) and page.refs.planes[0].origin == pytest.approx((10, 5, 5))
+
+
+def test_axes_and_points_are_listed_and_drawn(page):
+    z = {"base": "Top plane", "value": 0, "about": "x", "rule": "top", "p3": (0, 0, 0)}
+    assert page.add_reference({"item": "axis", "how": "Through two points", "p1": (0, 0, 0), "p2": (0, 0, 5), "p2_": 0, **z} | {"p2": (0, 0, 5)})
+    assert page.add_reference({"item": "point", "how": "At x, y, z", "p1": (1, 2, 3), "p2": (0, 0, 0), **z})
+    kinds = [o["kind"] for o in page.view.ref_overlays]
+    assert kinds == ["axis", "point"]
+    texts = tree_texts(page)
+    assert any(t.startswith("Axis 1") for t in texts) and any(t.startswith("Point 1 (1, 2, 3)") for t in texts)
