@@ -8,6 +8,7 @@ from PySide6.QtCore import QPointF, Qt, Signal  # geometry, flags and signals
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF  # drawing
 from PySide6.QtWidgets import QWidget  # base widget
 
+from axiom.ui.mesh_refine import refine  # split long triangles
 from axiom.ui.mesh_camera import CameraMixin  # perspective, FOV and presets
 
 CUBE_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0), "Bottom": (0.0, -89.0), "Right": (-90.0, 0.0), "Left": (90.0, 0.0)}  # view cube faces -> yaw, pitch
@@ -34,6 +35,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         self.show_edges = False  # True: dark edge lines on feature edges of the shaded model
         self._cube_hit: list[tuple[str, QPolygonF]] = []  # view cube faces drawn last time (for clicks)
         self._press: QPointF | None = None  # where the mouse went down (a click is a press with no drag)
+        self._refine_cache: dict = {}  # split triangles per body
         self._edge_cache: dict[int, tuple[int, list[tuple[bool, bool, bool]]]] = {}  # per body: triangle count and crease flags
         self.view_name = ""  # name of the standard view shown bottom-left (cleared when the user orbits)
         self.display = "shaded"  # "shaded" or "wireframe"
@@ -87,6 +89,16 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         self._edge_cache[id(tris)] = (len(tris), out)  # keep
         return out  # flags
 
+    def _refined(self, tris: list[Tri], creases: list | None, max_len: float):  # triangles to draw: long ones split (cached while the mesh and the size stay the same)
+        key = (id(tris), len(tris), round(max_len, 3), creases is not None, tris[0] if tris else 0, tris[len(tris) // 2] if tris else 0, tris[-1] if tris else 0)  # what the result depends on (corners guard against a reused list id)
+        hit = self._refine_cache.get(key)  # same as last frame
+        if hit is None:  # first time
+            hit = refine(tris, creases, max_len)  # split
+            if len(self._refine_cache) > 24:  # do not grow without limit
+                self._refine_cache.clear()  # start again
+            self._refine_cache[key] = hit  # keep
+        return hit  # list of (index, corners, flags)
+
     def _project(self, p: tuple[float, float, float], cx: float, cy: float, scale: float, dist: float | None = None) -> tuple[float, float, float]:  # 3D -> screen x, y and depth (dist: eye distance for perspective, None = orthographic)
         return self.project_point(p, self.yaw, self.pitch, cx, cy, scale, dist)  # see mesh_camera.CameraMixin
 
@@ -130,8 +142,8 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         for body_no, (tris, colour, off) in enumerate(self.bodies):  # each body
             if self._body_hidden(body_no):  # hidden
                 continue  # skip
-            creases = self.crease_flags(tris) if self.show_edges else None  # sharp edges of this body
-            for ti, t in enumerate(tris):  # each triangle
+            creases = self.crease_flags(tris) if (self.show_edges or self.display == "wireframe") else None  # sharp edges of this body (the wireframe shows only these)
+            for ti, t, crease_t in self._refined(tris, creases, size / 8):  # each triangle, long ones split so the back-to-front sort is right
                 v = [tuple(t[k][i] + off[i] - centre[i] for i in range(3)) for k in range(3)]  # centred vertices
                 ax, ay, az = (v[1][i] - v[0][i] for i in range(3))  # edge 1
                 bx, by, bz = (v[2][i] - v[0][i] for i in range(3))  # edge 2
@@ -139,7 +151,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
                 length = math.sqrt(sum(c * c for c in n)) or 1.0  # normal length
                 shade = 0.35 + 0.65 * abs(sum(n[i] * light[i] for i in range(3)) / length)  # flat shading, two-sided
                 s = [self._project(p, cx, cy, scale, eye) for p in v]  # projected corners
-                faces.append((body_no, sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), self._tint(marks, body_no, ti, colour).darker(int(100 / max(shade, 0.05))), creases[ti] if creases else None))  # keep face
+                faces.append((body_no, sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), self._tint(marks, body_no, ti, colour).darker(int(100 / max(shade, 0.05))), crease_t))  # keep face
         body_depth = {}  # mean depth of each body
         for f in faces:  # each face
             body_depth.setdefault(f[0], []).append(f[1])  # collect depths
@@ -149,14 +161,16 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         painter.setRenderHint(QPainter.Antialiasing, False)  # faster
         edge_pen = QPen(QColor("#1B1F27"), 1.1)  # feature edge lines
         for _depth, poly, colour, crease in faces:  # draw back to front
-            if self.display == "wireframe":  # edges only
-                painter.setPen(colour.darker(130))  # edge colour
-                painter.setBrush(Qt.NoBrush)  # no fill
-            else:  # shaded
-                painter.setPen(colour)  # edge in the same colour (no gaps)
-                painter.setBrush(colour)  # fill
+            if self.display == "wireframe":  # feature edges only (not every mesh triangle)
+                painter.setPen(colour.darker(160))  # edge colour
+                for k in range(3):  # each edge
+                    if crease and crease[k]:  # sharp or open
+                        painter.drawLine(poly[k], poly[(k + 1) % 3])  # edge
+                continue  # no fill
+            painter.setPen(colour)  # edge in the same colour (no gaps)
+            painter.setBrush(colour)  # fill
             painter.drawPolygon(poly)  # draw
-            if crease and self.display != "wireframe":  # outline the sharp edges of this face (later, nearer faces cover hidden ones)
+            if crease:  # outline the sharp edges of this face (later, nearer faces cover hidden ones)
                 painter.setPen(edge_pen)  # dark line
                 for k in range(3):  # each edge
                     if crease[k]:  # sharp
@@ -202,7 +216,14 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             painter.setBrush(QColor(shade, shade, 255))  # light blue-white face
             painter.drawPolygon(poly)  # face
             painter.setPen(QColor("#2B2F36"))  # label
-            painter.drawText(poly.boundingRect(), Qt.AlignCenter, name.upper())  # name
+            box = poly.boundingRect()  # room on this face
+            fit = font.pointSizeF()  # label size that fits the (foreshortened) face
+            while fit > 4.5 and painter.fontMetrics().horizontalAdvance(name.upper()) > box.width() - 3:  # too wide: shrink it
+                fit -= 0.5  # smaller
+                f2 = painter.font(); f2.setPointSizeF(fit); painter.setFont(f2)  # apply
+            if box.width() >= 14 and painter.fontMetrics().horizontalAdvance(name.upper()) <= box.width() - 1:  # skip labels on faces seen nearly edge-on
+                painter.drawText(box, Qt.AlignCenter, name.upper())  # name
+            painter.setFont(font)  # back to the normal size for the next face
             self._cube_hit.append((name, poly))  # clickable
         painter.setBrush(Qt.NoBrush)  # reset
 

@@ -3,11 +3,12 @@
 from __future__ import annotations  # allow modern type hints
 
 import json  # saved parameters
+import textwrap  # wrap long roadmap names
 from dataclasses import asdict, fields  # parameter records
 
 from PySide6.QtCore import QSize, Qt  # sizes and flags
 from PySide6.QtGui import QColor  # roadmap colours
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHeaderView,  # widgets
+from PySide6.QtWidgets import (QButtonGroup, QScrollArea, QSizePolicy, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHeaderView,  # widgets
                                QHBoxLayout, QLabel, QCompleter, QLineEdit, QMenu, QPushButton, QStackedWidget,  # more widgets
                                QTabBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)  # more widgets
 
@@ -77,6 +78,33 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
+class RibbonScroll(QScrollArea):  # one ribbon row that scrolls sideways instead of squeezing its buttons when the window is narrow
+    def __init__(self, page: QWidget) -> None:  # wrap a row of buttons
+        super().__init__()  # Qt setup
+        self.setWidget(page)  # the row
+        self.setWidgetResizable(True)  # row fills the width when there is room
+        self.setFrameShape(QFrame.NoFrame)  # looks like part of the ribbon
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # one row high
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)  # bar only when the row is wider than the window
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)  # as high as the row and no higher (a scroll area normally grabs all spare height)
+        self.setStyleSheet("QScrollArea{background:transparent;} QScrollArea > QWidget > QWidget{background:transparent;}")  # same colour as the ribbon
+
+    def sizeHint(self) -> QSize:  # as high as the row (plus the bar when shown)
+        bar = self.horizontalScrollBar().height() if self.horizontalScrollBar().isVisible() else 0  # bar height
+        return QSize(self.widget().sizeHint().width(), self.widget().sizeHint().height() + bar)  # row size
+
+    def minimumSizeHint(self) -> QSize:  # never force the window wider than the screen allows
+        return QSize(100, self.sizeHint().height())  # narrow is fine, the row scrolls
+
+    def wheelEvent(self, event) -> None:  # mouse wheel scrolls the row sideways
+        bar = self.horizontalScrollBar()  # the bar
+        bar.setValue(bar.value() - event.angleDelta().y() - event.angleDelta().x())  # move
+
+    def resizeEvent(self, event) -> None:  # keep the height right when the bar appears or goes
+        super().resizeEvent(event)  # normal
+        self.updateGeometry()  # re-ask the layout
+
+
 class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
@@ -141,6 +169,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         box = QFrame()  # ribbon frame
         box.setObjectName("CadRibbon")  # style hook
         box.setStyleSheet(RIBBON_STYLE)  # light ribbon like the familiar tool
+        box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)  # no taller than its buttons (the viewport gets the spare height)
         self.ribbon_tabs_widget = box  # for tests
         col = QVBoxLayout(box)  # buttons over tabs
         col.setContentsMargins(4, 2, 4, 0)  # tight
@@ -163,7 +192,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
                     row.addWidget(sep)  # between groups
                 row.addWidget(self._tool_button(label, kind, method, note))  # big button
             row.addStretch(1)  # push left
-            self.ribbon_pages.addWidget(page)  # add row
+            self.ribbon_pages.addWidget(RibbonScroll(page))  # add row (scrolls sideways when narrow)
             self.ribbon_tabs.addTab(tab)  # add tab
         self.ribbon_tabs.currentChanged.connect(self.ribbon_pages.setCurrentIndex)  # switch rows
         col.addWidget(self.ribbon_pages)  # buttons
@@ -171,7 +200,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         under.addWidget(self.ribbon_tabs, 1)  # tabs
         self.command_search = QLineEdit()  # search every command
         self.command_search.setPlaceholderText("Search commands")  # hint
-        self.command_search.setFixedWidth(220)  # compact
+        self.command_search.setFixedWidth(170)  # compact
         completer = QCompleter(sorted(self.tool_buttons))  # every ribbon command
         completer.setCaseSensitivity(Qt.CaseInsensitive)  # any case
         completer.setFilterMode(Qt.MatchContains)  # match anywhere
@@ -217,7 +246,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click on features
         self.tree.customContextMenuRequested.connect(self._tree_menu)  # suppress, delete
         self.tree.itemDoubleClicked.connect(lambda item, _c: self.edit_feature(item.data(0, Qt.UserRole)) if item.data(0, Qt.UserRole) is not None else None)  # double-click edits a feature
-        pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._properties_page()),  # working pages
+        pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._scrolled(self._properties_page())),  # working pages
                  ("config", "Configurations (variants of the part)", self._config_page()),  # variants
                  ("display", "Display manager (colours)", self._display_page())]  # colours
         for i, (kind, tip, page) in enumerate(pages):  # each tab
@@ -232,11 +261,20 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             tabs.addWidget(btn)  # add
             self.left_stack.addWidget(page)  # page
         self.left_tabs = group  # remember
-        self.left_stack.addWidget(self._sketch_page())  # page 4: sketch properties (shown while sketching)
+        self.left_stack.addWidget(self._scrolled(self._sketch_page()))  # page 4: sketch properties (shown while sketching)
         tabs.addStretch(1)  # push left
         col.addLayout(tabs)  # tab row
         col.addWidget(self.left_stack, 1)  # pages
         return panel  # panel
+
+    @staticmethod
+    def _scrolled(page: QWidget) -> QWidget:  # a tall panel page scrolls instead of squashing its rows when the window is short
+        area = QScrollArea()  # scroll area
+        area.setWidget(page)  # the page
+        area.setWidgetResizable(True)  # fills the width
+        area.setFrameShape(QFrame.NoFrame)  # no border
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # only up and down
+        return area  # wrapped
 
     def _tree_page(self) -> QWidget:  # filter box, tree, rollback bar
         page = QWidget()  # page
@@ -247,8 +285,8 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.filter.textChanged.connect(self._apply_filter)  # live filter
         col.addWidget(self.filter)  # top
         col.addWidget(self.tree, 1)  # tree
-        bar = QLabel("Rollback bar (planned)")  # rollback marker
-        bar.setToolTip("Dragging the rollback bar to edit earlier features is planned. See the Roadmap.")  # why
+        bar = QLabel("Rollback: right-click a feature")  # rollback marker (the draggable bar is not built)
+        bar.setToolTip("Right-click a feature and choose Roll back to here or Roll forward. Dragging the bar itself is planned. See the Roadmap.")  # why
         bar.setStyleSheet("border-top:3px solid #4F8EF7;color:#7E848C;font-size:11px;padding-top:2px;")  # blue bar like the familiar tool
         col.addWidget(bar)  # bottom
         return page  # page
@@ -341,6 +379,19 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         col.addStretch(1)  # push up
         return page  # page
 
+    def _appearances_pane(self) -> QWidget:  # task pane: colours work today, so say how to use them
+        page = QWidget()  # pane
+        col = QVBoxLayout(page)  # stacked
+        col.setContentsMargins(8, 8, 8, 8)  # margin
+        info = QLabel("Colour the part, the chassis or a component. Colour only: no textures, shine or transparency yet. The Display manager tab on the left lists every colour.")  # what works
+        info.setWordWrap(True)  # wrap
+        col.addWidget(info)  # text
+        open_btn = QPushButton("Choose colour...")  # opens the dialog
+        open_btn.clicked.connect(lambda _c=False: self.appearance_tool())  # same as the ribbon button
+        col.addWidget(open_btn)  # button
+        col.addStretch(1)  # push up
+        return page  # pane
+
     def _planned_page(self, text: str) -> QWidget:  # honest empty page
         label = QLabel(text)  # message
         label.setWordWrap(True)  # wrap
@@ -368,10 +419,13 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             smenu.addAction(name.capitalize(), lambda n=name: self._set_display(n))  # switch
         style.setMenu(smenu)  # attach
         style.setPopupMode(QToolButton.InstantPopup)  # open on click
-        section = self._view_button("section", "Section view: planned (see Roadmap)")  # planned
-        section.setEnabled(False)  # greyed out
-        hide = self._view_button("hide", "Hide and show bodies: planned (see Roadmap)")  # planned
-        hide.setEnabled(False)  # greyed out
+        section = self._view_button("section", "Section view (cut the part at a plane)")  # works
+        section.clicked.connect(lambda _c=False: self.section_view())  # open the dialog
+        hide = self._view_button("hide", "Hide and show bodies")  # works
+        hmenu = QMenu(hide)  # one entry per drawn body, filled when opened
+        hmenu.aboutToShow.connect(lambda m=hmenu: self._fill_hide_menu(m))  # current bodies
+        hide.setMenu(hmenu)  # attach
+        hide.setPopupMode(QToolButton.InstantPopup)  # open on click
         appearance = self._view_button("appearance", "Appearance (colour of the part or a component)")  # works
         appearance.clicked.connect(lambda _c=False: self.appearance_tool())  # open the dialog
         persp = self._view_button("views3d", "Perspective")  # toggle
@@ -382,6 +436,20 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             row.addWidget(w)  # add
         row.addStretch(1)  # centre
         return bar  # strip
+
+    def _fill_hide_menu(self, menu: QMenu) -> None:  # entries of the hide / show button
+        menu.clear()  # fresh list
+        keys = self.body_keys()  # drawn bodies
+        for key in keys:  # each body
+            hidden = key in self.hidden_bodies  # state
+            menu.addAction(f"Show '{key}'" if hidden else f"Hide '{key}'", lambda k=key, h=hidden: self.show_body(k) if h else self.hide_body(k))  # toggle
+        for key in sorted(self.hidden_bodies - set(keys)):  # hidden ones are not drawn, so list them from the saved set
+            menu.addAction(f"Show '{key}'", lambda k=key: self.show_body(k))  # bring back
+        if not keys and not self.hidden_bodies:  # nothing to hide
+            menu.addAction("No bodies yet").setEnabled(False)  # say so
+        else:  # something
+            menu.addSeparator()  # group
+            menu.addAction("Show all bodies", self.show_all_bodies)  # reset
 
     def _view_button(self, kind: str, tip: str) -> QToolButton:  # small toolbar button
         btn = QToolButton()  # button
@@ -410,7 +478,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         units = QLabel("MMGS (mm, g, s)")  # unit system
         for w in (self.status, self.editing, self.pick_status):  # left side
             status.addWidget(w)  # add
-            status.addSpacing(24)  # gap
+            status.addSpacing(12)  # gap
         status.addStretch(1)  # push units right
         status.addWidget(units)  # units
         col.addLayout(status)  # add
@@ -438,12 +506,15 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         head.setSectionResizeMode(0, QHeaderView.Stretch)  # names take the spare room
         head.setSectionResizeMode(1, QHeaderView.ResizeToContents)  # state always fully visible
         self.roadmap.setWordWrap(True)  # wrap long names
+        self.roadmap.setTextElideMode(Qt.ElideNone)  # wrap instead of cutting names with "..."
+        self.roadmap.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # names wrap, no sideways bar
+        self.roadmap.setUniformRowHeights(False)  # wrapped rows are taller
         groups: dict[str, QTreeWidgetItem] = {}  # area rows
         for item in rm.ROADMAP:  # each capability
             parent = groups.get(item.area)  # its group
             if parent is None:  # first of its area
                 parent = groups[item.area] = QTreeWidgetItem(self.roadmap, [item.area, ""])  # group row
-            row_item = QTreeWidgetItem(parent, [item.name, rm.LABEL[item.status]])  # capability row
+            row_item = QTreeWidgetItem(parent, [textwrap.fill(item.name, 30), rm.LABEL[item.status]])  # capability row
             row_item.setToolTip(0, item.note)  # what exactly
             row_item.setToolTip(1, item.note)  # same
             row_item.setForeground(1, QColor(STATUS_COLOUR[item.status]))  # coloured state
@@ -460,15 +531,15 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.task_stack.addWidget(self.files_list)  # File explorer page
         planned_panes = [("library", "Design library"), ("appearance", "Appearances"), ("params", "Custom properties"), ("stress", "Simulation advisor")]  # not built yet
         for _kind, name in planned_panes:  # each planned pane
-            self.task_stack.addWidget(self._properties_pane() if name == "Custom properties" else self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # real pane or honest page
+            self.task_stack.addWidget(self._properties_pane() if name == "Custom properties" else self._appearances_pane() if name == "Appearances" else self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # real pane or honest page
         row.addWidget(self.task_stack, 1)  # pane area
         strip = QVBoxLayout()  # icon strip
         strip.setContentsMargins(2, 6, 2, 6)  # margin
         group = QButtonGroup(panel)  # one pane at a time
-        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned" if n != "Custom properties" else "Custom properties (part number, vendor, description, cost)") for k, n in planned_panes]  # strip buttons
+        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, "Custom properties (part number, vendor, description, cost)" if n == "Custom properties" else "Appearances (colour of the part or a component)" if n == "Appearances" else f"{n}: planned") for k, n in planned_panes]  # strip buttons
         for i, (kind, tip) in enumerate(tabs):  # each button
             btn = QToolButton()  # strip button
-            btn.setIcon(make_icon(kind, "#4F8EF7" if i in (0, 1, 4) else "#8A9099", 22))  # planned ones grey
+            btn.setIcon(make_icon(kind, "#4F8EF7" if i in (0, 1, 3, 4) else "#8A9099", 22))  # planned ones grey
             btn.setIconSize(QSize(20, 20))  # size
             btn.setToolTip(tip)  # what it is
             btn.setCheckable(True)  # tab-like
@@ -1002,7 +1073,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.tree.clear()  # empty
         root = QTreeWidgetItem(self.tree, ["Chassis (RB-1)"])  # the part
         built = self.result is not None  # features exist only after a build
-        rows = [("Solid bodies (1)" if built else "Solid bodies (0)", []), (f"Material <{self.material.currentText() if hasattr(self, 'material') else self.params.material}>", []),  # bodies and material
+        rows = [(f"Solid bodies ({int(built or getattr(self, 'part_shape', None) is not None)})", []), (f"Material <{self.material.currentText() if hasattr(self, 'material') else self.params.material}>", []),  # bodies and material
                 ("Front plane", []), ("Top plane", []), ("Right plane", []), ("Origin", [])] + self._ref_rows()  # reference geometry
         if built:  # features of the chassis, in build order
             rows += [("Parameters (spreadsheet)", []), ("Extrude 1 (plate)", ["Sketch 1 (rectangle)"]), ("Cut 1 (wheel notch left)", ["Sketch 2"]), ("Cut 2 (wheel notch right)", ["Sketch 3"]), ("Holes 1 (board holes x4)", ["Sketch 4 (hole centres)"])]  # features
@@ -1013,7 +1084,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         used |= {n for f in getattr(self, "features", []) for n in (f.p.get("sketch_name"), f.p.get("sketch_b_name")) if n}  # sketches consumed by a feature
         for sketch in getattr(self, "sketches", []):  # sketches not yet extruded
             if sketch.name not in used:  # free sketch
-                rows.append((f"{sketch.name} ({len(sketch.entities)} entities)", []))  # row
+                rows.append((f"{sketch.name} ({len(sketch.entities)} {'entity' if len(sketch.entities) == 1 else 'entities'})", []))  # row
         for text, kids in rows:  # each row
             item = QTreeWidgetItem(root, [text])  # row
             for kid in kids:  # its sketch
