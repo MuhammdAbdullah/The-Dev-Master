@@ -278,8 +278,9 @@ class Assembly:  # components, mates and exploded-view steps
             if comp.fixed:  # the base stays put
                 continue  # skip
             if comp.source.get("kind") == "fastener":  # screws and nuts come out along their own axis
-                up = comp.placement.direction((0.0, 0.0, 1.0))  # fastener axis in the world
-                self.explode_steps.append(ExplodeStep(f"Explode step {len(self.explode_steps) + 1}", [comp.name], up, distance * 1.5))  # out past the part they hold
+                up = tuple(round(v, 9) + 0.0 for v in comp.placement.direction((0.0, 0.0, 1.0)))  # fastener axis in the world (rounded so -1e-16 shows as 0)
+                screw = comp.source.get("type") in ("shcs", "hex_bolt", "csk")  # screws come out furthest, spacers and nuts just clear their seat
+                self.explode_steps.append(ExplodeStep(f"Explode step {len(self.explode_steps) + 1}", [comp.name], up, distance * (2.5 if screw else 0.5)))  # stacked order: base, spacers, parts, screws
                 continue  # next part
             lo, hi = g.occt_bbox(self.placed_shape(comp))  # where it is
             mid = g.mul(g.add(lo, hi), 0.5)  # its centre
