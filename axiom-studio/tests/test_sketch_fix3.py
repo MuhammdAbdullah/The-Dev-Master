@@ -292,3 +292,356 @@ def test_fillet_keeps_length_dimensions_at_the_new_length() -> None:
     vals = sorted(r["value"] for r in s.relations if r["kind"] == "length")
     assert vals == pytest.approx([4.0, 8.0], abs=1e-9)  # the dimensions follow the shortened lines
     assert s.solve().ok
+
+
+# ---- gap 6: move, copy, patterns, convert, offset chains and splines -----------------------------------
+def test_linear_pattern_copies_entities_and_relations() -> None:
+    s = Sketch()
+    lines = s.add_rect_lines(0, 0, 10, 6)
+    s.add_dimension("length", lines[0], 10.0)
+    n_rel = len(s.relations)  # 8 implicit + the dimension
+    made = s.linear_pattern(lines, 3, 15.0, 0.0)  # three places 15 mm apart (original included)
+    assert len(made) == 8 and len(s.entities) == 12
+    assert len(s.relations) == 3 * n_rel  # relations copied with each copy
+    xs = sorted(round(e.a, 6) for e in made if e.kind == "line" and abs(e.d - e.b) < 1e-9 and e.c > e.a)  # bottoms
+    assert xs == [15.0, 30.0]  # hand check: copies at 15 and 30 mm
+    assert s.solve().ok
+    grid = Sketch()
+    c = grid.add("circle", 0, 0, 1)
+    pts = grid.linear_pattern([c], 3, 10, 0, rows=2, row_dx=0, row_dy=7)
+    assert sorted((round(e.a), round(e.b)) for e in pts) == [(0, 7), (10, 0), (10, 7), (20, 0), (20, 7)]  # 3 x 2 grid minus the original
+    with pytest.raises(ValueError):
+        grid.linear_pattern([c], 1, 10, 0)
+
+
+def test_circular_pattern_hand_positions() -> None:
+    s = Sketch()
+    c = s.add("circle", 10, 0, 2)
+    made = s.circular_pattern([c], 6, (0, 0))  # six places 60 deg apart
+    assert len(made) == 5
+    for k, e in enumerate(made, start=1):
+        assert abs(e.a - 10 * math.cos(math.radians(60 * k))) < 1e-9 and abs(e.b - 10 * math.sin(math.radians(60 * k))) < 1e-9 and e.c == 2
+    arc = s.add_arc(0, 0, 5, 0, 90)
+    more = s.circular_pattern([arc], 4, (0, 0))
+    assert [round(e.d) for e in more] == [90, 180, 270] and [round(e.e) for e in more] == [180, 270, 0]  # quarter arcs round the origin
+    part = Sketch()
+    d = part.add("circle", 10, 0, 1)
+    got = part.circular_pattern([d], 3, (0, 0), 90.0)  # three places spread over 90 deg: 0, 45, 90
+    assert abs(got[0].a - 10 * math.cos(math.radians(45))) < 1e-9 and abs(got[1].b - 10) < 1e-9
+
+
+def test_move_rotate_scale_in_place() -> None:
+    s = Sketch()
+    ln = s.add("line", 0, 0, 10, 0)
+    s.rotate_entities([ln], 90.0)  # about the origin: (10, 0) -> (0, 10)
+    assert abs(ln.c) < 1e-9 and abs(ln.d - 10) < 1e-9
+    s.move_entities([ln], 5, -2)
+    assert (round(ln.a, 9), round(ln.b, 9), round(ln.c, 9), round(ln.d, 9)) == (5, -2, 5, 8)
+    r = s.add("rect", 0, 0, 4, 2)
+    s.rotate_entities([r], 90.0)  # a quarter turn keeps it axis aligned: corners (0,0) and (4,2) -> (0,0) and (-2,4)
+    assert not r.rotatable and (round(r.a, 9), round(r.b, 9), round(r.c, 9), round(r.d, 9)) == (0, 0, -2, 4)
+    s.rotate_entities([r], 30.0)  # any other angle makes it a rotatable rectangle
+    assert r.rotatable and abs(r.e - 30.0) < 1e-9
+    t = Sketch()
+    sides = t.add_rect_lines(0, 0, 10, 6)
+    t.add_dimension("length", sides[0], 10.0)
+    t.scale_entities(sides, 2.0)  # about the origin
+    assert abs(sides[0].length() - 20) < 1e-6 and abs(sides[1].length() - 12) < 1e-6
+    assert next(rr for rr in t.relations if rr["kind"] == "length")["value"] == 20.0  # the dimension scaled with the geometry
+    assert t.solve().ok
+
+
+def test_move_refused_when_relations_forbid_it_restores_everything() -> None:
+    s = Sketch()
+    a = s.add("line", 0, 0, 10, 0)
+    b = s.add("line", 10, 0, 10, 10)
+    s.add_relation("fixed", a)
+    s.add_relation("coincident", a, b, pts=("end", "start"))
+    with pytest.raises(ValueError):
+        s.scale_entities([b], 0)  # nonsense factor
+    res = s.move_entities([b], 3, 0)  # coincident pulls it back (fixed line cannot follow)
+    assert abs(b.a - 10) < 1e-6  # joint still holds
+
+
+def _square_lines(s: Sketch) -> list:
+    return s.add_rect_lines(0, 0, 10, 10)
+
+
+def test_offset_chain_inner_corner_is_trimmed() -> None:
+    s = Sketch()
+    l1 = s.add("line", 0, 0, 10, 0)
+    l2 = s.add("line", 10, 0, 10, 10)
+    made = s.offset_chain(l1, 2.0, toward=(5, 5))  # to the inside of the L
+    assert len(made) == 2
+    got = sorted((round(e.a, 6), round(e.b, 6), round(e.c, 6), round(e.d, 6)) for e in made)
+    assert got == [(0.0, 2.0, 8.0, 2.0), (8.0, 2.0, 8.0, 10.0)]  # hand check: y = 2 up to x = 8, then x = 8 from y = 2
+
+
+def test_offset_chain_outer_corner_round_and_miter() -> None:
+    s = Sketch()
+    l1 = s.add("line", 0, 0, 10, 0)
+    l2 = s.add("line", 10, 0, 10, 10)
+    made = s.offset_chain(l1, 2.0, toward=(5, -5))
+    kinds = [e.kind for e in made]
+    assert kinds == ["line", "arc", "line"]  # the outer corner is rounded
+    arc = made[1]
+    assert abs(arc.a - 10) < 1e-9 and abs(arc.b) < 1e-9 and abs(arc.c - 2) < 1e-9 and abs(arc.d - 270) < 1e-6 and abs(arc.e) < 1e-6  # centre = old corner, radius = distance, from -90 to 0 degrees
+    t = Sketch()
+    m1 = t.add("line", 0, 0, 10, 0)
+    t.add("line", 10, 0, 10, 10)
+    mit = t.offset_chain(m1, 2.0, toward=(5, -5), corners="miter")
+    got = sorted((round(e.a, 6), round(e.b, 6), round(e.c, 6), round(e.d, 6)) for e in mit)
+    assert got == [(0.0, -2.0, 12.0, -2.0), (12.0, -2.0, 12.0, 10.0)]  # sharp corner at (12, -2)
+
+
+def test_offset_closed_chain_areas() -> None:
+    from axiom.engines.sketch import polygon_area
+    s = Sketch()
+    lines = _square_lines(s)
+    out = s.offset_chain(lines[0], 1.0, toward=(-5, -5), corners="miter")  # outside
+    prof = [p for p in Sketch(entities=list(out)).profiles()]
+    assert len(out) == 4 and abs(abs(polygon_area(prof[0])) - 144.0) < 1e-6  # 12 x 12
+    s2 = Sketch()
+    lines2 = _square_lines(s2)
+    out2 = s2.offset_chain(lines2[0], 1.0, toward=(-5, -5), corners="round")
+    assert [e.kind for e in out2].count("arc") == 4
+    area = abs(polygon_area(Sketch(entities=list(out2)).profiles()[0]))
+    assert abs(area - (100 + 4 * 10 + math.pi)) < 0.05  # hand check: square + four 10 x 1 strips + four quarter discs (pi)
+    s3 = Sketch()
+    lines3 = _square_lines(s3)
+    inner = s3.offset_chain(lines3[0], 1.0, toward=(5, 5))
+    assert abs(abs(polygon_area(Sketch(entities=list(inner)).profiles()[0])) - 64.0) < 1e-6  # 8 x 8
+    with pytest.raises(ValueError):
+        s3.offset_chain(lines3[0], 0.0)
+
+
+def test_offset_chain_too_large_is_refused() -> None:
+    s = Sketch()
+    lines = _square_lines(s)
+    with pytest.raises(ValueError):
+        s.offset_chain(lines[0], 6.0, toward=(5, 5))  # the square would vanish
+
+
+def test_offset_chain_with_a_tangent_arc() -> None:
+    s = Sketch()
+    ln = s.add("line", 0, 0, 10, 0)
+    arc = s.add_arc(10, 5, 5, 270, 90)  # right half circle from (10, 0) to (10, 10), tangent to the line
+    made = s.offset_chain(ln, 1.0, toward=(5, 5))  # left of the travel direction = inside the arc
+    kinds = [e.kind for e in made]
+    assert kinds == ["line", "arc"]
+    assert abs(made[1].c - 4.0) < 1e-9 and abs(made[0].d - 1.0) < 1e-9 and abs(made[0].c - 10) < 1e-9  # radius 5 - 1 = 4, line at y = 1
+
+
+def test_offset_spline_by_sampling_within_tolerance() -> None:
+    from axiom.engines.sketch_edit import OFFSET_TOL_MM
+    s = Sketch()
+    pts = [(10 * math.cos(math.radians(t)), 10 * math.sin(math.radians(t))) for t in range(0, 91, 15)]
+    sp = s.add_spline(pts)
+    made = s.offset_chain(sp, 2.0, toward=(20, 20))  # outward
+    assert len(made) == 1 and made[0].kind == "spline"
+    from axiom.engines.sketch_geom import spline_samples
+    radii = [math.hypot(*q) for q in spline_samples(made[0].pts)]
+    assert max(abs(r - 12.0) for r in radii) < 0.02  # hand check: the offset of a circle of radius 10 by 2 is the circle of radius 12 (the original spline itself deviates about 1e-4)
+    assert "within" in s.last_note and OFFSET_TOL_MM <= 0.01
+    with pytest.raises(ValueError):  # radius of curvature 10, offset 15 on the inside folds over
+        s.offset_chain(sp, 15.0, toward=(0.5, 0.5))
+
+
+def _box_shape(x=20.0, y=10.0, z=5.0):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    return BRepPrimAPI_MakeBox(x, y, z).Shape()
+
+
+def test_convert_edges_of_a_box_and_a_cylinder() -> None:
+    pytest.importorskip("OCP")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    s = Sketch()
+    made = s.convert_edges(_box_shape())  # Top plane: the four vertical edges project to points
+    assert len(made) == 8 and all(e.kind == "line" for e in made)  # top and bottom outlines coincide
+    xs = [v for e in made for v in (e.a, e.c)]
+    ys = [v for e in made for v in (e.b, e.d)]
+    assert (min(xs), max(xs), min(ys), max(ys)) == pytest.approx((0, 20, 0, 10))
+    assert "skipped" in s.last_note and "4 edge(s)" in s.last_note
+    cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(3, 3, 0), gp_Dir(0, 0, 1)), 4.0, 5.0).Shape()
+    t = Sketch()
+    circles = t.convert_edges(cyl)
+    assert sorted(e.kind for e in circles) == ["circle", "circle"] and all(abs(e.a - 3) < 1e-9 and abs(e.b - 3) < 1e-9 and abs(e.c - 4) < 1e-9 for e in circles)
+    from axiom.engines.refgeom import STANDARD
+    f = Sketch()
+    f.place_on(STANDARD["Front plane"])  # sketch x = world x, sketch y = world z
+    lines = f.convert_edges(cyl)  # circles seen edge-on become segments 8 mm long at heights 0 and 5, the seam is a vertical line
+    flat = sorted((round(min(e.a, e.c), 6), round(max(e.a, e.c), 6), round(e.b, 6), round(e.d, 6)) for e in lines if e.kind == "line" and abs(e.b - e.d) < 1e-9)
+    assert flat == [(-1.0, 7.0, 0.0, 0.0), (-1.0, 7.0, 5.0, 5.0)]  # hand check: x from 3 - 4 to 3 + 4
+
+
+def test_convert_edges_by_pick_descriptor_and_tilted_circle() -> None:
+    pytest.importorskip("OCP")
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+    from axiom.engines.picking import Topology
+    box = _box_shape()
+    topo = Topology(box)
+    top_edge = next(i for i, e in enumerate(topo.edges) if e.type == "line" and abs(e.centre[2] - 5) < 1e-9 and abs(e.centre[0] - 10) < 1e-9 and abs(e.centre[1]) < 1e-9)  # the top front edge along x
+    desc = topo.descriptor("edge", top_edge)
+    s = Sketch()
+    made = s.convert_edges(box, [desc])  # by descriptor, as a feature would store it
+    assert len(made) == 1 and sorted((made[0].a, made[0].c)) == pytest.approx([0, 20]) and made[0].b == pytest.approx(0) and made[0].d == pytest.approx(0)
+    tilt = math.radians(60)  # circle plane turned 60 degrees from the sketch plane
+    circ = gp_Circ(gp_Ax2(gp_Pnt(5, 5, 0), gp_Dir(math.sin(tilt), 0, math.cos(tilt))), 4.0)
+    edge = BRepBuilderAPI_MakeEdge(circ).Edge()
+    t = Sketch()
+    ell = t.convert_edges(edge)
+    assert len(ell) == 1 and ell[0].kind == "ellipse"
+    e = ell[0]
+    assert abs(e.a - 5) < 1e-9 and abs(e.b - 5) < 1e-9
+    assert sorted((e.c, e.d)) == pytest.approx([4 * math.cos(tilt), 4.0])  # hand check: a circle of radius 4 tilted by 60 degrees projects to semi-axes 4 and 4 cos 60 = 2
+
+
+# ---- gap 1: conics ---------------------------------------------------------------------------------------
+def test_parabola_by_focus_and_vertex_hand_check() -> None:
+    from axiom.engines.sketch import polygon_area
+    from axiom.engines.sketch_geom import spline_samples
+    s = Sketch()
+    par = s.add_parabola((0, 2), (0, 0), 8.0)  # focal length f = 2: y = x^2 / 8, from x = -8 to 8
+    assert par.kind == "spline" and par.meta["conic"] == "parabola"
+    for x, y in par.pts:  # fit points lie exactly on the curve
+        assert abs(y - x * x / 8) < 1e-9
+    assert abs(par.pts[0][0] + 8) < 1e-9 and abs(par.pts[-1][0] - 8) < 1e-9 and abs(par.pts[0][1] - 8) < 1e-9
+    worst = max(abs(y - x * x / 8) / math.sqrt(1 + (x / 4) ** 2) for x, y in spline_samples(par.pts, 8))
+    assert worst <= 0.005 and par.meta["tolerance_mm"] <= 0.005  # stated tolerance holds
+    s.add("line", 8, 8, -8, 8)  # close it with the chord at y = 8
+    prof = s.profiles()
+    assert len(prof) == 1
+    assert abs(abs(polygon_area(prof[0])) - 256 / 3) < 0.02  # hand check: 2/3 x 16 x 8 = 85.333 mm2
+    assert "within" in s.last_note
+
+
+def test_parabola_with_tilted_axis_and_three_points() -> None:
+    s = Sketch()
+    par = s.add_parabola((3, 4), (0, 0), 5.0)  # axis along (3, 4)/5, f = 5
+    ax, ay = 3 / 5, 4 / 5
+    for px, py in par.pts:  # local y along the axis, x across: y = x^2 / 20
+        x, y = px * ay - py * ax, px * ax + py * ay
+        assert abs(y - x * x / 20) < 1e-9
+    t = Sketch()
+    q = t.add_parabola_3pt((0, 0), (1, 1), (2, 0))  # y = -x^2 + 2x
+    for x, y in q.pts:
+        assert abs(y - (-x * x + 2 * x)) < 1e-9
+    assert abs(q.pts[0][0]) < 1e-12 and abs(q.pts[-1][0] - 2) < 1e-12
+    with pytest.raises(ValueError):
+        t.add_parabola_3pt((0, 0), (1, 0), (2, 0))  # collinear
+    with pytest.raises(ValueError):
+        t.add_parabola((1, 1), (1, 1), 3.0)
+
+
+def test_hyperbola_branch_hand_check() -> None:
+    from axiom.engines.sketch_geom import spline_samples
+    s = Sketch()
+    h = s.add_hyperbola((0, 0), (3, 0), (5, 0), 8.0)  # a = 3, c = 5 -> b = 4
+    assert abs(h.meta["b"] - 4) < 1e-12 and abs(h.meta["a"] - 3) < 1e-12
+    for x, y in h.pts:
+        assert abs(x * x / 9 - y * y / 16 - 1) < 1e-9  # exactly on x^2/9 - y^2/16 = 1
+    assert abs(abs(h.pts[0][1]) - 8) < 1e-9  # reaches the given half height
+    assert max(abs((x / 3) ** 2 - (y / 4) ** 2 - 1) / math.hypot(2 * x / 9, 2 * y / 16) for x, y in spline_samples(h.pts, 8)) <= 0.005
+    t = Sketch()
+    g = t.add_hyperbola_3pt((0, 0), (3, 0), (5, 16 / 3))  # through (5, 16/3): b = 4 as well
+    assert abs(g.meta["b"] - 4) < 1e-9
+    with pytest.raises(ValueError):
+        t.add_hyperbola((0, 0), (3, 0), (2, 0), 5.0)  # focus inside the vertex
+
+
+def test_conic_works_in_a_profile_and_in_the_exact_kernel() -> None:
+    pytest.importorskip("OCP")
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from axiom.engines.features import sketch_faces
+    s = Sketch()
+    s.add_parabola((0, 2), (0, 0), 8.0)
+    s.add("line", 8, 8, -8, 8)
+    faces = sketch_faces(s)
+    assert len(faces) == 1
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(faces[0], props)
+    assert abs(props.Mass() - 256 / 3) < 0.02  # the exact B-spline face has the hand-calculated area within the tolerance
+
+
+# ---- gap 1: text -----------------------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def _qt_app():
+    import os
+    from PySide6.QtGui import QFontDatabase, QGuiApplication
+    app = QGuiApplication.instance() or QGuiApplication([])
+    for path in ("C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):  # the offscreen platform has no system fonts: load one from a file when the machine has it
+        if os.path.exists(path):
+            QFontDatabase.addApplicationFont(path)
+            break
+    return app
+
+
+def _text_or_skip(sketch, string, size=10.0, **kw):
+    try:
+        ent = sketch.add_text(string, 0, 0, size, **kw)
+    except ValueError as exc:  # no fonts in this headless Qt
+        pytest.skip(f"no usable font outline here: {exc}")
+    probe = Sketch()
+    if sum(probe.add_text("O", 0, 0, 10).meta["holes"]) != 1:  # a missing font gives a plain box for every glyph
+        pytest.skip("no real font available to Qt on this machine (headless Qt ships none)")
+    return ent
+
+
+def test_text_outline_counters_and_size(_qt_app) -> None:
+    s = Sketch()
+    o = _text_or_skip(s, "O", 10.0)
+    holes = o.meta["holes"]
+    assert holes.count(True) == 1 and holes.count(False) == 1  # an O has one outer contour and one counter
+    from axiom.engines.sketch_text import text_contours, text_groups
+    cs = text_contours(o)
+    ys = [p[1] for pts, _h in cs for p in pts]
+    assert 0.5 * 10 < max(ys) - min(ys) < 1.1 * 10  # cap-height range of a 10 mm em (font dependent, so only the range is checked)
+    outer, inners = text_groups(o)[0]
+    assert len(inners) == 1
+    # the bridged polygon has the area of outer minus counter
+    from axiom.engines.sketch import polygon_area
+    from axiom.engines.sketch_text import text_polygons
+    a_out, a_in = polygon_area(outer), polygon_area(inners[0])
+    assert a_out > 0 > a_in
+    assert abs(polygon_area(text_polygons(o)[0]) - (a_out + a_in)) < 1e-9 * max(1, a_out)
+    # profiles (mesh extrude) use the bridged polygon: volume = (outer - counter) x depth
+    from axiom.engines.sketch import extrude
+    res = extrude(s, 3.0)
+    assert abs(res.volume_mm3 - (a_out + a_in) * 3.0) < 1e-6 * a_out * 3.0 and res.profiles == 1
+
+
+def test_text_is_stored_so_a_saved_sketch_rebuilds_the_same_outline(_qt_app) -> None:
+    s = Sketch()
+    h = _text_or_skip(s, "H", 8.0, rotation_deg=0.0)
+    from axiom.engines.sketch_text import text_contours
+    before = text_contours(h)
+    again = Sketch.from_dict(__import__("json").loads(__import__("json").dumps(s.to_dict())))  # save and load
+    e2 = again.entities[0]
+    assert e2.kind == "text" and text_contours(e2) == before  # same polygons, no font needed
+    moved = Sketch.from_dict(s.to_dict())
+    moved.rotate_entities(moved.entities, 90.0)  # rotation turns the stored outline
+    p0 = text_contours(moved.entities[0])[0][0][0]
+    q0 = before[0][0][0]
+    assert abs(p0[0] + q0[1]) < 1e-9 and abs(p0[1] - q0[0]) < 1e-9  # (x, y) -> (-y, x)
+    with pytest.raises(ValueError):
+        s.add_text("   ", 0, 0, 5)
+
+
+def test_text_cut_in_the_exact_kernel_has_counters(_qt_app) -> None:
+    pytest.importorskip("OCP")
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from axiom.engines.features import sketch_faces
+    from axiom.engines.sketch import polygon_area
+    from axiom.engines.sketch_text import text_groups
+    s = Sketch()
+    o = _text_or_skip(s, "O", 12.0)
+    faces = sketch_faces(s)
+    assert len(faces) == 1
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(faces[0], props)
+    outer, inners = text_groups(o)[0]
+    assert abs(props.Mass() - (polygon_area(outer) + polygon_area(inners[0]))) < 1e-6 * polygon_area(outer)  # the face is the ring, not the disc

@@ -132,6 +132,22 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
             ax = gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1), gp_Dir(math.cos(math.radians(rot)), math.sin(math.radians(rot)), 0))  # frame with x along the long axis
             edge = BRepBuilderAPI_MakeEdge(gp_Elips(ax, major, minor)).Edge()  # ellipse edge
             faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # face
+    for e in solid:  # text: glyph outlines, counters cut out of their letters
+        if e.kind == "text":  # text
+            from .sketch_text import text_groups  # outlines
+            for outer, inners in text_groups(e):  # each glyph part
+                mp = BRepBuilderAPI_MakePolygon()  # outer wire
+                for x, y in outer:  # corners
+                    mp.Add(gp_Pnt(x, y, z))  # point
+                mp.Close()  # close
+                mf = BRepBuilderAPI_MakeFace(mp.Wire(), True)  # face
+                for hole in inners:  # counters
+                    mh = BRepBuilderAPI_MakePolygon()  # wire
+                    for x, y in hole:  # corners
+                        mh.Add(gp_Pnt(x, y, z))  # point
+                    mh.Close()  # close
+                    mf.Add(mh.Wire())  # cut out
+                faces.append(mf.Face())  # face
     from .sketch import polygon_area  # signed area
     from .sketch_geom import edge_loops, loop_polygon  # chains of edges
     polys = []  # polygons from rectangles and line loops
