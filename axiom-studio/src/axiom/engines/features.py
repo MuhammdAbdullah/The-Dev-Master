@@ -238,19 +238,30 @@ def _place(tool, sketch: Sketch):  # move a tool built in sketch coordinates (z 
 
 
 # ---- tools: the solid each feature adds or removes ----------------------------------
-def _name_swept(maker, profile, j: int, first: str, last: str) -> None:  # name the faces of a prism or revolution: the two ends and one side per profile edge
+def _name_swept(maker, profile, j: int, first: str, last: str, sketch=None) -> None:  # name the faces of a prism or revolution: the two ends and one side per profile edge, by sketch entity number and role (not by order)
     names = _trk()  # active map
     if names is None:  # not tracking
         return  # nothing
     from OCP.TopAbs import TopAbs_FACE  # type test
+    edges = _edges(profile)  # profile edges
+    roles = None  # (entity, role) per edge
+    if sketch is not None:  # stable naming
+        from .topo_names import profile_roles  # geometric match
+        roles = profile_roles(sketch, edges)  # roles
+        j = min(r[0] for r in roles) if roles else j  # the outline is named by its lowest entity number
     base = f"{getattr(_CTX, 'feature', '?')}.o{j}"  # outline name
     for shp, tag in ((maker.FirstShape(), first), (maker.LastShape(), last)):  # the ends
         if shp.ShapeType() == TopAbs_FACE:  # a face
             names.add(shp, f"{base}.{tag}")  # name
-    for k, e in enumerate(_edges(profile)):  # each profile edge
+    used: set[str] = set()  # names given in this outline
+    for k, e in enumerate(edges):  # each profile edge
+        label = f"e{roles[k][0]}.{roles[k][1]}" if roles else f"side{k}"  # entity and role, or order for old callers
+        if label in used:  # two edges matched one entity piece
+            label = f"{label}~{k}"  # keep unique
+        used.add(label)  # taken
         for g in maker.Generated(e):  # side faces it swept
             if g.ShapeType() == TopAbs_FACE:  # a face
-                names.add(g, f"{base}.side{k}")  # name
+                names.add(g, f"{base}.{label}")  # name
 
 
 def _tool_extrude(p: dict):  # solid swept from the sketch
@@ -261,9 +272,10 @@ def _tool_extrude(p: dict):  # solid swept from the sketch
         raise FeatureError("Extrude depth must be greater than zero")  # clear error
     z0 = float(p.get("z0", 0.0))  # start height
     solids = []  # one per outline
-    for j, f in enumerate(sketch_faces(_sketch_of(p), z0)):  # each outline
+    sk = _sketch_of(p)  # sketch
+    for j, f in enumerate(sketch_faces(sk, z0)):  # each outline
         mk = BRepPrimAPI_MakePrism(f, gp_Vec(0, 0, depth))  # sweep it
-        _name_swept(mk, f, j, "bottom", "top")  # semantic names: caps and one side face per sketch edge
+        _name_swept(mk, f, j, "bottom", "top", sk)  # semantic names: caps and one side face per sketch edge
         solids.append(mk.Shape())  # keep
     return _union(solids)  # one tool
 
@@ -276,7 +288,8 @@ def _tool_revolve(p: dict):  # solid revolved from the sketch about the sketch x
         raise FeatureError("Revolve angle must be between 0 and 360 degrees")  # clear error
     axis = {"x": gp_Dir(1, 0, 0), "y": gp_Dir(0, 1, 0)}[p.get("axis", "y")]  # axis direction through the origin
     z0 = float(p.get("z0", 0.0))  # sketch height
-    faces = sketch_faces(_sketch_of(p), z0)  # profiles
+    sk = _sketch_of(p)  # sketch
+    faces = sketch_faces(sk, z0)  # profiles
     for f in faces:  # a profile that crosses the axis would overlap itself
         x0, y0, _z0, x1, y1, _z1 = bbox(f)  # extent
         lo, hi = (x0, x1) if p.get("axis", "y") == "y" else (y0, y1)  # distance range from the axis
@@ -285,7 +298,7 @@ def _tool_revolve(p: dict):  # solid revolved from the sketch about the sketch x
     solids = []  # one per profile
     for j, f in enumerate(faces):  # each profile
         mk = BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, z0), axis), math.radians(angle))  # revolve
-        _name_swept(mk, f, j, "start", "end")  # semantic names
+        _name_swept(mk, f, j, "start", "end", sk)  # semantic names
         solids.append(mk.Shape())  # keep
     return _union(solids)  # revolved tool
 
