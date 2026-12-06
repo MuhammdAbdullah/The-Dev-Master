@@ -1,4 +1,4 @@
-"""Direct editing part of the Mechanical CAD workspace: ribbon tab 'Direct editing' (Move face, Offset face, Delete face, Replace face, Split, Combine). Mixed into the CAD workspace; the geometry is in engines/direct_edit.py. Move, offset, delete, replace and split are stored as 'direct' features in the history (faces are stored as pick descriptors, so they rebuild); Combine writes a separate body to cad/combined.step."""  # module purpose
+"""Direct editing part of the Mechanical CAD workspace: ribbon tab 'Direct editing' (Move face, Offset face, Delete face, Replace face, Split, Combine). Mixed into the CAD workspace; the geometry is in engines/direct_edit.py. Move, offset, delete, replace and split are stored as 'direct' features in the history (faces are stored as pick descriptors, so they rebuild); Delete boss and Combine are history features too: Delete boss finds the connected faces of the boss from one picked face, and Combine stores a copy of the second body inside the feature, so the whole history rebuilds."""  # module purpose
 
 from __future__ import annotations  # allow modern type hints
 
@@ -7,7 +7,7 @@ from ..engines import direct_edit as ded  # direct edit engine
 from ..engines import features as ftr  # history and errors
 from .cad_forms import FormMixin  # dialogs
 
-NAMES = {"move_face": "Move face", "offset_face": "Offset face", "delete_face": "Delete face", "replace_face": "Replace face", "split": "Split"}  # feature name base per operation
+NAMES = {"move_face": "Move face", "offset_face": "Offset face", "delete_face": "Delete face", "delete_boss": "Delete boss", "replace_face": "Replace face", "split": "Split", "combine": "Combine"}  # feature name base per operation
 
 
 class DirectEditMixin(FormMixin):  # methods added to the CAD workspace
@@ -63,19 +63,24 @@ class DirectEditMixin(FormMixin):  # methods added to the CAD workspace
     def de_move_face(self) -> bool:  # ribbon Direct editing > Move face
         if not self._de_need("Move face", 1):  # one flat face
             return False  # stop
-        values = self._ask_form("Move face", [("distance", "Distance along the face normal (negative = into the part)", "mm", 1.0, ())], ded.LIMITS)  # dialog
-        return bool(values) and self.add_direct("move_face", {"picked": self._de_picks()[:1], "distance": values["distance"]})  # add
+        values = self._ask_form("Move face", [("distance", "Distance along the face normal (negative = into the part)", "mm", 1.0, ()), ("conflict", "If it runs into another feature", "choice", "refuse", ("refuse", "merge"))], ded.LIMITS + " 'merge' = offset and merge: add or remove the swept material instead.")  # dialog
+        return bool(values) and self.add_direct("move_face", {"picked": self._de_picks()[:1], "distance": values["distance"], "merge": values.get("conflict") == "merge"})  # add
 
     def de_offset_face(self) -> bool:  # ribbon Direct editing > Offset face
         if not self._de_need("Offset face", 1):  # one face
             return False  # stop
-        values = self._ask_form("Offset face", [("distance", "Offset along the outward normal (a hole shrinks when positive)", "mm", 1.0, ())], ded.LIMITS)  # dialog
-        return bool(values) and self.add_direct("offset_face", {"picked": self._de_picks()[:1], "distance": values["distance"]})  # add
+        values = self._ask_form("Offset face", [("distance", "Offset along the outward normal (a hole shrinks when positive)", "mm", 1.0, ()), ("conflict", "If it runs into another feature", "choice", "refuse", ("refuse", "merge"))], ded.LIMITS + " 'merge' = offset and merge: add or remove the swept material instead.")  # dialog
+        return bool(values) and self.add_direct("offset_face", {"picked": self._de_picks()[:1], "distance": values["distance"], "merge": values.get("conflict") == "merge"})  # add
 
     def de_delete_face(self) -> bool:  # ribbon Direct editing > Delete face
         if not self._de_need("Delete face", 1):  # faces
             return False  # stop
         return self.add_direct("delete_face", {"picked": self._de_picks()})  # add
+
+    def de_delete_boss(self) -> bool:  # ribbon Direct editing > Delete boss
+        if not self._de_need("Delete boss", 1):  # one face of the boss
+            return False  # stop
+        return self.add_direct("delete_boss", {"picked": self._de_picks()[:1]})  # the connected faces are found when the feature is built
 
     def de_replace_face(self) -> bool:  # ribbon Direct editing > Replace face
         if not self._de_need("Replace face", 2):  # two faces
@@ -108,7 +113,7 @@ class DirectEditMixin(FormMixin):  # methods added to the CAD workspace
         if not tools:  # nothing to combine with
             self.ctx.report("Warning", "Direct editing: Combine: needs a second solid body: a sheet metal part, a weldment or a mold core/cavity.", "cad")  # explain
             return False  # stop
-        values = self._ask_form("Combine bodies", [("mode", "Operation", "choice", "union", ("union", "subtract", "intersect")), ("tool", "With", "choice", next(iter(tools)), tuple(tools))], "The result is a separate body (cad/combined.step) and the feature part stays as it is.")  # dialog
+        values = self._ask_form("Combine bodies", [("mode", "Operation", "choice", "union", ("union", "subtract", "intersect")), ("tool", "With", "choice", next(iter(tools)), tuple(tools))], "A copy of the other body is stored in the Combine feature of the history, so it rebuilds with the part; it does not follow later changes to the weldment, sheet metal or mold.")  # dialog
         return bool(values) and self.combine_bodies(values["mode"], values["tool"])  # run
 
     def _combine_bodies(self) -> dict:  # names of the other solid bodies and their shapes
@@ -123,26 +128,20 @@ class DirectEditMixin(FormMixin):  # methods added to the CAD workspace
             out["mold core"], out["mold cavity"] = sp.core, sp.cavity  # blocks
         return out  # bodies
 
-    def combine_bodies(self, mode: str, tool: str) -> bool:  # part (op) other body -> cad/combined.step
+    def combine_bodies(self, mode: str, tool: str) -> bool:  # part (op) other body, stored as a history feature that rebuilds
         tools = self._combine_bodies()  # other bodies
         if tool not in tools or self.part_shape is None:  # missing
             self.ctx.report("Warning", f"Direct editing: Combine: there is no body called '{tool}'.", "cad")  # explain
             return False  # stop
-        try:  # combine
-            result = ded.combine(self.part_shape, tools[tool], mode)  # boolean
-            out = self.ctx.project.path("cad")  # folder
-            out.mkdir(parents=True, exist_ok=True)  # make it
-            cad.occt_write_step(result, out / "combined.step")  # file
-            cad.occt_write_stl(result, out / "combined.stl")  # mesh
-        except (ftr.FeatureError, OSError) as exc:  # refused
+        try:  # store the tool body in the feature
+            text = ded.shape_to_text(tools[tool])  # compressed BREP
+        except (ftr.FeatureError, OSError) as exc:  # not storable
             self.ctx.report("Error", f"Direct editing: Combine: {exc}", "cad")  # message
             return False  # stop
-        self.combined_shape = result  # keep
-        va, vb, vr = ftr.volume(self.part_shape), ftr.volume(tools[tool]), ftr.volume(result)  # volumes
-        self.ctx.log(f"Combine ({mode}) part with {tool}: {va / 1000:.3f} and {vb / 1000:.3f} cm3 -> {vr / 1000:.3f} cm3, written to cad/combined.step.")  # numbers
-        self.ctx.project.dirty = True  # unsaved change
-        self._redraw()  # picture
-        return True  # done
+        ok = self.add_direct("combine", {"mode": mode, "tool": text, "tool_name": tool})  # history feature (builds first, refused when it fails)
+        if ok:  # numbers
+            self.ctx.log(f"Combine ({mode}) part with {tool}: a history feature; the {tool} body is stored as a copy of its shape at this moment.")  # say so
+        return ok  # done
 
     def edit_direct_feature(self, index: int) -> bool:  # double-click on a direct feature: change its distance
         f = self.features[index]  # feature

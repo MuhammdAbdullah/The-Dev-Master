@@ -24,7 +24,7 @@ def pick_faces(page, *descs):  # select faces of the part by (type, normal) in t
 
 def test_ribbon_tabs_are_wired_not_planned(page):
     for name in ("Structural member", "Trim/extend", "End cap", "Gusset", "Fillet bead", "Cut list", "Draft analysis", "Parting line", "Shut-off surfaces", "Parting surface", "Tooling split", "Scale",
-                 "Move face", "Offset face", "Delete face", "Replace face", "Split", "Combine"):
+                 "Move face", "Offset face", "Delete face", "Delete boss", "Replace face", "Split", "Combine"):
         assert page.tool_buttons[name].isEnabled(), name
 
 
@@ -135,11 +135,15 @@ def test_combine_with_sheet_metal_body(page):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.gp import gp_Pnt
     page.sm_shape = BRepPrimAPI_MakeBox(gp_Pnt(0, -15, 0), 30, 30, 10).Shape()  # overlaps the right half of the plate: 20 x 30 x 10
-    assert page.combine_bodies("intersect", "sheet metal")
-    assert ftr.volume(page.combined_shape) == pytest.approx(20 * 30 * 10, rel=1e-9)
-    assert page.combine_bodies("union", "sheet metal")
-    assert ftr.volume(page.combined_shape) == pytest.approx(12000 + 9000 - 6000, rel=1e-9)
-    assert page.ctx.project.path("cad/combined.step").exists()
+    assert page.combine_bodies("union", "sheet metal")  # a history feature now, not a side file
+    assert page.features[-1].kind == "direct" and page.features[-1].p["op"] == "combine"
+    assert ftr.volume(page.part_shape) == pytest.approx(12000 + 9000 - 6000, rel=1e-9)
+    assert not page.ctx.project.path("cad/combined.step").exists()
+    rebuilt = ftr.build(ftr.load_features(page._part_file()))  # saved and rebuilt from the file alone, without the sheet metal body
+    assert ftr.volume(rebuilt) == pytest.approx(15000, rel=1e-9)
+    assert page.combine_bodies("subtract", "sheet metal")  # (plate union tool) minus tool = plate minus the overlap
+    assert ftr.volume(page.part_shape) == pytest.approx(12000 - 6000, rel=1e-9)
+    assert [f.name for f in page.features[-2:]] == ["Combine 1", "Combine 2"]
     assert not page.combine_bodies("union", "nothing")
 
 
@@ -154,3 +158,15 @@ def test_weld_bead_is_drawn_and_listed_through_the_page(page):
     csv = page.ctx.project.path("cad/cut_list.csv").read_text()
     assert "Fillet welds (1)" in csv and "drawn" in csv
     assert "96 mm3" in page.wd_summary()
+
+
+def test_delete_boss_through_the_page_is_a_history_feature(page):
+    plate(page, 10.0)
+    base = ftr.volume(page.part_shape)
+    assert page.add_feature("extrude", {"sketch": "Sketch 2", "depth": 8.0, "z0": 10.0})  # the disc stands 8 mm on the plate
+    assert ftr.volume(page.part_shape) > base + 100
+    pick_faces(page, ("cylinder", None))  # ONE wall face of the boss is enough
+    assert page.de_delete_boss()
+    assert page.features[-1].kind == "direct" and page.features[-1].name == "Delete boss 1"
+    assert ftr.volume(page.part_shape) == pytest.approx(base, rel=1e-9)
+    assert ftr.volume(ftr.build(ftr.load_features(page._part_file()))) == pytest.approx(base, rel=1e-9)  # saved and rebuilt
