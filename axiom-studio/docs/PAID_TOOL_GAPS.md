@@ -4,9 +4,9 @@ Last updated: 6 December 2026. Online copy with comments: https://claude.ai/arti
 
 ## Summary
 
-Every feature area of the six paid tools has a usable open-source engine, but Axiom Studio's biggest gaps are the interactive editors: drawn schematics with click-to-probe, interactive routing (push and shove, diff pairs, length tuning), full part modelling (revolve, sweep, loft, patterns, sheet metal), IEC symbol drawing for panels, and a PLC hardware/device tree. The cross-tool links that the paid tools sell as add-ons (ECAD to MCAD sync, electrical to PLC I/O, PLC to 3D plant) are where Axiom's single shared project model can beat them, because no file round trip is needed.
+Every feature area of the seven paid tools has a usable open-source engine, but Axiom Studio's biggest gaps are the interactive editors: drawn schematics with click-to-probe, interactive routing (push and shove, diff pairs, length tuning), full part modelling (revolve, sweep, loft, patterns, sheet metal), IEC symbol drawing for panels, and a PLC hardware/device tree. The cross-tool links that the paid tools sell as add-ons (ECAD to MCAD sync, electrical to PLC I/O, PLC to 3D plant) are where Axiom's single shared project model can beat them, because no file round trip is needed.
 
-Compared: LTspice 26, Altium Designer 25, SOLIDWORKS 2026 (Premium plus Simulation, Electrical, PDM), Factory I/O 2.5, EPLAN Electric P8 2026 (Professional, with Pro Panel and Fluid), and TIA Portal V20 (STEP 7, WinCC Unified, Startdrive, PLCSIM). Axiom status was checked against branch `axiom-studio` at commit `5fa3439d` (PRs 1 to 17), plus open PRs 16 (PCB editor) and 21 to 26 (CAD features).
+Compared: LTspice 26, Altium Designer 25, SOLIDWORKS 2026 (Premium plus Simulation, Electrical, PDM), Factory I/O 2.5, EPLAN Electric P8 2026 (Professional, with Pro Panel and Fluid), TIA Portal V20 (STEP 7, WinCC Unified, Startdrive, PLCSIM), and Automation Studio P10 (hydraulics, pneumatics, electrical, PLC). A separate section lists the minor everyday features all of them share. Axiom status was checked against branch `axiom-studio` at commit `5fa3439d` (PRs 1 to 17), plus open PRs 16 (PCB editor) and 21 to 26 (CAD features).
 
 | Status | Meaning |
 | --- | --- |
@@ -15,7 +15,7 @@ Compared: LTspice 26, Altium Designer 25, SOLIDWORKS 2026 (Premium plus Simulati
 | Planned | Named in ROADMAP.md, cad\_todo.md, pcb\_todo.md or an open PR, not working yet |
 | Missing | Not in any Axiom document yet; new to-do item from this review |
 
-All six products are proprietary. Axiom copies their layouts, workflows and shortcuts only, never names, logos or icons, and no Axiom result is a safety or compliance certificate. Licences below are the engine's own; GPL-3.0 engines are fine because Axiom is GPL-3.0-or-later.
+All seven products are proprietary. Axiom copies their layouts, workflows and shortcuts only, never names, logos or icons, and no Axiom result is a safety or compliance certificate. Licences below are the engine's own; GPL-3.0 engines are fine because Axiom is GPL-3.0-or-later.
 
 ## LTspice (circuit simulation)
 
@@ -235,6 +235,116 @@ Axiom covers TIA Portal's programming core (all five IEC 61131-3 languages, tags
 | Exchange | AutomationML hardware exchange with ECAD | own CAEX writer | Missing |
 | Other brands | Studio 5000, GX Works, Sysmac, TwinCAT, CODESYS projects | PLCopen XML import; pycomm3, MC 3E, FINS, ADS (pyads, MIT) | Partial (live tags only) |
 
+## Automation Studio (fluid power, electrical and PLC simulation)
+
+Automation Studio P10 (Famic Technologies, proprietary) is the one tool that draws and simulates hydraulics, pneumatics, electrical controls, PLC ladder and GRAFCET in a single animated diagram, which is exactly Axiom's Fluid power plus Electrical plus PLC. Axiom has the sizing maths and a quick solver, but no ISO 1219 drawing, animation, component catalogues or failure scenarios yet. Hopsan (Apache-2.0) and OpenModelica's Fluid library (OSMC-PL / BSD) are the open simulation engines.
+
+| Area | Feature | Open alternative (licence) | Axiom |
+| --- | --- | --- | --- |
+| Hydraulics | ISO 1219 circuit drawing with pumps, valves, cylinders, motors, accumulators | QElectroTech fluid symbols (GPL-2.0); own editor | Planned (ISO 1219 in ROADMAP) |
+| Hydraulics | Dynamic simulation with animated flow, pressure colours and moving actuators | Hopsan (Apache-2.0), OpenModelica Fluid (OSMC-PL) | Partial (quick solver, no animation) |
+| Hydraulics | Cushioning, cavitation, friction, oil temperature and volume effects | Hopsan component models | Missing |
+| Hydraulics | Variable displacement pumps, load-sensing, proportional and servo valves | Hopsan | Partial (Hopsan files written, never run) |
+| Hydraulics | Mobile hydraulics (excavator, crane) with CAN bus joysticks | Hopsan + python-can (LGPL-3.0) | Missing |
+| Hydraulics | Manifold block design with auto-generated 3D block, cavities, cost | FreeCAD + own cavity library | Missing |
+| Hydraulics | Fittings, hose and line configurator | own tables | Missing |
+| Pneumatics | Pneumatic circuits, grippers, vacuum, cylinder sizing | own pneumatic solver (Hopsan has no pneumatic cylinder) | Partial (sizing and solver) |
+| Sizing | Component sizing from requirements (force, speed, pressure, flow) | own handcalc | Built (press brief to numbers) |
+| Catalogues | Manufacturer pre-configured products and online catalogue search | own parts DB, user-supplied data | Missing |
+| Electrical | Control circuits (relays, timers, contactors) simulated with the fluid circuit | ngspice for analogue; own discrete-event relay logic | Partial (wiring model, no relay simulation) |
+| Electrical | One-line diagrams, motors, drives, current transformers, thyristors, TRIACs | ngspice device models | Partial (through Circuit simulation) |
+| PLC | Ladder (with Siemens S7-1200 and Allen-Bradley styles), IEC 61131-10 XML export | Axiom PLC; PLCopen XML | Built (ladder, PLCopen XML) |
+| PLC | GRAFCET / SFC diagrams driving the circuit | Axiom SFC to ST | Built (SFC); Missing (live link to fluid diagram) |
+| PLC | Test a real PLC against the virtual machine over OPC | asyncua, Snap7, Modbus | Built (Hardware Link) |
+| HMI | 2D/3D HMI and control panels with buttons, lamps, gauges | Axiom Touchscreen (LVGL) | Partial |
+| Control | Block diagrams, PID with anti-windup, math blocks, transfer functions | python-control (BSD-3), OpenModelica | Missing |
+| Process | P&ID drawing with process components and virtual teaching benches | QElectroTech P&ID elements; own | Missing |
+| Robotics | Robot and cobot workshop | ROS 2, MoveIt 2 (BSD/Apache-2.0) | Partial (URDF only) |
+| Mechanics | Multibody system dynamics linked to the circuit | Project Chrono (BSD-3), OpenModelica MultiBody | Missing |
+| Wiring | 3D wire harness | WireViz, FreeCAD | Missing |
+| Instruments | Dynamic measuring instruments and plotters on any line | Axiom instruments | Partial (read ngspice only) |
+| Troubleshooting | Inject component failures (stuck valve, leak, broken wire) and what-if scenarios | own failure injection | Missing |
+| Safety | FMEA / FMECA worksheets linked to components | own FMEA table | Missing |
+| Training | Lessons, teachware and step-by-step workflows | Axiom Learn mode | Planned (Learn mode lessons) |
+| Publications | Interactive manuals with hyperlinks, tooltips and animated views | own HTML export | Missing |
+| Documents | Title block editor, BOM, purchase and cable lists, PDF/DXF/TIFF export, translation manager | Axiom Documents | Partial (BOM, PDF/DXF; no translation) |
+| Scripting | Python scripting | Axiom Python API | Partial |
+| Sharing | Free read-only viewer | own viewer mode | Missing |
+
+## Minor features
+
+These are the small tools people use hundreds of times a day without thinking about them. Axiom has the shell-level ones (shortcuts, command search, undo across workspaces, back and forward, themes) but lacks many editor basics: copy and paste, find and replace, autosave, recent files, printing, rulers and measuring. Most are small jobs, and together they decide whether the app feels finished.
+
+### Shared by all seven tools
+
+| Area | Small feature | Seen in | Axiom |
+| --- | --- | --- | --- |
+| Files | Autosave and crash recovery | all | Missing |
+| Files | Recent files list and pinned projects on the start page | all | Missing (recent workspaces only) |
+| Files | Project templates and example projects | all | Partial (RB-1, FC-1, examples) |
+| Files | Pack and go / archive project to one zip | SOLIDWORKS, EPLAN, Altium | Missing |
+| Files | File properties and custom properties (author, revision, part number) | all | Missing |
+| Edit | Copy, cut, paste, paste special, duplicate | all | Missing (Ctrl+C reserved) |
+| Edit | Find and replace across the project (text, tags, nets, devices) | all | Missing |
+| Edit | Undo and redo history list | all | Built (grouped steps); Missing (visible history list) |
+| Edit | Multi-select, select similar, selection filter | all | Partial |
+| Edit | Align, distribute, rotate, mirror, array copy | all | Partial (PCB editor) |
+| Edit | Lock objects against moving | Altium, SOLIDWORKS, EPLAN | Missing |
+| Edit | Properties panel editing many selected objects at once | all | Missing |
+| View | Zoom to fit, zoom to selection, named views, previous view | all | Partial (fit) |
+| View | Grid, snap, rulers, guides, unit switch (mm / inch / mil) | all | Partial (grid, snap) |
+| View | Split windows and multi-monitor tabs | all | Missing |
+| View | Mini-map / overview window | EPLAN, Altium | Missing |
+| View | Highlight net or signal across sheets and views | Altium, EPLAN, TIA | Missing |
+| Navigation | Command search | SOLIDWORKS, TIA, Altium | Built (Ctrl K) |
+| Navigation | Familiar keyboard shortcuts with editor and cheat sheet | all | Built (251 actions; many marked planned) |
+| Navigation | Mouse gestures and radial menu (S key toolbox) | SOLIDWORKS, Altium | Missing |
+| Navigation | Go to definition / jump between cross-references | TIA, EPLAN, Altium | Missing |
+| Navigation | Bookmarks and favourites | TIA, EPLAN | Missing |
+| Measure | Measure distance, angle, area on screen | all | Missing |
+| Annotate | Text notes, comments, redline mark-ups, sticky notes | all | Missing |
+| Annotate | Revision clouds and change marks | EPLAN, SOLIDWORKS | Missing |
+| Libraries | Favourite parts, recently used parts, library search with filters | all | Missing |
+| Libraries | User library with own parts and blocks | all | Partial (Part builder) |
+| Reports | Report templates the user can edit (columns, sort, group) | EPLAN, Altium, Automation Studio | Missing |
+| Reports | Export lists to Excel (XLSX) and CSV | all | Partial (CSV); Missing (XLSX) |
+| Output | Print and print preview, page setup, batch print | all | Missing (cheat sheet only) |
+| Output | PDF with bookmarks and clickable cross-references | EPLAN, Altium, Automation Studio | Missing |
+| Output | Export images (PNG, SVG) of any view | all | Partial |
+| Output | Title block editor and sheet templates | all | Partial (CAD drawings only) |
+| Settings | Per-user preferences, import and export of settings | all | Partial (settings page; no import/export) |
+| Settings | Toolbar and ribbon customisation, saved layouts | all | Missing |
+| Settings | Interface language and translated project texts | all | Missing |
+| Settings | Units, number formats, default standards (ISO / ANSI, IEC / NFPA) | all | Partial |
+| Help | Context help (F1) and tooltips with short descriptions | all | Built (F1 for shortcuts) |
+| Help | Tutorials and sample walkthroughs | all | Planned (Learn mode) |
+| Checks | Problems list with click-to-jump to the faulty object | all | Partial (Problems tab, no jump) |
+| Teamwork | Compare two versions, show differences | all | Missing |
+| Scripting | Macro recorder and scripting console | SOLIDWORKS, EPLAN, Automation Studio, Altium | Partial (Terminal tab; no recorder) |
+
+### Tool-specific small features
+
+| Tool | Small feature | Axiom |
+| --- | --- | --- |
+| LTspice | Labelled net names shown on wires, ctrl-right-click to edit any value, component value presets (E12 / E24 series picker) | Missing |
+| LTspice | Plot window: add trace by drag, delete trace, autorange, log/linear axes, colour per trace, mark points, copy plot to clipboard | Partial (autorange, log axes) |
+| LTspice | SPICE error log with line links, netlist view of a schematic | Partial (error text only) |
+| Altium | Board insight (hover info), cross-probe between schematic and PCB, net colours | Missing |
+| Altium | Room copy for repeated channels, smart paste, auto-numbering of designators (annotate) | Missing |
+| Altium | Measure distance and clearance between objects, 3D section view, layer sets and layer visibility | Partial (layer visibility) |
+| Altium | BOM with live supplier data, parameter manager for bulk edits | Partial (BOM) |
+| SOLIDWORKS | Instant 3D drag handles, breadcrumbs, shortcut bar (S key), magnifying glass, hide / isolate / transparency | Missing |
+| SOLIDWORKS | Appearances, decals, scenes; reference dimensions; smart dimension unit override | Missing |
+| SOLIDWORKS | Design checker, sketch repair, check sketch for feature, what's wrong dialog | Partial (rebuild errors to Problems) |
+| Factory I/O | Camera bookmarks, first-person fly mode, time scale (slow / fast / pause), item counters | Partial (pause) |
+| Factory I/O | Force a sensor or actuator by clicking it, show tag names on parts | Partial (forcing in PLC) |
+| EPLAN | Interruption points, potential colours, device navigator, cross-reference pop-up, terminal numbering automation | Missing |
+| EPLAN | Placeholder objects and value sets; automatic connection numbering by format | Partial (wire numbering) |
+| TIA Portal | Network comments in ladder, instance data views, monitor with modify value, tag watch on the editor, compare blocks | Partial (online values) |
+| TIA Portal | Auto-complete of tags, drag a tag into a network, rename with references updated | Missing |
+| Automation Studio | Animated colour of lines by pressure, show flow arrows, drag a slider to change load during simulation | Missing |
+| Automation Studio | Component properties sheet with datasheet link, simulation speed control, measuring probes on any line | Missing |
+
 ## Cross-tool integrations
 
 The paid tools link to each other through exported files or paid connectors (MCAD CoDesigner, CircuitWorks, AutomationML, PLCSIM drivers). In Axiom every workspace reads and writes the same project model, so each link becomes a shared object with a change notice instead of a file round trip. Each link should still export the open file format, so a user can hand work to someone on the paid tool.
@@ -257,6 +367,8 @@ The paid tools link to each other through exported files or paid connectors (MCA
 | EPLAN Fluid and electrical cross-references | Valve coils to electrical outputs | ISO 1219 + own | Fluid valves share signals with Electrical and PLC | Partial (press-to-electrical) |
 | BOM to ERP / PDM (all tools) | Combined BOM, revisions, release packages | CSV, XLSX, IPC-2581 BOM | Documents workspace merges PCB, CAD, panel and fluid BOMs | Built (combined BOM); Missing (XLSX) |
 
+Automation Studio adds one more link the others lack: hydraulic, pneumatic, electrical and PLC symbols live in one animated diagram and simulate together. In Axiom this is the same co-simulation Run button: a valve coil in Fluid power is the same signal as the PLC output and the wire in Electrical, so one clock drives all three, and a failure injected on the valve shows up in the PLC and the factory scene. Open format for exchange: FMI FMUs from Hopsan or OpenModelica.
+
 ## Prioritised to-do list
 
 Ordered by how often engineers, electricians and students use each feature in the paid tools, most used first. Items already in progress in an open PR are marked so they are finished, not restarted. The same list is in `axiom-studio/docs/PAID_TOOL_GAPS.md` in the repo.
@@ -274,6 +386,13 @@ Ordered by how often engineers, electricians and students use each feature in th
 - [ ] More factory parts: roller conveyors, curves, turntable, sorters, all 8 sensor types, operator panel, stations — Factory I/O
 - [ ] Ready training scenes (10 to start: A to B, set/reset, timers, counters, sorting by height and weight, pick and place, palletizer, warehouse, level control) — Factory I/O; important for students
 
+* [ ] ISO 1219 hydraulic and pneumatic circuit drawing with animated simulation (pressure colours, moving cylinders) — Automation Studio; Hopsan engine
+* [ ] Editor basics everywhere: copy, cut, paste, duplicate; find and replace across the project; autosave with crash recovery; recent files on the start page
+* [ ] Print and print preview, PDF with bookmarks and clickable cross-references, for every drawing workspace
+* [ ] Measure distance, angle and area on screen in PCB, CAD, Electrical and Factory
+* [ ] Problems list that jumps to the faulty object; visible undo history list
+* [ ] Properties panel that edits many selected objects at once; zoom to selection, named views, unit switch (mm / inch / mil)
+
 ### Tier 2: weekly use
 
 - [ ] Live two-way PCB to CAD sync with change preview, plus IDX and IDF export — Altium CoDesigner / CircuitWorks
@@ -289,6 +408,14 @@ Ordered by how often engineers, electricians and students use each feature in th
 - [ ] Switching power tools: efficiency report, steady-state detection, Alt-click power, saved plot layouts — LTspice
 - [ ] Modal, buckling and fatigue studies; analysis on real CAD bodies with face-picked loads — SOLIDWORKS Simulation
 
+* [ ] Relay and contactor logic simulated together with the fluid circuit and PLC (one clock) — Automation Studio
+* [ ] Failure injection and what-if troubleshooting (stuck valve, leak, broken wire, failed sensor) shared by Fluid, Electrical, PLC and Factory — Automation Studio, Factory I/O
+* [ ] Component catalogues with sizing: pumps, valves, cylinders with datasheet links — Automation Studio
+* [ ] Cross-probe and highlight a net or signal across schematic, PCB, wiring and PLC views; go to definition and cross-reference jumps
+* [ ] Library favourites, recently used parts, filtered search; user report templates; XLSX export of every list
+* [ ] Annotations: notes, comments, redline mark-ups and revision clouds on any sheet
+* [ ] Tool-specific quick wins: LTspice E-series value picker and plot trace tools; Altium designator annotate and smart paste; SOLIDWORKS drag handles, hide / isolate / transparency; TIA tag auto-complete and rename with references; Factory I/O time scale and camera bookmarks; EPLAN interruption points and device navigator
+
 ### Tier 3: monthly or specialist
 
 - [ ] Revision control and project compare for electrical, PCB and CAD (Git based) — EPLAN, Altium, PDM
@@ -301,6 +428,13 @@ Ordered by how often engineers, electricians and students use each feature in th
 - [ ] Multi-language texts and change of standard (IEC to NFPA) — EPLAN
 - [ ] Rendering (Blender Cycles), CAM (FreeCAD CAM), tolerance stack-up — SOLIDWORKS
 - [ ] Factory SDK / web API for external controllers; PLCSIM Advanced connection through OPC UA — Factory I/O
+
+* [ ] Hydraulic manifold block design with 3D block and cost, fittings and hose configurator, mobile hydraulics with CAN joysticks — Automation Studio
+* [ ] P&ID drawing, block diagrams and PID control blocks (python-control), multibody dynamics linked to circuits — Automation Studio
+* [ ] FMEA / FMECA worksheet linked to components; interactive HTML service manuals — Automation Studio
+* [ ] Pack and go to one zip, file custom properties, settings import / export, ribbon customisation and saved layouts, interface language
+* [ ] Mouse gestures and radial command menu, bookmarks and favourites, split windows and multi-monitor tabs, mini-map, macro recorder
+* [ ] Read-only viewer mode for sharing projects with people who do not edit
 
 Not planned: compiling and downloading programs into Siemens, Rockwell, Mitsubishi or Omron CPUs (needs the vendors' proprietary tools), certified safety programs, and encrypted vendor SPICE models. Axiom shows these as limits rather than pretending to support them.
 
@@ -323,3 +457,5 @@ Pages opened for this review on 6 December 2026. Feature details not on these pa
 - [QElectroTech 0.100 release](https://qelectrotech.org/forum/viewtopic.php?id=3099)
 - [ECAD / MCAD collaboration with IDX, FOSDEM 2026](https://fosdem.org/schedule/event/UHBKS8-ecad-mcad-collaboration-idx)
 - Axiom Studio: `axiom-studio/docs/PROJECT_STATUS.md`, `ROADMAP.md`, `cad_todo.md` and PRs 13 to 26 in MuhammdAbdullah/The-Dev-Master
+
+* [Automation Studio Professional Edition](https://www.famictech.com/en/automation-studio), [What's new in P9](https://www.famictech.com/en/Products/Automation-Studio/Professional-Edition/Whats-New-P9) and [Automation Studio on Wikipedia](https://en.wikipedia.org/wiki/Automation_Studio)
