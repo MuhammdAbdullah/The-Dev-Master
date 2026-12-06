@@ -192,7 +192,7 @@ jobs:
           # Python version
           python-version: "3.12"
       # Official Windows builds from their GitHub releases
-      - name: Hopsan, SU2 and Elmer
+      - name: Hopsan
         # Downloads (each may fail on its own; the matching test then skips and says so)
         continue-on-error: true
         # Token for the public release downloads
@@ -204,8 +204,21 @@ jobs:
           gh release download -R Hopsan/hopsan --pattern 'Hopsan-*-win64-zip.zip' -D $env:TEMP\hopsan
           Expand-Archive (Get-ChildItem $env:TEMP\hopsan\*.zip)[0].FullName -DestinationPath C:\Hopsan
           $cli = (Get-ChildItem C:\Hopsan -Recurse -Filter hopsancli.exe)[0]; echo $cli.DirectoryName >> $env:GITHUB_PATH
-          gh release download -R su2code/SU2 --pattern 'SU2-*-win64.zip' -D $env:TEMP\su2
-          Expand-Archive (Get-ChildItem $env:TEMP\su2\*.zip)[0].FullName -DestinationPath C:\SU2
+      # SU2's Windows release (asset names change between versions, so pick from the list)
+      - name: SU2
+        # Optional
+        continue-on-error: true
+        # Token
+        env:
+          # GitHub token
+          GH_TOKEN: ${{ github.token }}
+        # PowerShell
+        run: |
+          $su2a = gh api "repos/su2code/SU2/releases?per_page=5" --jq '.[].assets[] | [.name, .browser_download_url] | @tsv' | ForEach-Object { ,($_ -split "`t") }
+          $su2a | ForEach-Object { Write-Host "SU2 asset: $($_[0])" }
+          $pick = $su2a | Where-Object { $_[0] -match 'win' -and $_[0] -notmatch 'mpi' -and $_[0] -match '\.zip$' } | Select-Object -First 1
+          New-Item -ItemType Directory -Force $env:TEMP\su2 | Out-Null; Invoke-WebRequest $pick[1] -OutFile $env:TEMP\su2\su2.zip
+          Expand-Archive $env:TEMP\su2\su2.zip -DestinationPath C:\SU2
           $su2 = (Get-ChildItem C:\SU2 -Recurse -Filter SU2_CFD.exe)[0]; echo $su2.DirectoryName >> $env:GITHUB_PATH
       # Elmer's Windows release (installer or zip, whichever the release has)
       - name: Elmer
@@ -217,9 +230,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # PowerShell
         run: |
-          gh release download -R ElmerCSC/elmerfem --pattern '*indows*' -D $env:TEMP\elmer
-          Get-ChildItem $env:TEMP\elmer
-          $f = (Get-ChildItem $env:TEMP\elmer)[0]
+          $ea = gh api "repos/ElmerCSC/elmerfem/releases?per_page=15" --jq '.[].assets[] | [.name, .browser_download_url] | @tsv' | ForEach-Object { ,($_ -split "`t") }
+          $ea | ForEach-Object { Write-Host "Elmer asset: $($_[0])" }
+          $pick = $ea | Where-Object { $_[0] -match '(?i)win' -and $_[0] -match '(?i)\.(zip|exe)$' -and $_[0] -notmatch '(?i)mpi' } | Select-Object -First 1
+          if (-not $pick) { $pick = $ea | Where-Object { $_[0] -match '(?i)win' -and $_[0] -match '(?i)\.(zip|exe)$' } | Select-Object -First 1 }
+          New-Item -ItemType Directory -Force $env:TEMP\elmer | Out-Null; $f = Join-Path $env:TEMP\elmer $pick[0]; Invoke-WebRequest $pick[1] -OutFile $f; $f = Get-Item $f
           if ($f.Extension -eq '.zip') { Expand-Archive $f.FullName -DestinationPath C:\Elmer } else { Start-Process $f.FullName -ArgumentList '/S','/D=C:\Elmer' -Wait }
           $s = (Get-ChildItem C:\Elmer -Recurse -Filter ElmerSolver.exe)[0]; echo $s.DirectoryName >> $env:GITHUB_PATH
       # The app and gmsh (meshes for SU2)
