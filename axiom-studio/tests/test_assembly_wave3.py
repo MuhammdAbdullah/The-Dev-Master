@@ -331,3 +331,51 @@ def test_documents_exploded_drawing_uses_the_saved_steps(tmp_path):
     shutil.rmtree(p.path("cad"))  # no assembly any more
     ws.refresh()  # back to the plain factor
     assert (ws.explode.minimum(), ws.explode.maximum()) == (0, 30)  # old slider
+
+
+# ---- 8: lightweight boxes and level of detail on 200 components ------------------------------------------------------------
+def test_level_of_detail_rule_by_hand():
+    from axiom.engines import assembly_view as av  # view
+    boxes = {"near": (0, 0, 0, 10, 10, 10), "mid": (300, 0, 0, 310, 10, 10), "far": (1950, 0, 0, 1960, 10, 10)}  # three 10 mm cubes, diagonal 17.32 mm
+    lv = av.lod_levels(boxes, (5.0, 5.0, 5.0))  # eye at the centre of the first cube
+    # near: the eye is inside its sphere -> full. mid: centre 305 -> distance 300 - 8.66 = 291.3, ratio 17.32 / 291.3 = 0.0595 -> coarse (0.02 to 0.10).
+    # far: centre 1955 -> distance 1950 - 8.66 = 1941.3, ratio 0.00892 < 0.02 -> box
+    assert lv == {"near": "full", "mid": "coarse", "far": "box"}  # levels
+
+
+def test_200_components_timing_full_vs_level_of_detail_vs_lightweight():
+    import time  # clock
+    from axiom.engines import assembly_view as av  # view
+    from axiom.engines import picking as pk  # tessellation
+    n = 200  # components
+    shape = cyl(20, 40)  # one r 20 x 40 mm part (diagonal 89.4 mm), shared by all
+    comps = [asm.Component(f"P{i}", "part", (i % 40) * 200.0, (i // 40) * 200.0, 0.0) for i in range(n)]  # 40 x 5 grid, 200 mm apart
+    a = asm.Assembly(comps)  # assembly
+    local = {c.name: shape for c in comps}  # the same part
+    cache = av.ComponentCache()  # cache
+    t0 = time.perf_counter()  # start
+    placed = cache.placed(a, local)  # place all
+    t_place = time.perf_counter() - t0  # seconds
+    assert len(placed) == n and cache.stats.placed_rebuilt == n  # all placed
+    def run(**kw):  # mesh everything once in a fresh cache, return (seconds, stats)
+        c2 = av.ComponentCache()  # fresh
+        c2.placed(a, local)  # shapes
+        c2.begin_draw()  # counters
+        t = time.perf_counter()  # start
+        for name, shp in c2.placed(a, local).items():  # each
+            kwargs = {k: (v[name] if isinstance(v, dict) else v) for k, v in kw.items()}  # per component settings
+            c2.mesh(name, shp, pk.tessellate, size=lambda m: len(m.triangles), coarse=lambda sh: pk.tessellate(sh, av.coarse_deflection(sh)), **kwargs)  # mesh
+        return time.perf_counter() - t, c2.stats  # result
+    t_full, s_full = run()  # everything at full detail
+    t_box, s_box = run(lightweight=True)  # everything lightweight
+    eye = (0.0, 0.0, 100.0)  # camera near the first corner of the grid
+    levels = av.lod_levels({nm: ft.bbox(s) for nm, s in placed.items()}, eye)  # by distance
+    t_lod, s_lod = run(lod=levels)  # level of detail
+    counts = {k: list(levels.values()).count(k) for k in ("full", "coarse", "box")}  # how many of each
+    print(f"\n200 components: place {t_place * 1000:.0f} ms; full {t_full * 1000:.0f} ms / {s_full.triangles} triangles; "
+          f"lightweight {t_box * 1000:.0f} ms / {s_box.triangles} triangles; level of detail {t_lod * 1000:.0f} ms / {s_lod.triangles} triangles {counts}")  # numbers shown in the test log
+    assert s_box.triangles == 12 * n and s_box.meshes_deferred == n and s_box.meshes_built == 0  # a box is 12 triangles; nothing meshed
+    assert all(v > 0 for v in counts.values())  # the grid reaches all three levels
+    assert s_lod.meshes_built == counts["full"] + counts["coarse"] and s_lod.meshes_coarse == counts["coarse"] and s_lod.meshes_deferred == counts["box"]  # built where needed
+    assert s_lod.triangles < s_full.triangles and s_box.triangles < s_lod.triangles  # fewer triangles at each step
+    assert t_box < t_full and t_lod < t_full  # and less time (loose: only the order, the machine may be busy)

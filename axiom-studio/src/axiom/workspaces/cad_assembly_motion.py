@@ -27,6 +27,7 @@ class AssemblyMotionMixin:  # methods added to the CAD workspace
         self.explode_progress = 0.0  # 0 = assembled, n = all n steps done
         self.last_motion = None  # last sweep result
         self.last_path = None  # last continuous sweep result
+        self.lod_eye = None  # camera position for level of detail (None = every component at full detail)
         self._asm_panel = None  # created on first use
 
     def assembly_cost_text(self) -> str:  # numbers of the last redraw
@@ -299,6 +300,12 @@ class AssemblyMotionMixin:  # methods added to the CAD workspace
     def lightweight_tool(self) -> bool:  # ribbon Assembly > Lightweight: toggle box display for all components
         on = not all(c.lightweight for c in self.assembly.components)  # switch everyone
         return self.set_lightweight(on)  # apply
+
+    def set_level_of_detail(self, eye) -> bool:  # draw far components with a coarse mesh or a box by their apparent size seen from eye (x, y, z mm); None switches it off
+        self.lod_eye = None if eye is None else tuple(float(v) for v in eye)  # remember
+        self._after_assembly_change("Level of detail " + ("off" if eye is None else f"from {self.lod_eye}"))  # redraw
+        self.ctx.log("Assembly cost: " + self.assembly_cost_text())  # numbers
+        return True  # done
 
     def set_lightweight(self, on: bool, names: list[str] | None = None) -> bool:  # draw components as boxes (True) or resolve their meshes (False)
         for c in self.assembly.components:  # each

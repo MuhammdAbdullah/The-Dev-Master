@@ -10,6 +10,7 @@ from ..engines import assembly_structure as ast  # sub-assemblies
 from ..engines import assembly_view as av  # explode steps, bounding boxes
 from ..engines import cad  # CAD engine (STEP reading, STL writing)
 from ..engines import fasteners as fst  # fastener library
+from ..engines import picking as pk  # tessellation
 from ..engines import features as ftr  # shapes and errors
 from . import cad_features_ui as fui  # dialogs
 
@@ -132,11 +133,14 @@ class AssemblyMixin:  # methods added to the CAD workspace
         values = self._ask_assembly("mate", {"@component": names})  # dialog
         return bool(values) and self.add_mate(values["kind"], values["a"], values["b"], values["gap"])  # add
 
-    def add_mate(self, kind: str, a: str, b: str, gap: float = 0.0) -> bool:  # position mate: b moves relative to a
+    def add_mate(self, kind: str, a: str, b: str, gap: float = 0.0) -> bool:  # position mate: b moves relative to a. All mates are solved together, so a new position mate of the same kind between the same two components replaces the earlier one (two different gaps cannot both hold)
         mate = asm.Mate(kind, a, b, gap)  # new mate
+        old = [m for m in self.assembly.mates if (m.kind, m.a, m.b) == (kind, a, b)]  # same relationship, earlier
+        self.assembly.mates = [m for m in self.assembly.mates if m not in old]  # replaced
         self.assembly.mates.append(mate)  # keep it
         if not self._refresh_assembly():  # does not solve
             self.assembly.mates.remove(mate)  # undo
+            self.assembly.mates += old  # bring the earlier ones back
             self._refresh_assembly(quiet=True)  # restore
             return False  # failed
         self._after_assembly_change(f"Mate {kind}: {b} on {a}")  # save and redraw
@@ -224,19 +228,26 @@ class AssemblyMixin:  # methods added to the CAD workspace
             return False  # draw as usual
         self._asm_cache.begin_draw()  # new cost numbers
         off = av.explode_offsets(self.assembly, self.explode_progress) if self.assembly.explode_steps and self.explode_progress > 0 else {}  # exploded view moves the meshes, not the shapes
+        eye = getattr(self, "lod_eye", None)  # camera position for level of detail, None = off
+        levels = av.lod_levels({n: ftr.bbox(s) for n, s in self._asm_placed.items()}, eye) if eye is not None else {}  # full, coarse or box by apparent size
         for i, c in enumerate(self.assembly.components):  # each component
             shape = self._asm_placed.get(c.name)  # placed shape
             if shape is None:  # not built
                 continue  # skip
-            mesh = self._asm_cache.mesh(c.name, shape, lambda sh, n=c.name: self._tessellate_pick(n, sh), c.lightweight, lambda m: len(m.triangles))  # cached mesh, or a box when lightweight
+            lod = levels.get(c.name, "full")  # level of detail by distance
+            mesh = self._asm_cache.mesh(c.name, shape, lambda sh, n=c.name: self._tessellate_pick(n, sh), c.lightweight, lambda m: len(m.triangles), lod, lambda sh: pk.tessellate(sh, av.coarse_deflection(sh)))  # cached mesh, a coarse one far away, or a box when lightweight
             colour = self.colour_of(c.name, COLOURS[i % len(COLOURS)])  # its own colour or the next in the cycle
             shift = off.get(c.name, (0.0, 0.0, 0.0))  # explode offset
-            if c.lightweight:  # box only
+            if c.lightweight or lod == "box":  # box only
                 self._forget_body(c.name)  # not pickable
                 self.view.add_body(mesh, colour, shift, key=c.name)  # bounding box
                 continue  # next
             if self._asm_cache.stats.per_component[c.name][2] == "built" or not self.ctx.project.path(f"cad/asm_{c.name}.stl").exists():  # file only when the mesh changed
                 cad.occt_write_stl(shape, self.ctx.project.path(f"cad/asm_{c.name}.stl"))  # STL kept for other tools
+            if lod == "coarse":  # simplified mesh: drawn, not pickable
+                self._forget_body(c.name)  # picks refer to the full mesh
+                self.view.add_body(mesh.triangles, colour, shift, key=c.name)  # coarse triangles
+                continue  # next
             self.view.add_body(mesh.triangles, colour, shift, key=c.name, pick=mesh)  # triangles know their face, polylines their edge
         return True  # drawn
 
