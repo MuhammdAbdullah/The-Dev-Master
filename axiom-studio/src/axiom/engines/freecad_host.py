@@ -45,12 +45,20 @@ def chassis(job):  # parametric RB-1 chassis as a FreeCAD document
         cyl.Radius, cyl.Height = p["hole_d"] / 2, p["thickness"] + 2  # size
         cyl.Placement.Base = FreeCAD.Vector(x, y, -1)  # position
         cutters.append(cyl)  # keep it
-        c = p.get("hole_chamfer", 0)  # lead-in size
-        if c > 0:  # chamfer = cone on the top face
-            cone = doc.addObject("Part::Cone", f"HoleChamfer{i + 1}")  # lead-in cone
-            cone.Radius1, cone.Radius2, cone.Height = p["hole_d"] / 2, p["hole_d"] / 2 + c + 1e-3, c + 1e-3  # 45 degrees, slightly oversize for a clean cut
-            cone.Placement.Base = FreeCAD.Vector(x, y, p["thickness"] - c)  # sits in the top face
-            cutters.append(cone)  # keep it
+        kind = p.get("hole_type", "plain")  # Hole tool style
+        r = p["hole_d"] / 2  # hole radius
+        if kind == "counterbore":  # flat-bottomed recess
+            recess = doc.addObject("Part::Cylinder", f"Counterbore{i + 1}")  # recess
+            recess.Radius, recess.Height = p["cbore_d"] / 2, p["cbore_depth"] + 1  # sticks out of the top so the cut is clean
+            recess.Placement.Base = FreeCAD.Vector(x, y, p["thickness"] - p["cbore_depth"])  # sits in the top face
+            cutters.append(recess)  # keep it
+        else:  # cone: countersink, or a small chamfer on plain holes
+            c = (p["csink_d"] / 2 - r) if kind == "countersink" else p.get("hole_chamfer", 0)  # cone height = radius growth at 45 degrees
+            if c > 0:  # feature on
+                cone = doc.addObject("Part::Cone", f"HoleCone{i + 1}")  # countersink or chamfer cone
+                cone.Radius1, cone.Radius2, cone.Height = r, r + c + 1e-3, c + 1e-3  # 90 degrees, slightly oversize for a clean cut
+                cone.Placement.Base = FreeCAD.Vector(x, y, p["thickness"] - c)  # sits in the top face
+                cutters.append(cone)  # keep it
     tools = doc.addObject("Part::MultiFuse", "Cutters")  # all cutters in one
     tools.Shapes = cutters  # members
     body = doc.addObject("Part::Cut", "Chassis")  # plate minus cutters

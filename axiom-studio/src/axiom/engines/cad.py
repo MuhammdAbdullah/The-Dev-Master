@@ -29,10 +29,15 @@ class ChassisParams:  # RB-1 chassis plate (all mm); every number is editable in
     board_hole_pitch_y: float = 50.0  # PCB mounting hole spacing along y
     material: str = "PLA"  # material for mass and inertia
     corner_fillet: float = 0.0  # radius of the four vertical plate corners; 0 = sharp
-    hole_chamfer: float = 0.0  # 45 degree lead-in on the top of each mounting hole; 0 = none
+    hole_chamfer: float = 0.0  # 45 degree lead-in on the top of each mounting hole; 0 = none (plain holes only)
+    hole_type: str = "plain"  # board mounting holes: plain, counterbore or countersink
+    cbore_d: float = 6.0  # counterbore diameter
+    cbore_depth: float = 2.0  # counterbore depth from the top face
+    csink_d: float = 6.4  # countersink diameter at the top face (90 degree countersink)
 
 
 OPTIONAL_PARAMS = ("corner_fillet", "hole_chamfer")  # parameters that may be 0 (feature off)
+HOLE_TYPES = ("plain", "counterbore", "countersink")  # board hole styles the Hole tool can make
 
 
 @dataclass  # plain record
@@ -113,10 +118,14 @@ def _occt_chassis(p: ChassisParams, out_dir: Path) -> CadResult:  # same chassis
     for hx, hy in board_holes(p):  # PCB mounting holes
         cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(hx, hy, -1), gp_Dir(0, 0, 1)), p.hole_d / 2, p.thickness + 2).Shape()  # drill
         shape = BRepAlgoAPI_Cut(shape, cyl).Shape()  # cut it
-        if p.hole_chamfer > 0:  # lead-in cone on the top face
-            r, c = p.hole_d / 2, p.hole_chamfer  # hole radius and chamfer size
+        r = p.hole_d / 2  # hole radius
+        if p.hole_type == "counterbore":  # flat-bottomed recess for a socket head
+            recess = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(hx, hy, p.thickness - p.cbore_depth), gp_Dir(0, 0, 1)), p.cbore_d / 2, p.cbore_depth + 1).Shape()  # sticks out of the top so the cut is clean
+            shape = BRepAlgoAPI_Cut(shape, recess).Shape()  # cut the counterbore
+        elif p.hole_type == "countersink" or (p.hole_type == "plain" and p.hole_chamfer > 0):  # 90 degree cone on the top face (a chamfer is a small countersink)
+            c = (p.csink_d / 2 - r) if p.hole_type == "countersink" else p.hole_chamfer  # cone height = radius growth at 45 degrees
             cone = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(hx, hy, p.thickness - c), gp_Dir(0, 0, 1)), r, r + c + 1e-3, c + 1e-3).Shape()  # slightly oversize so the cut is clean
-            shape = BRepAlgoAPI_Cut(shape, cone).Shape()  # cut the chamfer
+            shape = BRepAlgoAPI_Cut(shape, cone).Shape()  # cut the cone
     step = out_dir / "chassis.step"  # STEP output
     stl = out_dir / "chassis.stl"  # STL output
     occt_write_step(shape, step)  # write STEP

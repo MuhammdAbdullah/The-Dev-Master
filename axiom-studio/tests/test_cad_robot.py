@@ -78,6 +78,46 @@ def test_fillet_and_chamfer_limits():  # impossible sizes are rejected before a 
     assert any("negative" in m for m in chassis_problems(cad.ChassisParams(corner_fillet=-1.0)))  # negative
 
 
+def _hole_style_volume(p):  # hand calculation of the chassis volume for the Hole tool styles
+    r = p.hole_d / 2  # hole radius
+    v = _plate_volume(p)  # plain holes, no fillet or chamfer
+    if p.hole_type == "counterbore":  # recess is a cylinder ring
+        v -= 4 * math.pi * ((p.cbore_d / 2) ** 2 - r ** 2) * p.cbore_depth  # four recesses
+    elif p.hole_type == "countersink":  # 90 degree cone: frustum minus the hole it replaces
+        big = p.csink_d / 2  # radius at the top face
+        h = big - r  # 45 degrees: depth equals radius growth
+        v -= 4 * (math.pi * h / 3 * (big ** 2 + big * r + r ** 2) - math.pi * r ** 2 * h)  # four countersinks
+    return v  # mm^3
+
+
+@pytest.mark.skipif(not cad.backend_name(), reason="no CAD kernel installed")  # needs OCP or FreeCAD
+@pytest.mark.parametrize("kind", ["counterbore", "countersink"])  # the two new Hole tool styles
+def test_hole_tool_default_backend(tmp_path, kind):  # whichever backend build_chassis picks
+    p = cad.ChassisParams(hole_type=kind)  # default sizes
+    res = cad.build_chassis(p, tmp_path)  # build
+    assert res.mass.volume_mm3 == pytest.approx(_hole_style_volume(p), rel=2e-3)  # matches hand calculation
+    assert res.mass.volume_mm3 < _plate_volume(cad.ChassisParams())  # material was removed
+
+
+@pytest.mark.parametrize("kind", ["counterbore", "countersink"])  # the two new Hole tool styles
+def test_hole_tool_opencascade_backend(tmp_path, kind):  # OCP path directly, so it is tested even when FreeCAD is installed
+    pytest.importorskip("OCP")  # needs the OpenCASCADE wheel
+    p = cad.ChassisParams(hole_type=kind)  # default sizes
+    res = cad._occt_chassis(p, tmp_path)  # OCP backend
+    assert res.mass.volume_mm3 == pytest.approx(_hole_style_volume(p), rel=2e-3)  # matches hand calculation
+
+
+def test_hole_tool_limits():  # impossible hole styles are rejected before a build
+    from axiom.assistant.ops import chassis_problems  # geometry checks
+    assert chassis_problems(cad.ChassisParams(hole_type="counterbore")) == []  # defaults fine
+    assert chassis_problems(cad.ChassisParams(hole_type="countersink")) == []  # defaults fine
+    assert any("hole_type" in m for m in chassis_problems(cad.ChassisParams(hole_type="tapped")))  # unknown style
+    assert any("Counterbore" in m for m in chassis_problems(cad.ChassisParams(hole_type="counterbore", cbore_d=3.0)))  # narrower than the hole
+    assert any("Counterbore" in m for m in chassis_problems(cad.ChassisParams(hole_type="counterbore", cbore_depth=4.0)))  # as deep as the plate
+    assert any("Countersink" in m for m in chassis_problems(cad.ChassisParams(hole_type="countersink", csink_d=3.0)))  # narrower than the hole
+    assert any("Countersink" in m for m in chassis_problems(cad.ChassisParams(hole_type="countersink", csink_d=40.0)))  # reaches the next hole
+
+
 def test_urdf_from_template_is_valid(tmp_path):  # URDF has every link and joint and passes check_urdf
     p = Project.create(tmp_path / "rb1", "RB-1")  # project
     load_robot_buggy(p)  # template robot
