@@ -8,7 +8,10 @@ A relation refers to entities by id (`ents`) and to the point or side used on ea
 Method: damped Gauss-Newton (Levenberg-Marquardt) with a finite-difference Jacobian, run separately on each group of entities that share relations.
 The step is the smallest change that satisfies the relations, so unconstrained parts stay where they were drawn. If a solve fails it is retried from slightly nudged starting points.
 Analysis at the solution: degrees of freedom = unknowns - rank of the Jacobian; every entity is classed fully defined (no unknown of it can move), under-defined, over-defined (it takes part in a redundant relation) or conflicting (it takes part in a relation set that cannot hold; the relations are named in the message).
-Limits: tolerance 1e-6 mm on every relation; the rank test uses a fixed numerical threshold, so a nearly singular sketch can be reported one degree off; no conics; rectangles stay axis-aligned (use Sketch.add_rect_lines for a rotatable one).
+Rank: the degrees of freedom come from a rank-revealing factorisation of the row- and column-scaled Jacobian (SVD with numpy when it is installed, otherwise a pure-Python QR with column pivoting). The threshold is relative to the largest singular value (RANK_REL = 1e-8), a few times above the noise of the central-difference Jacobian (about 1e-9), so two constraints whose directions differ by 1e-6 rad are still told apart; below about 1e-7 rad they count as one.
+Conflicts: found by a chunked deletion filter (binary shrinking of the relation set while it stays unsolvable), which returns one minimal set of relations that cannot hold together using O(k log n) solves instead of one solve per relation.
+Rotatable rectangles: an entity with `rotatable` set adds its turn angle (degrees, in `e`) to the unknowns; corners c0..c3 and the sides follow it, so horizontal, vertical, parallel, perpendicular, angle, length and the others work on its sides.
+Limits: tolerance 1e-6 mm on every relation; no relation to the points of a conic's middle (conics are splines through sampled points, see sketch_conics); rank is numerical and cannot tell constraints closer than about 1e-7 rad.
 """  # module purpose
 
 from __future__ import annotations  # allow modern type hints
@@ -16,14 +19,24 @@ from __future__ import annotations  # allow modern type hints
 import math  # geometry
 from dataclasses import dataclass, field  # records
 
-from .sketch_geom import arc_point, spline_end_tangent  # arc ends, spline end directions
+from .sketch_geom import arc_point, rect_corners, spline_end_tangent  # arc ends, rectangle corners, spline end directions
 
 RELATIONS = ("horizontal", "vertical", "coincident", "equal", "parallel", "perpendicular", "tangent", "fixed", "midpoint", "concentric", "collinear", "symmetric", "pointon")  # names
 DIMENSIONS = ("length", "radius", "diameter", "distance", "hdist", "vdist", "angle", "major", "minor")  # driving sizes
 RECT_SIDES = ("bottom", "right", "top", "left")  # sides of a rectangle
 ACCEPT_ERR = 1e-6  # a solution is accepted when every relation is within this (mm)
-RANK_TOL = 1e-5  # threshold of the rank test on normalised rows
-MAX_TRIALS = 40  # most relations tried one by one when looking for the cause of a conflict
+RANK_REL = 1e-8  # a singular value (or pivot) below this fraction of the largest counts as zero
+RANK_TOL = 3e-8  # a row that leaves less than this after removing earlier rows adds nothing (unit rows)
+USE_NUMPY = True  # tests set this to False to exercise the pure-Python path
+
+try:  # numpy is optional
+    import numpy as _np
+except ImportError:  # pure Python then
+    _np = None
+
+
+def _numpy():  # the numpy module when it is installed and allowed, else None
+    return _np if USE_NUMPY else None
 
 
 @dataclass  # plain record
@@ -42,8 +55,10 @@ class SolveResult:  # outcome of a solve
 # ---- variables and named parts ------------------------------------------------------
 def _params(e) -> list:  # keys of the numbers that define an entity
     k = e.kind  # kind
-    if k in ("line", "rect"):  # four numbers
-        return ["a", "b", "c", "d"]  # ends or origin and size
+    if k == "rect":  # origin, size and (rotatable only) the turn angle
+        return ["a", "b", "c", "d", "e"] if getattr(e, "rotatable", False) else ["a", "b", "c", "d"]  # numbers
+    if k == "line":  # four numbers
+        return ["a", "b", "c", "d"]  # ends
     if k == "circle":  # circle
         return ["a", "b", "c"]  # centre, radius
     if k in ("arc", "ellipse"):  # five numbers
@@ -84,11 +99,11 @@ def _point(e, part: str) -> tuple[float, float]:  # a named point of an entity
         if part == "mid":  # middle of the arc
             return arc_point(e, e.d + ((e.e - e.d) % 360.0 or 360.0) / 2)  # point
     elif k == "rect":  # rectangle
-        cs = [(e.a, e.b), (e.a + e.c, e.b), (e.a + e.c, e.b + e.d), (e.a, e.b + e.d)]  # corners
+        cs = rect_corners(e)  # corners
         if part in ("c0", "c1", "c2", "c3"):  # corner
             return cs[int(part[1])]  # point
         if part == "centre":  # middle
-            return (e.a + e.c / 2, e.b + e.d / 2)  # point
+            return ((cs[0][0] + cs[2][0]) / 2, (cs[0][1] + cs[2][1]) / 2)  # point
     elif k == "spline":  # spline
         if part == "start":  # first fit point
             return (e.pts[0][0], e.pts[0][1])  # point
@@ -104,7 +119,7 @@ def _line(e, part: str) -> tuple[float, float, float, float]:  # a line or one r
     if e.kind == "line":  # line
         return (e.a, e.b, e.c, e.d)  # ends
     if e.kind == "rect" and part in RECT_SIDES:  # side
-        cs = [(e.a, e.b), (e.a + e.c, e.b), (e.a + e.c, e.b + e.d), (e.a, e.b + e.d)]  # corners
+        cs = rect_corners(e)  # corners
         i = RECT_SIDES.index(part)  # which side
         return (*cs[i], *cs[(i + 1) % 4])  # its ends
     raise ValueError(f"{_name(e)} is not a line; pick a line or one side of a rectangle (bottom, right, top, left)")  # clear error
@@ -385,36 +400,74 @@ def _normalise(jac: list[list[float]], n: int) -> list[list[float]]:  # unit row
     return rows  # normalised copy
 
 
-def _rref(m: list[list[float]], n: int) -> tuple[list[list[float]], list[int]]:  # reduced row echelon form; returns the matrix and the pivot columns
-    m = [row[:] for row in m]  # copy
-    pivots: list[int] = []  # pivot columns
-    rank = 0  # rows used
-    for c in range(n):  # each column
-        if rank >= len(m):  # no rows left
+def _mobile_svd(jn: list[list[float]], n: int, np) -> tuple[set[int], int]:  # numpy: rank and the variables any null-space vector touches
+    m = np.array(jn, dtype=float)  # matrix
+    u, sv, vt = np.linalg.svd(m, full_matrices=True)  # singular value decomposition
+    tol = (sv[0] if len(sv) else 0.0) * RANK_REL  # relative threshold
+    rank = int(np.sum(sv > tol)) if len(sv) and sv[0] > 1e-12 else 0  # singular values above it
+    null = vt[rank:]  # rows spanning the null space (n - rank vectors)
+    mobile = {j for j in range(n) if len(null) and float(np.max(np.abs(null[:, j]))) > 1e-6}  # variables with a component in the null space
+    return mobile, rank  # answer
+
+
+def _qr_pivot(jn: list[list[float]], n: int) -> tuple[list[list[float]], list[int], int]:  # Householder QR with column pivoting in pure Python; returns R (m x n, columns permuted), the permutation and the rank
+    m = len(jn)  # rows
+    a = [row[:] for row in jn]  # work copy
+    perm = list(range(n))  # column order
+    rank = 0  # count
+    first = 0.0  # |R00|
+    for k in range(min(m, n)):  # each step
+        norms = [sum(a[i][j] * a[i][j] for i in range(k, m)) for j in range(k, n)]  # remaining column norms squared
+        jj = max(range(len(norms)), key=lambda t: norms[t]) + k  # pivot column
+        if norms[jj - k] < 1e-24:  # nothing left
             break  # done
-        piv = max(range(rank, len(m)), key=lambda r: abs(m[r][c]))  # best row
-        if abs(m[piv][c]) < 1e-6:  # nothing usable: a free column
-            continue  # next
-        m[rank], m[piv] = m[piv], m[rank]  # swap
-        p = m[rank][c]  # pivot
-        m[rank] = [v / p for v in m[rank]]  # scale to one
-        for r in range(len(m)):  # clear the column elsewhere
-            if r != rank and m[r][c] != 0.0:  # something to remove
-                f = m[r][c]  # factor
-                m[r] = [m[r][k] - f * m[rank][k] for k in range(n)]  # subtract
-        pivots.append(c)  # record
-        rank += 1  # next row
-    return m, pivots  # result
+        if jj != k:  # swap columns
+            for row in a:  # each row
+                row[k], row[jj] = row[jj], row[k]  # swap
+            perm[k], perm[jj] = perm[jj], perm[k]  # remember
+        nrm = math.sqrt(sum(a[i][k] * a[i][k] for i in range(k, m)))  # column length
+        alpha = -nrm if a[k][k] > 0 else nrm  # sign choice
+        v = [a[i][k] for i in range(k, m)]  # reflector
+        v[0] -= alpha  # shift
+        vn = sum(x * x for x in v)  # length squared
+        if vn > 1e-30:  # reflect the remaining columns
+            for j in range(k, n):  # each column
+                d = 2 * sum(v[i - k] * a[i][j] for i in range(k, m)) / vn  # projection
+                for i in range(k, m):  # subtract
+                    a[i][j] -= d * v[i - k]  # reflect
+        if k == 0:  # largest pivot
+            first = abs(a[0][0])  # reference
+        if abs(a[k][k]) > RANK_REL * first and abs(a[k][k]) > 1e-12:  # a real pivot
+            rank += 1  # count
+        else:  # the rest is numerically zero
+            break  # stop
+    return a, perm, rank  # factor
+
+
+def _mobile_qr(jn: list[list[float]], n: int) -> tuple[set[int], int]:  # pure Python: rank and the variables that can still move
+    if not jn or n == 0:  # empty
+        return set(range(n)), 0  # all free
+    r, perm, rank = _qr_pivot(jn, n)  # factor
+    if rank == 0:  # nothing constrains anything
+        return set(range(n)), 0  # all free
+    free = list(range(rank, n))  # free (permuted) columns
+    mobile = {perm[j] for j in free}  # free columns move
+    x = [[0.0] * len(free) for _ in range(rank)]  # R11^-1 R12 by back substitution
+    for q, col in enumerate(free):  # each free column
+        for i in range(rank - 1, -1, -1):  # back substitution
+            sm = r[i][col] - sum(r[i][k] * x[k][q] for k in range(i + 1, rank))  # rest
+            x[i][q] = sm / r[i][i]  # value
+    for i in range(rank):  # a pivot variable moves when it depends on a free one
+        if any(abs(v) > 1e-6 for v in x[i]):  # coupled
+            mobile.add(perm[i])  # moves
+    return mobile, rank  # answer
 
 
 def _mobile(jn: list[list[float]], n: int) -> tuple[set[int], int]:  # variables that can still move (any null-space vector has a component there), and the rank
-    red, pivots = _rref(jn, n)  # echelon form
-    free = [c for c in range(n) if c not in set(pivots)]  # free columns
-    mobile = set(free)  # free columns move
-    for i, pc in enumerate(pivots):  # a pivot variable moves when it depends on a free one
-        if any(abs(red[i][f]) > 1e-6 for f in free):  # coupled
-            mobile.add(pc)  # moves
-    return mobile, len(pivots)  # answer
+    np = _numpy()  # numpy when allowed
+    if np is not None and jn:  # SVD path
+        return _mobile_svd(jn, n, np)  # accurate
+    return _mobile_qr(jn, n)  # fallback
 
 
 def _redundant_groups(row_groups: list[list[list[float]]]) -> list[int]:  # indexes of relation groups whose rows add nothing to the earlier ones
@@ -510,6 +563,34 @@ class _Problem:  # one cluster ready to solve
         return jac  # matrix
 
 
+def _normal_equations(jac: list[list[float]], flat: list[float], n: int):  # J^T J and J^T r (numpy arrays when numpy is used, nested lists otherwise)
+    np = _numpy()  # numpy when allowed
+    if np is not None:  # dense products
+        j = np.array(jac, dtype=float).reshape(len(jac), n)  # matrix
+        r = np.array(flat, dtype=float)  # residuals
+        return j.T @ j, j.T @ r  # products
+    jtj = [[0.0] * n for _ in range(n)]  # normal matrix
+    jtr = [0.0] * n  # gradient
+    for row, res in zip(jac, flat):  # each residual row (sparse: few unknowns appear in one relation)
+        idx = [j for j, v in enumerate(row) if v != 0.0]  # nonzero columns
+        for i in idx:  # outer product
+            jtr[i] += row[i] * res  # gradient
+            for j in idx:  # pairs
+                jtj[i][j] += row[i] * row[j]  # normal matrix
+    return jtj, jtr  # result
+
+
+def _damped_step(jtj, jtr, lam: float, n: int) -> list[float]:  # solve (J^T J + lam I) dx = -J^T r
+    np = _numpy()  # numpy when allowed
+    if np is not None:  # numpy arrays
+        try:  # solve
+            return list(np.linalg.solve(jtj + lam * np.eye(n), -jtr))  # step
+        except np.linalg.LinAlgError:  # singular: least squares
+            return list(np.linalg.lstsq(jtj + lam * np.eye(n), -jtr, rcond=None)[0])  # step
+    damped = [[jtj[i][j] + (lam if i == j else 0.0) for j in range(n)] for i in range(n)]  # add damping
+    return _solve_linear(damped, [-v for v in jtr])  # step
+
+
 def _lm(p: _Problem, x_start: list[float], tol: float, max_iter: int) -> tuple[bool, float, int, list[float]]:  # Levenberg-Marquardt from a start; returns (ok, error, iterations, solution)
     x = x_start[:]  # current
     blocks = p.all_rows(x)  # residual blocks
@@ -519,13 +600,10 @@ def _lm(p: _Problem, x_start: list[float], tol: float, max_iter: int) -> tuple[b
     while it < max_iter and math.sqrt(f) > tol:  # until satisfied
         it += 1  # count
         jac = p.jacobian(x, blocks)  # Jacobian
-        m = len(flat)  # residual count
-        jtj = [[sum(jac[k][i] * jac[k][j] for k in range(m) if jac[k][i] != 0.0 and jac[k][j] != 0.0) for j in range(n)] for i in range(n)]  # normal matrix
-        jtr = [sum(jac[k][i] * flat[k] for k in range(m)) for i in range(n)]  # gradient
+        jtj, jtr = _normal_equations(jac, flat, n)  # normal matrix and gradient
         improved = False  # step accepted?
         for _ in range(14):  # raise damping until the step helps
-            damped = [[jtj[i][j] + (lam if i == j else 0.0) for j in range(n)] for i in range(n)]  # add damping
-            dx = _solve_linear(damped, [-v for v in jtr])  # step
+            dx = _damped_step(jtj, jtr, lam, n)  # step
             xn = [x[i] + dx[i] for i in range(n)]  # candidate
             nb = p.all_rows(xn)  # its residuals
             nflat = [v for b in nb for v in b]  # vector
@@ -570,19 +648,33 @@ def _solve_problem(p: _Problem, tol: float, max_iter: int, retries: int = 3) -> 
     return False, best[0], total  # failed
 
 
-def _find_conflicts(p: _Problem, tol: float, max_iter: int) -> list[int]:  # relations (indexes in the cluster) whose removal makes the rest solvable
-    candidates = range(len(p.rels)) if len(p.rels) <= MAX_TRIALS else range(len(p.rels) - 12, len(p.rels))  # a big group: only the twelve newest relations are tried (the one just added is last)
-    found = []  # culprits
-    for skip in candidates:  # leave one out
-        sub = _Problem(p.ents, [r for i, r in enumerate(p.rels) if i != skip], p.by_id)  # smaller problem
-        sub.start = p.start  # same reference for 'fixed'
-        if not sub.rels:  # nothing left
-            continue  # skip
-        ok, _err, _it = _solve_problem(sub, tol, max_iter, retries=1)  # try (one nudged retry)
-        p.put(p.x0)  # back to the start
-        if ok:  # this relation is part of the conflict
-            found.append(skip)  # record
-    return found or list(candidates)  # all candidates when no single one explains it
+def _unsolvable(p: _Problem, keep: list[int], tol: float, max_iter: int) -> bool:  # True when the chosen relations (indexes in the cluster) cannot hold together
+    if not keep:  # nothing to satisfy
+        return False  # solvable
+    sub = _Problem(p.ents, [p.rels[i] for i in keep], p.by_id)  # smaller problem
+    sub.start = p.start  # same reference for 'fixed'
+    ok, _err, _it = _solve_problem(sub, tol, max_iter, retries=1)  # try (one nudged retry)
+    p.put(p.x0)  # back to the start
+    return not ok  # failed
+
+
+def _find_conflicts(p: _Problem, tol: float, max_iter: int) -> list[int]:  # one minimal set of relations (indexes in the cluster) that cannot all hold: chunked deletion filter
+    core = [i for i, r in enumerate(p.rels) if r["kind"] != "pin"]  # candidates (a drag pull is never blamed)
+    if not _unsolvable(p, core, tol, max_iter):  # the pins are part of the problem: blame everything
+        return core  # cannot narrow down
+    chunk = max(1, len(core) // 2)  # start with halves
+    while True:  # shrink
+        i = 0  # position
+        while i < len(core):  # each chunk
+            trial = core[:i] + core[i + chunk:]  # without this chunk
+            if _unsolvable(p, trial, tol, max_iter):  # still impossible: the chunk was not needed
+                core = trial  # drop it for good
+            else:  # needed
+                i += chunk  # keep and move on
+        if chunk == 1:  # single relations tried: the set is minimal
+            break  # done
+        chunk = max(1, chunk // 2)  # finer
+    return core  # one minimal conflicting set
 
 
 def solve(sketch, rels: list[dict] | None = None, tol: float = 1e-8, max_iter: int = 200, fixed_ref: dict | None = None) -> SolveResult:  # move the entities until every relation holds, then analyse

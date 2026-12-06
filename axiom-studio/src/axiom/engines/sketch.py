@@ -25,6 +25,8 @@ class Entity:  # one sketch entity
     e: float = 0.0  # arc end angle (degrees); an arc is centre (a, b), radius c, start angle d, end angle e, anticlockwise. An ellipse is centre (a, b), semi-axis c along the rotation e (degrees), semi-axis d across
     pts: list = field(default_factory=list)  # spline fit points [[x, y], ...]
     construction: bool = False  # construction geometry (centre lines and helpers): drawn dashed, used by relations, never part of a profile
+    rotatable: bool = False  # a rectangle that may be turned: its angle in degrees is `e` (turn about the corner a, b); False keeps the axis-aligned rectangle
+    meta: dict = field(default_factory=dict)  # extra facts: a conic's definition, or a text entity's string, font and size
 
     def label(self) -> str:  # short description with its size
         if self.kind == "line":  # line
@@ -181,10 +183,11 @@ class Sketch:  # entities on one plane
         for e in self.solid_entities():  # rectangles, circles and ellipses are closed by themselves
             if e.kind == "ellipse":  # ellipse
                 out.append(_geom.ellipse_polygon(e))  # chords
-            elif e.kind == "rect":  # rectangle
-                x0, x1 = sorted((e.a, e.a + e.c))  # x range
-                y0, y1 = sorted((e.b, e.b + e.d))  # y range
-                out.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # anticlockwise
+            elif e.kind == "rect":  # rectangle (turned when rotatable)
+                out.append(_geom.rect_corners(e))  # corners
+            elif e.kind == "text":  # outlines of the glyphs (the mesh extrude fills the counters; the exact features cut them)
+                from . import sketch_text as _text  # text outlines
+                out += [pts for pts, _hole in _text.text_contours(e)]  # one polygon per contour
             elif e.kind == "circle":  # circle
                 out.append([(e.a + e.c * math.cos(2 * math.pi * k / CIRCLE_SEGMENTS), e.b + e.c * math.sin(2 * math.pi * k / CIRCLE_SEGMENTS)) for k in range(CIRCLE_SEGMENTS)])  # polygon
         out += [_geom.loop_polygon(lp) for lp in _geom.edge_loops(self.entities)]  # loops of lines, arcs and splines

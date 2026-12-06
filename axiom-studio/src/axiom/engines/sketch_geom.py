@@ -14,6 +14,17 @@ ELLIPSE_SEGMENTS = 96  # an ellipse is meshed with this many chords (area error 
 EPS = 1e-9  # numeric tolerance
 
 
+# ---- rectangles (axis-aligned, or turned by `e` degrees about the corner (a, b) when `rotatable`) -----
+def rect_corners(e) -> list[tuple[float, float]]:  # corners c0 (origin), c1 (along the width), c2 (opposite), c3 (along the height)
+    ang = math.radians(e.e) if getattr(e, "rotatable", False) else 0.0  # turn
+    ux, uy = math.cos(ang), math.sin(ang)  # width direction
+    c0 = (e.a, e.b)  # origin
+    c1 = (e.a + e.c * ux, e.b + e.c * uy)  # along the width
+    c3 = (e.a - e.d * uy, e.b + e.d * ux)  # along the height (turned 90 degrees anticlockwise)
+    c2 = (c1[0] + c3[0] - c0[0], c1[1] + c3[1] - c0[1])  # opposite corner
+    return [c0, c1, c2, c3]  # corners
+
+
 # ---- arcs ---------------------------------------------------------------------------
 def arc_sweep(e) -> float:  # anticlockwise sweep in degrees, (0, 360]
     s = (e.e - e.d) % 360.0  # raw sweep
@@ -286,9 +297,8 @@ def primitives(e) -> list[tuple]:  # simple pieces an entity is made of: ("seg",
     if e.kind == "line":  # line
         return [("seg", e.a, e.b, e.c, e.d)]  # one segment
     if e.kind == "rect":  # four sides
-        x0, x1 = sorted((e.a, e.a + e.c))  # x range
-        y0, y1 = sorted((e.b, e.b + e.d))  # y range
-        return [("seg", x0, y0, x1, y0), ("seg", x1, y0, x1, y1), ("seg", x1, y1, x0, y1), ("seg", x0, y1, x0, y0)]  # sides
+        cs = rect_corners(e)  # corners
+        return [("seg", *cs[i], *cs[(i + 1) % 4]) for i in range(4)]  # sides
     if e.kind == "circle":  # circle
         return [("circ", e.a, e.b, e.c, 0.0, 360.0)]  # full circle
     if e.kind == "arc":  # arc
