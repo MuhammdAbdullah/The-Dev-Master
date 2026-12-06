@@ -343,3 +343,19 @@ def test_ribbon_insert_asks_then_adds(page, monkeypatch):  # the real click path
     monkeypatch.setattr(page, "_ask_assembly", lambda tool, extra: None)  # user cancels
     page.tool_buttons["Insert component"].click()  # ribbon again
     assert len(page.assembly.components) == 1  # nothing added
+
+
+def test_documents_draws_the_real_cad_part(page):  # hidden-line drawing of the feature part appears in Documents
+    plate(page)  # 40 x 30 x 10
+    page.add_feature("hole", {"x": 10, "y": 0, "d": 4, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # drilled
+    win = page.window()  # main window
+    win.open_workspace("docs")  # Documents and manufacturing
+    docs = win.pages["docs"]  # its page
+    docs.refresh()  # pick up the new part
+    names = [docs.sheet_pick.itemText(i) for i in range(docs.sheet_pick.count())]  # sheet list
+    assert names[-1] == "CAD part (exact geometry)"  # offered last
+    docs.sheet_pick.setCurrentIndex(len(names) - 1)  # choose it
+    texts = [e[3] for e in docs.current_sheet.entities if e[0] == "text"]  # drawing text
+    assert "\u00d84" in texts and {"Front", "Top", "Left side"} <= set(texts)  # real geometry: the hole is annotated
+    assert any("exact solid" in t for t in texts)  # honest limits for this kind of sheet
+    assert docs.sheets()[-1].title == "CAD part"  # also in the PDF/SVG/DXF set

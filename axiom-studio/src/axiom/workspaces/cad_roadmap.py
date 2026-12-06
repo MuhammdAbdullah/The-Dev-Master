@@ -53,8 +53,8 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Assembly', 'Interference and clearance check', PARTIAL, 'Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.'),  # interference and clearance check
     RoadmapItem('Assembly', 'Fasteners library (screws, nuts, standoffs)', PLANNED, ''),  # fasteners library
     RoadmapItem('Assembly', 'Motion study timeline', PLANNED, 'Robot motion runs in the Robotics workspace (Gazebo).'),  # motion study timeline
-    RoadmapItem('Drawing', 'Standard three views', PARTIAL, 'Drawn from bounding boxes.'),  # standard three views
-    RoadmapItem('Drawing', 'Dimensions', PARTIAL, 'Overall sizes only.'),  # dimensions
+    RoadmapItem('Drawing', 'Standard three views', PARTIAL, 'The CAD feature part is drawn from its real solid by hidden-line projection (front, top, left side; first-angle; hidden edges dashed). Other bodies are still drawn from bounding boxes.'),  # standard three views
+    RoadmapItem('Drawing', 'Dimensions', PARTIAL, 'Overall sizes, plus hole diameters on the CAD feature part. No tolerances, no dimensions picked from edges.'),  # dimensions
     RoadmapItem('Drawing', 'Title block and sheet formats (ISO, ANSI)', PARTIAL, 'ISO-style A3 frame and title block; ANSI formats planned.'),  # title block and sheet formats
     RoadmapItem('Drawing', 'Balloons and BOM table', PARTIAL, 'On the exploded view.'),  # balloons and bom table
     RoadmapItem('Drawing', 'Section and detail views', PLANNED, 'FreeCAD TechDraw.'),  # section and detail views

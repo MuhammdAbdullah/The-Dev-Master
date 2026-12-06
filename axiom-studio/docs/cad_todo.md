@@ -56,8 +56,8 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 ## Drawing
 
-- [~] **Standard three views**: Drawn from bounding boxes.
-- [~] **Dimensions**: Overall sizes only.
+- [~] **Standard three views**: The CAD feature part is drawn from its real solid by hidden-line projection (front, top, left side; first-angle; hidden edges dashed). Other bodies are still drawn from bounding boxes.
+- [~] **Dimensions**: Overall sizes, plus hole diameters on the CAD feature part. No tolerances, no dimensions picked from edges.
 - [~] **Title block and sheet formats (ISO, ANSI)**: ISO-style A3 frame and title block; ANSI formats planned.
 - [~] **Balloons and BOM table**: On the exploded view.
 - [ ] **Section and detail views**: FreeCAD TechDraw.
