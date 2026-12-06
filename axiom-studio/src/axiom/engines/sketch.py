@@ -5,13 +5,16 @@ from __future__ import annotations  # allow modern type hints
 import json  # save and load
 from . import sketch_geom as _geom  # arcs, splines, loops, trim, extend, offset, mirror
 from . import sketch_shapes as _shapes  # ellipse, polygon, slot, fillet, chamfer
+from . import sketch_edit as _edit  # move, copy, patterns, convert, offset of chains
+from . import sketch_conics as _conics  # parabola and hyperbola as fit curves
+from . import sketch_text as _text  # text as outline curves
 import math  # geometry
 from dataclasses import asdict, dataclass, field  # records
 from pathlib import Path  # files
 
 CIRCLE_SEGMENTS = 64  # circles become 64-sided polygons in the mesh (area error about 0.16 %)
 SNAP_MM = _geom.SNAP_MM  # end points closer than this are treated as the same point
-LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, arcs and splines meshed as chords (exact in the OpenCASCADE features), relations solved by Axiom's own small solver (lines, circles, arcs, ellipses, rectangles, splines; no conics), ellipses meshed as 96-gons."  # honest limits
+LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, arcs and splines meshed as chords (exact in the OpenCASCADE features), relations solved by Axiom's own small solver (lines, circles, arcs, ellipses, rectangles including turned ones, splines; conics are fit splines), ellipses meshed as 96-gons."  # honest limits
 
 
 @dataclass  # plain record
@@ -25,6 +28,8 @@ class Entity:  # one sketch entity
     e: float = 0.0  # arc end angle (degrees); an arc is centre (a, b), radius c, start angle d, end angle e, anticlockwise. An ellipse is centre (a, b), semi-axis c along the rotation e (degrees), semi-axis d across
     pts: list = field(default_factory=list)  # spline fit points [[x, y], ...]
     construction: bool = False  # construction geometry (centre lines and helpers): drawn dashed, used by relations, never part of a profile
+    rotatable: bool = False  # a rectangle that may be turned: its angle in degrees is `e` (turn about the corner a, b); False keeps the axis-aligned rectangle
+    meta: dict = field(default_factory=dict)  # extra facts: a conic's definition, or a text entity's string, font and size
 
     def label(self) -> str:  # short description with its size
         if self.kind == "line":  # line
@@ -33,6 +38,10 @@ class Entity:  # one sketch entity
             return f"Rectangle {self.id}: {abs(self.c):.2f} x {abs(self.d):.2f} mm"  # size
         if self.kind == "arc":  # arc
             return f"Arc {self.id}: R{self.c:.2f} mm, {_geom.arc_sweep(self):.1f} deg"  # radius and sweep
+        if self.kind == "text":  # text
+            return f"Text {self.id}: '{self.meta.get('text', '')}' {self.c:g} mm"  # string and size
+        if self.kind == "spline" and self.meta.get("conic"):  # parabola or hyperbola
+            return f"{self.meta['conic'].capitalize()} {self.id}: {len(self.pts)} fit points, within {self.meta.get('tolerance_mm', 0):.4f} mm"  # conic
         if self.kind == "spline":  # spline
             return f"Spline {self.id}: {len(self.pts)} fit points"  # points
         if self.kind == "ellipse":  # ellipse
@@ -51,6 +60,7 @@ class Sketch:  # entities on one plane
     next_id: int = 1  # next entity number
     relations: list = field(default_factory=list)  # relations and driving dimensions, see sketch_solver
     plane_def: dict | None = None  # frame of a user plane (origin, x, normal); None for the default planes and for files saved before planes existed
+    last_note: str = field(default="", repr=False, compare=False)  # what the last corner or trim tool dropped or kept (shown to the user)
 
     def add(self, kind: str, a: float, b: float, c: float, d: float = 0.0, e: float = 0.0) -> Entity:  # add an entity
         ent = Entity(kind, a, b, c, d, self.next_id, e)  # new entity
@@ -99,6 +109,53 @@ class Sketch:  # entities on one plane
     def mirror(self, ents: list, axis) -> list:  # mirrored copies
         return _geom.mirror_entities(self, ents, axis)  # delegate
 
+    # ---- conics and text -----------------------------------------------------------------
+    def add_parabola(self, focus, vertex, extent: float) -> Entity:  # parabola by focus and vertex (a fit spline, tolerance in last_note)
+        return _conics.add_parabola(self, focus, vertex, extent)  # delegate
+
+    def add_parabola_3pt(self, p1, p2, p3) -> Entity:  # parabola through three points (axis square to the chord of the outer two)
+        return _conics.add_parabola_3pt(self, p1, p2, p3)  # delegate
+
+    def add_hyperbola(self, centre, vertex, focus, extent: float) -> Entity:  # hyperbola branch from centre, vertex and focus
+        return _conics.add_hyperbola(self, centre, vertex, focus, extent)  # delegate
+
+    def add_hyperbola_3pt(self, centre, vertex, point, extent: float | None = None) -> Entity:  # hyperbola branch through the vertex and one more point
+        return _conics.add_hyperbola_3pt(self, centre, vertex, point, extent)  # delegate
+
+    def add_text(self, text: str, x: float, y: float, size: float, rotation_deg: float = 0.0, font: str = "Arial", bold: bool = False, italic: bool = False) -> Entity:  # text as outline curves (extrudable, cuttable)
+        return _text.add_text(self, text, x, y, size, rotation_deg, font, bold, italic)  # delegate
+
+    def set_text(self, ent: Entity, text: str | None = None, font: str | None = None, size: float | None = None) -> None:  # edit a text entity
+        _text.set_text(self, ent, text, font, size)  # delegate
+
+    # ---- editing tools (sketch_edit) -----------------------------------------------------
+    def move_entities(self, ents: list, dx: float, dy: float):  # move in place; relations to other entities pull them back
+        return _edit.transform_in_place(self, ents, 0.0, 1.0, (0.0, 0.0), (dx, dy))  # delegate
+
+    def rotate_entities(self, ents: list, degrees: float, centre=(0.0, 0.0)):  # turn in place about a centre
+        return _edit.transform_in_place(self, ents, degrees, 1.0, centre, (0.0, 0.0))  # delegate
+
+    def scale_entities(self, ents: list, factor: float, centre=(0.0, 0.0)):  # scale in place about a centre (dimensions inside the set scale too)
+        return _edit.transform_in_place(self, ents, 0.0, factor, centre, (0.0, 0.0))  # delegate
+
+    def copy_entities(self, ents: list, dx: float, dy: float, rot_deg: float = 0.0, scale: float = 1.0, centre=(0.0, 0.0)) -> list:  # independent copies (with their relations)
+        return _edit.copy_entities(self, ents, dx, dy, rot_deg, scale, centre)  # delegate
+
+    def linear_pattern(self, ents: list, count: int, dx: float, dy: float, rows: int = 1, row_dx: float = 0.0, row_dy: float = 0.0) -> list:  # copies in a line or a grid
+        return _edit.linear_pattern(self, ents, count, dx, dy, rows, row_dx, row_dy)  # delegate
+
+    def circular_pattern(self, ents: list, count: int, centre, total_angle: float = 360.0) -> list:  # copies about a centre
+        return _edit.circular_pattern(self, ents, count, centre, total_angle)  # delegate
+
+    def convert_edges(self, shape, picks=None) -> list:  # project edges of the part onto this sketch's plane (picks: edge indexes or pick descriptors)
+        return _edit.convert_edges(self, shape, picks)  # delegate
+
+    def offset_chain(self, ent: Entity, distance: float, toward=None, corners: str = "round") -> list:  # offset a connected chain of lines, arcs and splines (or one spline)
+        return _edit.offset_chain(self, ent, distance, toward, corners)  # delegate
+
+    def chain_of(self, ent: Entity) -> list:  # the edges joined end to end with ent (including it)
+        return [e for e, _f in _edit.edge_chain(self.entities, ent)[0]] if ent.kind in _geom.EDGE_KINDS else [ent]  # chain
+
     # ---- relations and driving dimensions (solved by sketch_solver) --------------------
     def add_relation(self, kind: str, *ents: Entity, pts: tuple = (), **extra):  # add a relation and solve; undone and an error raised when it cannot hold
         from . import sketch_solver as _solver  # solver
@@ -128,6 +185,55 @@ class Sketch:  # entities on one plane
             raise ValueError("A dimension must be greater than zero")  # clear error
         return self.add_relation(kind, ent, *more, pts=pts, value=float(value))  # relation with a value
 
+    # ---- editing the list of relations (what the constraint panel uses) ----------------------
+    def relation_rows(self) -> list[dict]:  # one row per relation: index, plain-language text, kind, whether it is a dimension, its value, suppressed
+        from . import sketch_solver as _solver  # solver
+        rows = []  # result
+        for i, r in enumerate(self.relations):  # each relation
+            try:  # entities may be gone in odd files
+                text = _solver.describe(self, r)  # sentence
+            except Exception:  # unreadable
+                text = r["kind"]  # fall back
+            rows.append({"index": i, "text": text, "kind": r["kind"], "dimension": "value" in r, "value": r.get("value"), "suppressed": bool(r.get("suppressed")), "ents": list(r["ents"])})  # row
+        return rows  # list
+
+    def delete_relation(self, index: int) -> None:  # remove one relation or dimension (the drawing stays where it is)
+        del self.relations[index]  # drop
+
+    def set_relation_suppressed(self, index: int, suppressed: bool):  # switch one relation off or on; switching on is refused (and undone) when it conflicts with the others
+        rel = self.relations[index]  # the relation
+        before = bool(rel.get("suppressed"))  # state before
+        if suppressed:  # off: always possible
+            rel["suppressed"] = True  # mark
+            return self.solve()  # re-analyse
+        rel.pop("suppressed", None)  # on
+        try:  # solve with it
+            res = self.solve()  # run
+        except ValueError:  # unusable
+            rel["suppressed"] = before  # back
+            raise  # report
+        if not res.ok:  # conflict
+            rel["suppressed"] = True  # back off
+            raise ValueError(res.message)  # report
+        return res  # result
+
+    def set_dimension_value(self, index: int, value: float):  # change the number of a driving dimension and re-solve; refused (and undone) when it cannot hold
+        rel = self.relations[index]  # the dimension
+        if "value" not in rel:  # not a dimension
+            raise ValueError("That relation has no value")  # clear error
+        old = rel["value"]  # keep
+        rel["value"] = float(value)  # new value
+        try:  # solve
+            res = self.solve()  # run
+        except ValueError:  # unusable
+            rel["value"] = old  # back
+            raise  # report
+        if not res.ok:  # conflict
+            rel["value"] = old  # back
+            self.solve()  # drawing as it was
+            raise ValueError(res.message)  # report
+        return res  # result
+
     def solve(self):  # re-solve all relations (for example after editing a dimension value); also analyses the degrees of freedom
         from . import sketch_solver as _solver  # solver
         return _solver.solve(self)  # run
@@ -152,14 +258,20 @@ class Sketch:  # entities on one plane
     def add_rect_lines(self, x: float, y: float, w: float, h: float) -> list[Entity]:  # rectangle as four lines with implicit relations
         return _shapes.add_rect_lines(self, x, y, w, h)  # delegate
 
+    def add_rect_center(self, cx: float, cy: float, w: float, h: float, rotation_deg: float = 0.0) -> Entity:  # rotatable rectangle from its centre
+        return _shapes.add_rect_center(self, cx, cy, w, h, rotation_deg)  # delegate
+
+    def add_rect_3pt(self, p1, p2, p3) -> Entity:  # rotatable rectangle from a side and a third point
+        return _shapes.add_rect_3pt(self, p1, p2, p3)  # delegate
+
     def add_centerline(self, x1: float, y1: float, x2: float, y2: float) -> Entity:  # construction line
         return _shapes.add_centerline(self, x1, y1, x2, y2)  # delegate
 
-    def fillet(self, l1: Entity, l2: Entity, radius: float) -> Entity:  # round the corner where two lines meet
-        return _shapes.fillet(self, l1, l2, radius)  # delegate
+    def fillet(self, l1: Entity, l2: Entity, radius: float, picks=None) -> Entity:  # round a corner: two lines that meet, or lines, arcs and circles that cross (picks = the clicked points that choose the corner and the kept parts)
+        return _shapes.fillet(self, l1, l2, radius, picks)  # delegate
 
-    def chamfer(self, l1: Entity, l2: Entity, d1: float, d2: float | None = None) -> Entity:  # cut the corner where two lines meet
-        return _shapes.chamfer(self, l1, l2, d1, d2)  # delegate
+    def chamfer(self, l1: Entity, l2: Entity, d1: float, d2: float | None = None, picks=None) -> Entity:  # cut a corner of two lines, arcs or circles
+        return _shapes.chamfer(self, l1, l2, d1, d2, picks)  # delegate
 
     def set_size(self, ent: Entity, value: float, which: str = "") -> None:  # smart dimension: drive an entity's size
         if value <= 0:  # sizes must be positive
@@ -181,10 +293,10 @@ class Sketch:  # entities on one plane
         for e in self.solid_entities():  # rectangles, circles and ellipses are closed by themselves
             if e.kind == "ellipse":  # ellipse
                 out.append(_geom.ellipse_polygon(e))  # chords
-            elif e.kind == "rect":  # rectangle
-                x0, x1 = sorted((e.a, e.a + e.c))  # x range
-                y0, y1 = sorted((e.b, e.b + e.d))  # y range
-                out.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # anticlockwise
+            elif e.kind == "rect":  # rectangle (turned when rotatable)
+                out.append(_geom.rect_corners(e))  # corners
+            elif e.kind == "text":  # outlines of the glyphs (the mesh extrude fills the counters; the exact features cut them)
+                out += _text.text_polygons(e)  # one polygon per glyph part, counters bridged in
             elif e.kind == "circle":  # circle
                 out.append([(e.a + e.c * math.cos(2 * math.pi * k / CIRCLE_SEGMENTS), e.b + e.c * math.sin(2 * math.pi * k / CIRCLE_SEGMENTS)) for k in range(CIRCLE_SEGMENTS)])  # polygon
         out += [_geom.loop_polygon(lp) for lp in _geom.edge_loops(self.entities)]  # loops of lines, arcs and splines

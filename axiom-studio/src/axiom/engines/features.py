@@ -132,14 +132,29 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
             ax = gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1), gp_Dir(math.cos(math.radians(rot)), math.sin(math.radians(rot)), 0))  # frame with x along the long axis
             edge = BRepBuilderAPI_MakeEdge(gp_Elips(ax, major, minor)).Edge()  # ellipse edge
             faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # face
+    for e in solid:  # text: glyph outlines, counters cut out of their letters
+        if e.kind == "text":  # text
+            from .sketch_text import text_groups  # outlines
+            for outer, inners in text_groups(e):  # each glyph part
+                mp = BRepBuilderAPI_MakePolygon()  # outer wire
+                for x, y in outer:  # corners
+                    mp.Add(gp_Pnt(x, y, z))  # point
+                mp.Close()  # close
+                mf = BRepBuilderAPI_MakeFace(mp.Wire(), True)  # face
+                for hole in inners:  # counters
+                    mh = BRepBuilderAPI_MakePolygon()  # wire
+                    for x, y in hole:  # corners
+                        mh.Add(gp_Pnt(x, y, z))  # point
+                    mh.Close()  # close
+                    mf.Add(mh.Wire())  # cut out
+                faces.append(mf.Face())  # face
     from .sketch import polygon_area  # signed area
     from .sketch_geom import edge_loops, loop_polygon  # chains of edges
     polys = []  # polygons from rectangles and line loops
     for e in solid:  # rectangles
         if e.kind == "rect":  # rectangle
-            x0, x1 = sorted((e.a, e.a + e.c))  # x range
-            y0, y1 = sorted((e.b, e.b + e.d))  # y range
-            polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # corners
+            from .sketch_geom import rect_corners  # corners (turned when rotatable)
+            polys.append(rect_corners(e))  # corners
     loops = [lp for lp in edge_loops(sketch.entities) if any(e.kind != "line" for e, _f in lp)]  # chains with arcs or splines: exact curves
     polys += [loop_polygon(lp) for lp in edge_loops(sketch.entities) if all(e.kind == "line" for e, _f in lp)]  # pure line loops
     for lp in loops:  # build a wire from true arcs and splines

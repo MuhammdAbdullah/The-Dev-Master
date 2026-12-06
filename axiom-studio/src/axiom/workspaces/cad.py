@@ -55,6 +55,10 @@ RIBBON = {  # command tabs in the familiar order
                ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", ""),  # editing tools
                ("Ellipse", "circle", "tool_ellipse", ""), ("Polygon", "rect", "tool_polygon", ""), ("Slot", "rect", "tool_slot", ""), ("Centre line", "line", "tool_centerline", ""), ("Construction", "line", "tool_construction", ""),  # more shapes
                ("Sketch fillet", "fillet", "tool_sketch_fillet", ""), ("Sketch chamfer", "chamfer", "tool_sketch_chamfer", ""), ("More dimensions", "dimension", "tool_dimension_menu", "")],  # corners and dimensions between points
+    "Sketch edit": [("Centre rectangle", "rect", "tool_rect_center", ""), ("3-point rectangle", "rect", "tool_rect3", ""), ("Parabola", "spline", "tool_parabola", ""), ("Parabola (3 points)", "spline", "tool_parabola3", ""), ("Hyperbola", "spline", "tool_hyperbola", ""), ("Sketch text", "sketch", "tool_text", ""),  # more shapes
+                    ("Move entities", "mirror", "tool_sketch_move", ""), ("Copy entities", "pattern", "tool_sketch_copy", ""), ("Rotate entities", "cpattern", "tool_sketch_rotate", ""), ("Scale entities", "offset", "tool_sketch_scale", ""),  # transforms
+                    ("Sketch linear pattern", "pattern", "tool_sketch_linear_pattern", ""), ("Sketch circular pattern", "cpattern", "tool_sketch_circular_pattern", ""), ("Convert entities", "sketch", "tool_sketch_convert", ""),  # patterns and projection
+                    ("Sketch undo", "rebuild", "tool_sketch_undo", ""), ("Sketch redo", "rebuild", "tool_sketch_redo", "")],  # history inside the sketch
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
@@ -110,6 +114,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.sketch_view.changed.connect(self._sketch_changed)  # keep tree and file up to date
         self.sketch_view.selection_changed.connect(self._sketch_selected)  # fill the dimension field
         self.sketch_view.message.connect(self._sketch_message)  # hints and errors from the sketch tools
+        self.sketch_view.changed.connect(self._refresh_relation_list)  # the relation list follows every change
         self.view_stack = QStackedWidget()  # 3D view or sketch
         self.view_stack.addWidget(self.view)  # page 0: 3D
         self.view_stack.addWidget(self.sketch_view)  # page 1: sketch
@@ -336,6 +341,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         done = QPushButton("Exit sketch")  # back to 3D
         done.clicked.connect(self.exit_sketch)  # wire
         col.addWidget(done)  # add
+        self._sketch_constraint_panel(col)  # relations and dimensions: delete, suppress, edit, undo and redo
         lim = QLabel(sk.LIMITS)  # honest limits
         lim.setWordWrap(True)  # wrap
         lim.setStyleSheet("color:#7E848C;font-size:11px;")  # muted
@@ -503,6 +509,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         sketch.place_on(plane)  # its plane
         self.sketches.append(sketch)  # keep it
         self.sketch_view.sketch = sketch  # edit it
+        self._refresh_relation_list()  # its relations
         self.sketch_view.selected = None  # nothing picked
         self.sketch_view.set_tool("rect")  # start with a rectangle, the most used tool
         self.view_stack.setCurrentIndex(1)  # show the sketch
