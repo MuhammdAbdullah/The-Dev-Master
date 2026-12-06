@@ -178,6 +178,11 @@ def _tool_revolve(p: dict):  # solid revolved from the sketch about the sketch x
     axis = {"x": gp_Dir(1, 0, 0), "y": gp_Dir(0, 1, 0)}[p.get("axis", "y")]  # axis direction through the origin
     z0 = float(p.get("z0", 0.0))  # sketch height
     faces = sketch_faces(_sketch_of(p), z0)  # profiles
+    for f in faces:  # a profile that crosses the axis would overlap itself
+        x0, y0, _z0, x1, y1, _z1 = bbox(f)  # extent
+        lo, hi = (x0, x1) if p.get("axis", "y") == "y" else (y0, y1)  # distance range from the axis
+        if lo < -1e-4 and hi > 1e-4:  # both sides
+            raise FeatureError(f"The profile crosses the {p.get('axis', 'y')} axis. Draw it on one side of the axis only (for example from x = 0 outwards).")  # clear error
     return _union([BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, z0), axis), math.radians(angle)).Shape() for f in faces])  # revolved tool
 
 
@@ -335,7 +340,8 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         maker.MakeThickSolidByJoin(shape, faces, -t, 1e-3)  # walls grow inward
         maker.Build()  # run
         if not maker.IsDone():  # failed
-            raise FeatureError(f"shell of {t:g} mm does not fit (walls too thick for the geometry?)")  # clear error
+            blind = any(mode == "cut" for mode, _tool in tools.values())  # something was already cut: pockets and blind holes are what the kernel cannot hollow out
+            raise FeatureError(f"shell of {t:g} mm does not fit (walls too thick for the geometry?)" + (". If the part already has pockets or blind holes, put the Shell before them: the CAD kernel cannot hollow out a part with those." if blind else ""))  # clear error
         return maker.Shape()  # result
     raise FeatureError(f"Unknown feature kind '{kind}'")  # clear error
 

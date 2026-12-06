@@ -132,3 +132,14 @@ def test_save_and_load_roundtrip(tmp_path):  # history file
     back = ft.load_features(tmp_path / "cad" / "part.json")  # load
     assert [f.to_dict() for f in back] == [f.to_dict() for f in feats]  # identical
     assert ft.load_features(tmp_path / "missing.json") == []  # no file = empty
+
+
+def test_revolve_profile_crossing_the_axis_is_refused():  # would overlap itself
+    with pytest.raises(ft.FeatureError, match="crosses the y axis"):
+        ft.build([ft.Feature("revolve", "Bad", {"sketch": circle(0, 0, 5), "axis": "y"})])  # disc centred on the axis
+
+
+def test_shell_after_a_pocket_explains_what_to_do():  # kernel limit, clear message
+    pocket = ft.Feature("extrude", "Pocket", {"sketch": circle(0, 0, 5), "depth": 6, "z0": 4, "mode": "cut"})  # blind pocket
+    with pytest.raises(ft.FeatureError, match="put the Shell before"):
+        ft.build([block(), pocket, ft.Feature("shell", "Shell", {"thickness": 1, "open": "top"})])  # fails
