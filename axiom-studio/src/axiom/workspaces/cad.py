@@ -18,6 +18,7 @@ from ..engines import sketch as sk  # Axiom sketches and extrude
 from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
+from .cad_drawings import DrawingMixin  # drawing options: sections, details, GD&T, sheet formats
 from .cad_appearance import AppearanceMixin  # colours per part and component
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
@@ -45,9 +46,9 @@ RIBBON = {  # command tabs in the familiar order
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "clearance_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
                  ("Section view", "section", "section_view", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
-    "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section view", "detail", None, "FreeCAD TechDraw"), ("Detail view", "detail", None, "FreeCAD TechDraw"),  # views
-                ("Smart dimension", "dimension", None, "Dimensions from the model"), ("GD&T", "annotation", None, "Geometric tolerances"), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_drawings", ""),  # annotation
-                ("Title block", "drawing", "open_drawings", ""), ("ANSI sheet", "drawing", None, "ANSI sheet formats (ISO A3 works)")],  # sheets
+    "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
+                ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
+                ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
     "Sheet metal": [("Base flange", "extrude", None, "FreeCAD SheetMetal"), ("Edge flange", "plane", None, ""), ("Hem", "fillet", None, ""), ("Jog", "chamfer", None, ""), ("Sketched bend", "sketch", None, ""), ("Flatten", "plane", None, "Flat pattern"), ("Corner relief", "cut", None, "")],  # sheet metal
     "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
     "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
@@ -65,7 +66,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(DrawingMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
