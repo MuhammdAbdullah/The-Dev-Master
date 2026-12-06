@@ -2,6 +2,11 @@
 
 from __future__ import annotations  # allow modern type hints
 
+import struct  # PNG chunks
+import tempfile  # where the arrow pictures go
+import zlib  # PNG compression
+from pathlib import Path  # file paths
+
 DARK = {  # dark graphite chrome (default)
     "bg": "#0E1014",  # window ground
     "panel": "#151820",  # panels and docks
@@ -71,8 +76,33 @@ def tokens(theme: str) -> dict[str, str]:  # pick the token set for a theme name
     return LIGHT if theme == "light" else DARK  # dark is the default
 
 
+def _arrow_png(colour: str, up: bool) -> str:  # path of a small triangle picture (Qt draws no arrows on a spin box or combo box once its border is styled)
+    folder = Path(tempfile.gettempdir()) / "axiom_theme_arrows"  # shared cache folder
+    path = folder / f"{colour.lstrip('#')}_{'up' if up else 'down'}.png"  # one file per colour and direction
+    if not path.exists():  # first time
+        r, g, b = (int(colour.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))  # colour channels
+        rows = []  # pixel rows, 9 wide and 5 high
+        for y in range(5):  # each row
+            half = y if up else 4 - y  # the triangle widens towards its base
+            rows.append(b"\x00" + b"".join(bytes((r, g, b, 255 if abs(x - 4) <= half else 0)) for x in range(9)))  # filter byte then RGBA pixels
+        raw = zlib.compress(b"".join(rows))  # deflate
+        def chunk(kind: bytes, data: bytes) -> bytes:  # one PNG chunk
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)  # length, type, data, crc
+        try:  # a read-only temp folder only costs the arrows
+            folder.mkdir(parents=True, exist_ok=True)  # make the folder
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 9, 5, 8, 6, 0, 0, 0)) + chunk(b"IDAT", raw) + chunk(b"IEND", b""))  # write the file
+        except OSError:  # cannot write
+            return ""  # no picture
+    return path.as_posix()  # Qt style sheets want forward slashes
+
+
 def stylesheet(theme: str | dict) -> str:  # build the Qt style sheet (theme name for the app, or a token set for one workspace page)
     t = theme if isinstance(theme, dict) else tokens(theme)  # active tokens
+    up, down = _arrow_png(t["muted"], True), _arrow_png(t["muted"], False)  # arrows for spin boxes and combo boxes
+    arrows = (f"QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right; width: 18px; border: 0; background: transparent; }} "
+              f"QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right; width: 18px; border: 0; background: transparent; }} "
+              f"QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({up}); width: 9px; height: 5px; }} QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({down}); width: 9px; height: 5px; }} "
+              f"QComboBox::drop-down {{ border: 0; width: 20px; background: transparent; }} QComboBox::down-arrow {{ image: url({down}); width: 9px; height: 5px; }}") if up and down else ""  # empty when the pictures could not be written
     return f"""
     QWidget {{ background: {t['bg']}; color: {t['text']}; font-family: Inter, 'Segoe UI', sans-serif; font-size: 13px; }}
     QMenuBar, QMenu {{ background: {t['panel']}; color: {t['text']}; }}
@@ -94,6 +124,12 @@ def stylesheet(theme: str | dict) -> str:  # build the Qt style sheet (theme nam
     QLabel, QCheckBox {{ background: transparent; }}
     #Danger {{ background: {t['danger']}; color: #FFFFFF; border: 0; font-weight: 600; }}
     QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {t['bg']}; border: 1px solid {t['border']}; border-radius: 8px; padding: 4px 8px; }}
+    QSpinBox, QDoubleSpinBox, QComboBox, QLineEdit {{ min-height: 20px; }}
+    {arrows}
+    QScrollBar:vertical {{ background: transparent; width: 12px; margin: 0; }} QScrollBar:horizontal {{ background: transparent; height: 12px; margin: 0; }}
+    QScrollBar::handle:vertical {{ background: {t['border']}; min-height: 28px; border-radius: 4px; margin: 2px; }} QScrollBar::handle:horizontal {{ background: {t['border']}; min-width: 28px; border-radius: 4px; margin: 2px; }}
+    QScrollBar::handle:hover {{ background: {t['muted']}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: 0; }} QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
     QTabWidget::pane {{ border: 0; border-top: 1px solid {t['border']}; }}
     QTabBar::tab {{ background: transparent; color: {t['muted']}; padding: 6px 12px; border: 0; }}
     QTabBar::tab:selected {{ color: {t['text']}; border-bottom: 2px solid {t['accent']}; }}

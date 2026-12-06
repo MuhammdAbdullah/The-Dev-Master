@@ -78,6 +78,7 @@ class Rail(QFrame):  # slim navigation strip on the left: hub, current workspace
         while self.layout_.count():  # clear old widgets
             item = self.layout_.takeAt(0)  # next
             if item.widget():  # a widget
+                item.widget().hide()  # gone at once (deleteLater runs later and the old label would still be painted over the new ones)
                 item.widget().deleteLater()  # delete it
         self.buttons = {}  # forget old buttons
         shown: list[str] = []  # ids already on the strip
