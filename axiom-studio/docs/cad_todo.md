@@ -22,7 +22,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [ ] **Reference planes, axes and points**: Default planes and origin are listed in the tree but cannot be picked yet.
 - [x] **Materials and mass properties**: Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.
 - [~] **Equations and global variables**: Chassis parameters act as variables; no equations between them yet.
-- [ ] **Configurations (variants of one part)**: 
+- [~] **Configurations (variants of one part)**: Named variants that override top-level feature numbers (depth, diameter, size, ...) and suppress states; switch the active one and the part rebuilds (checked by volume of each variant). Saved in cad/configurations.json. Sketch dimensions, assembly components and drawings do not follow configurations yet; no design tables.
 
 ## Interface
 
@@ -33,7 +33,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [ ] **Mouse-gesture wheel**: Right-drag gesture menu.
 - [~] **Rollback bar**: Right-click a feature: Roll back to here, Roll forward. Later features are greyed and not built. No draggable bar; new features can only be added at the end.
 - [~] **Rebuild errors list**: Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.
-- [ ] **Version history with compare**: Project history folder exists; no CAD compare view yet.
+- [~] **Version history with compare**: The part is snapshotted into the project history folder on every change; Evaluate > Version history lists them and shows a text diff of the feature lists (added, removed, changed numbers, suppressed, order). No graphical compare and no restore button yet.
 
 ## View
 
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 32 partly, 18 planned.
+Totals: 17 work, 34 partly, 16 planned.

@@ -19,6 +19,9 @@ from ..engines import features as ftr  # feature-based solid modelling (OpenCASC
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
 from .cad_appearance import AppearanceMixin  # colours per part and component
+from .cad_configurations import ConfigurationsMixin  # variants of the part
+from ..engines import configurations as cfgs  # variant maths
+from .cad_history_ui import HistoryMixin  # version history
 from .cad_properties import PropertiesMixin  # custom properties
 from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from ..ui.mesh_view import MeshView  # 3D viewport
@@ -46,7 +49,7 @@ RIBBON = {  # command tabs in the familiar order
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "clearance_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
-                 ("Section view", "section", "section_view", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
+                 ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section view", "detail", None, "FreeCAD TechDraw"), ("Detail view", "detail", None, "FreeCAD TechDraw"),  # views
                 ("Smart dimension", "dimension", None, "Dimensions from the model"), ("GD&T", "annotation", None, "Geometric tolerances"), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_drawings", ""),  # annotation
                 ("Title block", "drawing", "open_drawings", ""), ("ANSI sheet", "drawing", None, "ANSI sheet formats (ISO A3 works)")],  # sheets
@@ -67,7 +70,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(PropertiesMixin, CameraUiMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -104,6 +107,7 @@ class Workspace(PropertiesMixin, CameraUiMixin, AppearanceMixin, AssemblyMixin, 
         self.features = ftr.load_features(self._part_file())  # saved feature history
         self._init_appearance()  # saved colours
         self._init_properties()  # saved custom properties
+        self._init_configurations()  # saved variants
         self._init_assembly()  # saved components and mates
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
@@ -200,7 +204,7 @@ class Workspace(PropertiesMixin, CameraUiMixin, AppearanceMixin, AssemblyMixin, 
         self.tree.customContextMenuRequested.connect(self._tree_menu)  # suppress, delete
         self.tree.itemDoubleClicked.connect(lambda item, _c: self.edit_feature(item.data(0, Qt.UserRole)) if item.data(0, Qt.UserRole) is not None else None)  # double-click edits a feature
         pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._properties_page()),  # working pages
-                 ("config", "Configurations: planned", self._planned_page("Configurations (variants of one part) are planned. See the Roadmap.")),  # planned
+                 ("config", "Configurations (variants of the part)", self._config_page()),  # variants
                  ("display", "Display manager (colours)", self._display_page())]  # colours
         for i, (kind, tip, page) in enumerate(pages):  # each tab
             btn = QToolButton()  # tab button
@@ -705,7 +709,8 @@ class Workspace(PropertiesMixin, CameraUiMixin, AppearanceMixin, AssemblyMixin, 
         return True  # done
 
     def _effective(self) -> list:  # the features that are built: all of them, or up to the rollback bar
-        return self.features if self.rollback is None else self.features[:self.rollback + 1]  # list
+        base = self.features if self.rollback is None else self.features[:self.rollback + 1]  # up to the rollback bar
+        return cfgs.apply(base, self.active_config())  # as seen by the active configuration
 
     def _freeze_sketches(self, params: dict) -> bool:  # replace sketch names in a dialog result by copies of the sketches (keeping the names); False if one is missing
         for key in ("sketch", "sketch_b"):  # profile, and path or second profile
@@ -785,6 +790,7 @@ class Workspace(PropertiesMixin, CameraUiMixin, AppearanceMixin, AssemblyMixin, 
 
     def _after_part_change(self, what: str) -> None:  # save, redraw, update numbers
         ftr.save_features(self._part_file(), self.features)  # history file
+        self.snapshot_part(what)  # version history
         text = "No features yet."  # label
         if self.part_shape is not None:  # a body exists
             m = ftr.mass_props(self.part_shape, self._part_density())  # volume, mass, inertia

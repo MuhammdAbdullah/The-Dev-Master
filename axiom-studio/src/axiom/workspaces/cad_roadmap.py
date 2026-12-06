@@ -31,7 +31,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Part modelling', 'Reference planes, axes and points', PLANNED, 'Default planes and origin are listed in the tree but cannot be picked yet.'),  # reference planes, axes and points
     RoadmapItem('Part modelling', 'Materials and mass properties', DONE, 'Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.'),  # materials and mass properties
     RoadmapItem('Part modelling', 'Equations and global variables', PARTIAL, 'Chassis parameters act as variables; no equations between them yet.'),  # equations and global variables
-    RoadmapItem('Part modelling', 'Configurations (variants of one part)', PLANNED, ''),  # configurations
+    RoadmapItem('Part modelling', 'Configurations (variants of one part)', PARTIAL, 'Named variants that override top-level feature numbers (depth, diameter, size, ...) and suppress states; switch the active one and the part rebuilds (checked by volume of each variant). Saved in cad/configurations.json. Sketch dimensions, assembly components and drawings do not follow configurations yet; no design tables.'),  # configurations
     RoadmapItem('Interface', 'Command ribbon, feature tree, task pane, status bar', DONE, 'Familiar layout; unfinished tools greyed out and tagged Planned.'),  # command ribbon, feature tree, task pane, status bar
     RoadmapItem('Interface', 'Feature tree icons', DONE, 'Every row has an icon by feature type; suppressed and rolled-back features go grey.'),  # feature tree icons
     RoadmapItem('Interface', 'Command search box', DONE, 'Type a command name in the ribbon search; planned commands say so.'),  # command search box
@@ -39,7 +39,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Interface', 'Mouse-gesture wheel', PLANNED, 'Right-drag gesture menu.'),  # mouse-gesture wheel
     RoadmapItem('Interface', 'Rollback bar', PARTIAL, 'Right-click a feature: Roll back to here, Roll forward. Later features are greyed and not built. No draggable bar; new features can only be added at the end.'),  # rollback bar
     RoadmapItem('Interface', 'Rebuild errors list', PARTIAL, 'Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.'),  # rebuild errors list
-    RoadmapItem('Interface', 'Version history with compare', PLANNED, 'Project history folder exists; no CAD compare view yet.'),  # version history with compare
+    RoadmapItem('Interface', 'Version history with compare', PARTIAL, 'The part is snapshotted into the project history folder on every change; Evaluate > Version history lists them and shows a text diff of the feature lists (added, removed, changed numbers, suppressed, order). No graphical compare and no restore button yet.'),  # version history with compare
     RoadmapItem('View', 'Shaded 3D view with orbit, zoom, standard views', DONE, "Axiom's own simple viewer."),  # shaded 3d view with orbit, zoom, standard views
     RoadmapItem('View', 'Display styles (shaded, wireframe)', DONE, 'Shaded (with dark lines on sharp edges) and wireframe. Hidden-line display in the 3D view is planned (drawings already do it).'),  # display styles
     RoadmapItem('View', 'View cube and CAD-style viewport', DONE, 'Clickable view cube (click a face to look at it), edge lines, blue-grey gradient background, axis triad. Axiom drawn, own look.'),  # view cube
