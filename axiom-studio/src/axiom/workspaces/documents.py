@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, Q
                                QTreeWidgetItem, QVBoxLayout, QWidget)  # widgets, part 3
 
 from ..engines import manufacturing as mf  # documents engine
+from . import cad_properties as cadprops  # custom properties of the CAD part
 from ..engines.kicad import KiCadCli, PcbInfo, read_pcb  # board data and kicad-cli
 from ..ui.workspace_base import WorkspaceWidget  # common skeleton
 
@@ -120,6 +121,7 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             self.ctx.report("Error", f"Could not read {b.name}: {exc}", self.spec.id)  # Problems dock
         rev_name, previous = mf.latest_revision(self.ctx.project.path(OUT_FOLDER) / "revisions")  # last snapshot
         self.lines = mf.build_bom(self.ctx.project.model, self.pcb)  # BOM
+        self.lines += cadprops.bom_lines(cadprops.load(self.ctx.project.path(cadprops.FILE)), len(self.lines) + 1)  # CAD part and components that have a part number or description
         if previous:  # compare with it
             mf.mark_changes(self.lines, previous)  # mark new and changed lines
         self.rev_name = rev_name  # remember for the header
@@ -177,7 +179,8 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         if shape is None:  # none
             return None  # no sheet
         from ..engines import drawing_hlr  # hidden-line projection
-        return drawing_hlr.part_drawing_from_shape(self.ctx.project.model.name, "CAD part", shape, f"MFG-{len(self.items) + 1:03d}")  # sheet
+        number = cadprops.load(self.ctx.project.path(cadprops.FILE)).get("part", {}).get("Part number", "")  # the CAD part's own part number, if typed
+        return drawing_hlr.part_drawing_from_shape(self.ctx.project.model.name, "CAD part", shape, number or f"MFG-{len(self.items) + 1:03d}")  # sheet
 
     def _render_sheet(self) -> None:  # draw the chosen sheet in the preview
         idx = max(0, self.sheet_pick.currentIndex())  # chosen sheet

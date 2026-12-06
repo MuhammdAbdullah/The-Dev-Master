@@ -19,6 +19,8 @@ from ..engines import features as ftr  # feature-based solid modelling (OpenCASC
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
 from .cad_appearance import AppearanceMixin  # colours per part and component
+from .cad_properties import PropertiesMixin  # custom properties
+from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -65,7 +67,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(PropertiesMixin, CameraUiMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -101,6 +103,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
         self._init_appearance()  # saved colours
+        self._init_properties()  # saved custom properties
         self._init_assembly()  # saved components and mates
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
@@ -353,10 +356,10 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         hide.setEnabled(False)  # greyed out
         appearance = self._view_button("appearance", "Appearance (colour of the part or a component)")  # works
         appearance.clicked.connect(lambda _c=False: self.appearance_tool())  # open the dialog
-        persp = self._view_button("views3d", "Perspective: planned (orthographic only today)")  # planned
-        persp.setEnabled(False)  # greyed out
-        camera = self._view_button("fit", "Camera and lighting presets: planned")  # planned
-        camera.setEnabled(False)  # greyed out
+        persp = self._view_button("views3d", "Perspective")  # toggle
+        self._wire_perspective(persp)  # checkable
+        camera = self._view_button("fit", "Camera presets")  # menu
+        self._wire_camera_menu(camera)  # presets
         for w in (fit, views, style, section, hide, appearance, persp, camera):  # order
             row.addWidget(w)  # add
         row.addStretch(1)  # centre
@@ -438,15 +441,15 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.task_stack.addWidget(self.files_list)  # File explorer page
         planned_panes = [("library", "Design library"), ("appearance", "Appearances"), ("params", "Custom properties"), ("stress", "Simulation advisor")]  # not built yet
         for _kind, name in planned_panes:  # each planned pane
-            self.task_stack.addWidget(self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # honest page
+            self.task_stack.addWidget(self._properties_pane() if name == "Custom properties" else self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # real pane or honest page
         row.addWidget(self.task_stack, 1)  # pane area
         strip = QVBoxLayout()  # icon strip
         strip.setContentsMargins(2, 6, 2, 6)  # margin
         group = QButtonGroup(panel)  # one pane at a time
-        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned") for k, n in planned_panes]  # strip buttons
+        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned" if n != "Custom properties" else "Custom properties (part number, vendor, description, cost)") for k, n in planned_panes]  # strip buttons
         for i, (kind, tip) in enumerate(tabs):  # each button
             btn = QToolButton()  # strip button
-            btn.setIcon(make_icon(kind, "#4F8EF7" if i < 2 else "#8A9099", 22))  # planned ones grey
+            btn.setIcon(make_icon(kind, "#4F8EF7" if i in (0, 1, 4) else "#8A9099", 22))  # planned ones grey
             btn.setIconSize(QSize(20, 20))  # size
             btn.setToolTip(tip)  # what it is
             btn.setCheckable(True)  # tab-like
@@ -853,6 +856,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
     def _show_task_pane(self, index: int) -> None:  # switch the right task pane
         if index == 1:  # File explorer
             self.refresh_files()  # current files
+        if index == 4:  # Custom properties
+            self._fill_properties_table()  # current targets
         self.task_stack.setCurrentIndex(index)  # show it
 
     def refresh_files(self) -> None:  # list the project's CAD files
@@ -878,8 +883,12 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         menu.addAction("Section view...", self.section_view)  # works for feature parts
         if self.section is not None:  # a section is showing
             menu.addAction("Clear section", self.clear_section)  # back to whole
+        persp = menu.addAction("Perspective view")  # works
+        persp.setCheckable(True)  # on / off
+        persp.setChecked(self.view.perspective)  # current
+        persp.toggled.connect(self.view.set_perspective)  # switch
         menu.addSeparator()  # planned below
-        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Perspective (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
+        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
             menu.addAction(name).setEnabled(False)  # shown greyed out
         menu.popup(self.view.mapToGlobal(pos))  # show it
         self._last_menu = menu  # keep for tests

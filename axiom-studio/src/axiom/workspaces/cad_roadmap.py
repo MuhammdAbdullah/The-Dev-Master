@@ -44,8 +44,8 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('View', 'Display styles (shaded, wireframe)', DONE, 'Shaded (with dark lines on sharp edges) and wireframe. Hidden-line display in the 3D view is planned (drawings already do it).'),  # display styles
     RoadmapItem('View', 'View cube and CAD-style viewport', DONE, 'Clickable view cube (click a face to look at it), edge lines, blue-grey gradient background, axis triad. Axiom drawn, own look.'),  # view cube
     RoadmapItem('View', 'Section view', PARTIAL, 'Feature parts: cut at an x, y or z plane and keep either side (display only; mass and STEP stay whole). Not for the chassis or in drawings yet; no interactive plane drag.'),  # section view
-    RoadmapItem('View', 'Perspective and orthographic', PARTIAL, 'Orthographic only.'),  # perspective and orthographic
-    RoadmapItem('View', 'Camera and lighting presets', PLANNED, ''),  # camera and lighting presets
+    RoadmapItem('View', 'Perspective and orthographic', DONE, 'Toolbar toggle; perspective divide with an adjustable field of view (10 to 120 degrees); faces are ordered by distance from the eye. Painter-style software rendering, so interpenetrating faces can still show ordering artefacts.'),  # perspective and orthographic
+    RoadmapItem('View', 'Camera and lighting presets', PARTIAL, 'Isometric, dimetric, trimetric and default cameras; six light-direction presets (default, top, front, left, right, back). No saved custom cameras, no shadows, no headlight.'),  # camera and lighting presets
     RoadmapItem('View', 'Pick faces and edges, hide and show bodies', PLANNED, ''),  # pick faces and edges, hide and show bodies
     RoadmapItem('Assembly', 'Place the PCB on the chassis', PARTIAL, 'Board outline on 8 mm standoffs; components not shown in 3D yet.'),  # place the pcb on the chassis
     RoadmapItem('Assembly', 'Check PCB mounting holes against the board', DONE, 'Warns when the hole pitch does not fit the board.'),  # check pcb mounting holes against the board
@@ -70,7 +70,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Side panels', 'File explorer (project CAD files)', DONE, "Lists the project's cad folder."),  # file explorer
     RoadmapItem('Side panels', 'Design library', PARTIAL, 'The fastener library only. Saved personal parts and templates are planned.'),  # design library
     RoadmapItem('Side panels', 'Appearances', PARTIAL, 'A colour for the chassis, the feature part and each component: material presets or any colour, saved with the project, listed in the Display tab. Colour only: no textures, shine, transparency or decals; not per face.'),  # appearances
-    RoadmapItem('Side panels', 'Custom properties', PLANNED, ''),  # custom properties
+    RoadmapItem('Side panels', 'Custom properties', DONE, 'Name/value pairs (Part number, Vendor, Description, Cost and your own) for the part, chassis and each component, saved in cad/properties.json. They appear in the Documents BOM (Mechanical lines) and the part number is used on the CAD part drawing. Text only: no cost roll-up, no property-driven drawing notes.'),  # custom properties
     RoadmapItem('Side panels', 'Simulation advisor', PLANNED, ''),  # simulation advisor
     RoadmapItem('Axiom links', 'Send mass properties to the robot (URDF link)', DONE, 'Updates base_link mass, inertia and mesh.'),  # send mass properties to the robot
     RoadmapItem('Axiom links', 'Send to Analysis', PARTIAL, 'Opens Analysis; studies run on simple shapes, not this part yet.'),  # send to analysis
