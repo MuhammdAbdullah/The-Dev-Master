@@ -9,7 +9,7 @@ from pathlib import Path  # files
 
 from PySide6.QtCore import QMimeData, QSize, Qt  # flags
 from PySide6.QtGui import QIcon, QPixmap  # thumbnails
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,  # widgets
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,  # widgets
                                QListWidgetItem, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from ..engines import assembly as asm  # components
@@ -193,6 +193,15 @@ class LibraryDialog(QDialog):  # browse, search, insert and delete library entri
         self.details = QLabel("")  # facts
         self.details.setWordWrap(True)  # wrap
         col.addWidget(self.details)  # add
+        scale_row = QHBoxLayout()  # size on insert
+        scale_row.addWidget(QLabel("Scale on insert (1 = saved size)"))  # label
+        self.scale = QDoubleSpinBox()  # factor
+        self.scale.setDecimals(4)  # precision
+        self.scale.setRange(0.001, 1000.0)  # limits
+        self.scale.setValue(1.0)  # saved size
+        scale_row.addWidget(self.scale)  # add
+        scale_row.addStretch(1)  # left aligned
+        col.addLayout(scale_row)  # add
         row = QHBoxLayout()  # buttons
         for text, fn in (("Insert", self._insert), ("Insert as feature steps", self._insert_features), ("Delete", self._delete), ("Save part...", self._save_part), ("Save assembly...", self._save_assembly), ("Save features...", self._save_features)):  # actions
             b = QPushButton(text)  # button
@@ -222,12 +231,12 @@ class LibraryDialog(QDialog):  # browse, search, insert and delete library entri
     def _insert(self) -> None:  # insert with the default meaning
         e = self._entry()  # entry
         if e is not None:  # something chosen
-            self.ws.insert_library(e.id)  # insert
+            self.ws.insert_library(e.id, scale=self.scale.value())  # insert
 
     def _insert_features(self) -> None:  # a part as an imported body feature
         e = self._entry()  # entry
         if e is not None:  # chosen
-            self.ws.insert_library(e.id, "feature")  # insert
+            self.ws.insert_library(e.id, "feature", scale=self.scale.value())  # insert
 
     def _delete(self) -> None:  # remove
         e = self._entry()  # entry
@@ -614,8 +623,8 @@ class InteropMixin:  # methods added to the CAD workspace
         feats = [self.features[i] for i in (indices if indices is not None else range(len(self.features)))]  # steps
         self._sync_sketches()  # current sketches inside them
         try:  # clear errors
-            return lib.save_features([ftr.Feature.from_dict(f.to_dict()) for f in feats], name, description, tags, self.library_root)  # save
-        except ftr.FeatureError as exc:  # imported body or empty
+            return lib.save_features([ftr.Feature.from_dict(f.to_dict()) for f in feats], name, description, tags, self.library_root)  # save (imported bodies are copied into the entry)
+        except ftr.FeatureError as exc:  # missing body file or empty
             self.ctx.report("Warning", f"CAD: Design library: {exc}", "cad")  # explain
             return None  # failed
 
@@ -635,14 +644,18 @@ class InteropMixin:  # methods added to the CAD workspace
             self.ctx.report("Warning", f"CAD: Design library: {exc}", "cad")  # explain
             return None  # failed
 
-    def insert_library(self, entry_id: str, as_: str = "", x: float = 0.0, y: float = 0.0, z: float = 0.0) -> bool:  # put an entry into the model; as_: part -> 'component' (default when something exists) or 'feature'; features -> steps; assembly -> components
+    def insert_library(self, entry_id: str, as_: str = "", x: float = 0.0, y: float = 0.0, z: float = 0.0, scale: float = 1.0) -> bool:  # put an entry into the model; as_: part -> 'component' (default when something exists) or 'feature'; features -> steps; assembly -> components; scale: uniform factor about the entry's origin (1 = the saved size)
+        if scale <= 0:  # nonsense
+            self.ctx.report("Error", "CAD: Design library: the scale must be greater than zero.", "cad")  # explain
+            return False  # stop
         try:  # missing or damaged entry
             e = lib.get(entry_id, self.library_root)  # entry
             if e.kind == "features":  # steps
-                return self._insert_feature_set(e)  # append
+                return self._insert_feature_set(e, scale)  # append
             if e.kind == "assembly":  # components
-                return self._insert_library_assembly(e, x, y, z)  # add
+                return self._insert_library_assembly(e, x, y, z, scale)  # add
             shape, colour = lib.load_part(e)  # a body
+            shape = io.scale_shape(shape, scale)  # chosen size
         except (ftr.FeatureError, OSError, ValueError, KeyError) as exc:  # failed
             self.ctx.report("Error", f"CAD: Design library: {exc}", "cad")  # Problems tab
             return False  # failed
@@ -664,13 +677,16 @@ class InteropMixin:  # methods added to the CAD workspace
         self._after_assembly_change(f"Inserted {e.name} from the library as {comp.name}")  # save and redraw
         return True  # done
 
-    def _insert_library_assembly(self, e, x: float, y: float, z: float) -> bool:  # components and mates of an assembly entry
+    def _insert_library_assembly(self, e, x: float, y: float, z: float, scale: float = 1.0) -> bool:  # components and mates of an assembly entry; scale grows the geometry and the placements (fastener components keep their standard size)
         comps, mates = lib.load_assembly(e)  # data
         mapping: dict[str, str] = {}  # old name -> new name
         added: list = []  # new components
         for c in comps:  # each
-            pl = c["placement"]  # saved position
+            pl = dict(c["placement"])  # saved position
+            for k in ("x", "y", "z"):  # distances grow with the scale
+                pl[k] = pl.get(k, 0.0) * scale  # scaled
             if c.get("shape") is not None:  # real geometry: copy into the project
+                c["shape"] = io.scale_shape(c["shape"], scale)  # chosen size
                 stem = self._free_name(f"lib_{e.id}_{len(added)}", {Path(k.source).stem for k in self.assembly.components})  # file stem
                 source = io.store_import(io.ImportResult("BREP", stem, c["shape"], [io.Part(stem, c["shape"])]), self._imports_dir(), stem)["file"]  # copy
             else:  # rebuilt from its key
@@ -696,8 +712,29 @@ class InteropMixin:  # methods added to the CAD workspace
         self._after_assembly_change(f"Inserted {e.name} from the library ({len(added)} components)")  # save and redraw
         return True  # done
 
-    def _insert_feature_set(self, e) -> bool:  # append the steps of a feature-set entry
+    def _insert_feature_set(self, e, scale: float = 1.0) -> bool:  # append the steps of a feature-set entry
         steps = lib.load_features(e)  # records
+        if abs(scale - 1.0) > 1e-12:  # a scaled feature set cannot stay parametric: build it alone and insert the scaled body
+            try:  # needs to build on its own
+                body = io.scale_shape(ftr.build(steps), scale)  # the whole set, scaled
+            except ftr.FeatureError as exc:  # needs an existing body
+                self.ctx.report("Error", f"CAD: Design library: '{e.name}' cannot be scaled because it does not build on its own ({exc}). Insert it at 1:1.", "cad")  # explain
+                return False  # stop
+            stem = self._free_name(f"lib_{e.id}", {Path(f.p.get("file", "")).stem for f in self.features})  # file stem
+            params = io.store_import(io.ImportResult("BREP", stem, body, [io.Part(stem, body)]), self._imports_dir(), stem)  # copy into the project
+            params["source"] = f"{e.name} x{scale:g}"  # name
+            return self._append_features([ftr.Feature("imported", self._free_name(f"Library {e.name}", {f.name for f in self.features}), params)], f"Inserted {e.name} scaled x{scale:g}")  # build
+        for s in steps:  # bodies stored in the entry become project files
+            if s.kind == "imported" and s.p.get("library_body"):  # a stored body
+                stem = self._free_name(f"lib_{e.id}_body", {Path(f.p.get("file", "")).stem for f in self.features})  # file stem
+                dest = self._imports_dir()  # project folder
+                shutil.copyfile(s.p["file"], dest / f"{stem}.brep")  # geometry
+                colours = s.p.get("colours")  # colour map
+                if colours and Path(colours).exists():  # present
+                    shutil.copyfile(colours, dest / f"{stem}.colours.json")  # colours
+                s.p["file"] = f"{io.IMPORT_DIR}/{stem}.brep"  # now a project file
+                s.p["colours"] = f"{io.IMPORT_DIR}/{stem}.colours.json" if colours and Path(colours).exists() else ""  # colours
+                s.p.pop("library_body", None)  # done
         taken = {f.name for f in self.features}  # names in use
         rename: dict[str, str] = {}  # old -> new
         for s in steps:  # unique names

@@ -277,10 +277,8 @@ def test_design_library_part_features_and_assembly(page, step_file, tmp_path):  
     assert len(lib.list_entries(page.library_root)) == 2  # gone
 
 
-def test_library_refuses_imported_bodies_in_feature_sets_and_damaged_entries_are_skipped(page, step_file):  # safety
+def test_library_damaged_entries_are_skipped(page, step_file):  # safety
     page.import_path(step_file)  # body
-    assert page.save_features_to_library("x") is None  # points at a project file
-    assert any("imported body" in m for _l, m in page.reports)  # explained
     e = page.save_part_to_library("Good")  # a good entry
     bad = lib.library_dir(page.library_root) / "broken"  # damaged entry
     bad.mkdir()  # make it
@@ -328,3 +326,51 @@ def test_recognised_fillet_boss_and_pocket_edit_as_history_steps(page, tmp_path)
     assert volume(page.part_shape) == pytest.approx(v0 + corner(3.0) - corner(5.0) + math.pi * 75 * 5 - 18 * 8 * 2, rel=1e-6)  # deeper pocket
     assert [f.kind for f in page.features] == ["imported", "feature_edit", "feature_edit", "feature_edit"]  # saved as history steps
     assert "fillet resize" in page._feature_label(page.features[1])  # tree label
+
+
+def test_feature_set_with_an_imported_body_is_saved_by_copy_and_inserted_into_another_project(page, step_file, tmp_path):  # gap: imported bodies could not go into feature sets
+    page.import_path(step_file)  # imported plate with three holes
+    page.edit_hole(next(i for i, f in enumerate(page.recognize_features()) if f.kind == "hole" and abs(f.params["d"] - 8) < 1e-6), "resize", d_new=12.0)  # plus an edit step
+    e = page.save_features_to_library("Plate set", tags="plate")  # saved
+    assert e is not None and e.count == 2 and (e.path / "bodies" / "0.brep").exists()  # body copied into the entry
+    assert page.features[0].p["file"].startswith("cad/imports/")  # the project's own step still points at its file
+    expect = EXPECT + math.pi * 16 * 10 - math.pi * 36 * 10  # 8 -> 12 mm hole, hand value
+    assert e.volume_mm3 == pytest.approx(expect, rel=1e-6)  # entry built from its own copy
+    # insert into an empty model: the body is copied into the project, the project's file can be deleted
+    import shutil
+    shutil.rmtree(page.ctx.project.path("cad/imports"))  # original body gone
+    page.features = []  # empty history
+    page._rebuild_part(quiet=True)  # empty
+    assert page.insert_library(e.id)  # insert
+    assert [f.kind for f in page.features] == ["imported", "hole_edit"]  # both steps
+    assert page.features[0].p["file"].startswith("cad/imports/") and "library_body" not in page.features[0].p  # now a project file
+    assert volume(page.part_shape) == pytest.approx(expect, rel=1e-6)  # same part
+
+
+def test_library_scale_on_insert(page, step_file):  # gap: entries kept their saved size
+    page.import_path(step_file)  # 60 x 40 x 10 plate with holes
+    e = page.save_part_to_library("Plate")  # part
+    page.features, page.assembly.components = [], []  # empty
+    page._rebuild_part(quiet=True)  # empty
+    assert page.insert_library(e.id, scale=2.0)  # twice the size, as a body
+    assert io.exact_bbox(page.part_shape)[3] - io.exact_bbox(page.part_shape)[0] == pytest.approx(120.0, abs=1e-3)  # 60 -> 120
+    assert volume(page.part_shape) == pytest.approx(EXPECT * 8, rel=1e-6)  # volume grows with the cube
+    assert not page.insert_library(e.id, scale=0.0)  # nonsense refused
+    # scale from a wanted size
+    from axiom.engines import design_library as lb
+    assert lb.scale_for_size(e, 30.0, "x") == pytest.approx(0.5)  # 60 mm -> 30 mm
+    # a feature set scales as one body, an assembly scales geometry and positions
+    s = Sketch(name="F")  # sketch
+    s.add("rect", 0, 0, 20, 20)  # square
+    fe = lb.save_features([Feature("extrude", "Base", {"sketch": s.to_dict(), "sketch_name": "F", "depth": 5.0, "z0": 0.0})], "Square", root=page.library_root)  # steps
+    page.features = []  # empty
+    page._rebuild_part(quiet=True)  # empty
+    assert page.insert_library(fe.id, scale=3.0)  # scaled feature set
+    assert volume(page.part_shape) == pytest.approx(20 * 20 * 5 * 27, rel=1e-6)  # 3^3
+    page.assembly.components = []  # empty
+    page._refresh_assembly(quiet=True)  # none
+    page.features = []  # empty
+    page._rebuild_part(quiet=True)  # a part to save as an assembly component
+    assert page.insert_library(e.id, as_="component", scale=0.5)  # half size component
+    comp = page.assembly.components[0].name  # its name
+    assert volume(page._asm_local[comp]) == pytest.approx(EXPECT / 8, rel=1e-6)  # (1/2)^3

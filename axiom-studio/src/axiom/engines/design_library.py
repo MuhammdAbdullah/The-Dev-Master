@@ -14,7 +14,7 @@ from pathlib import Path  # files
 from . import interop  # BREP files, meshes
 from .features import Feature, FeatureError, bbox, volume  # shapes
 
-LIMITS = ("Entries are stored as exact BREP in millimetres. A feature set is the recorded steps (sketches are stored inside them) and builds on whatever body it is added to, using the positions it was saved with. "
+LIMITS = ("Entries are stored as exact BREP in millimetres. A feature set is the recorded steps (sketches are stored inside them; an imported body is copied into the entry) and builds on whatever body it is added to, using the positions it was saved with; inserting it scaled turns it into one body, so it must build on its own. "
           "An assembly entry keeps component placements and mates by name; fastener components are rebuilt from their size. Thumbnails are a quick shaded preview, not a render.")  # honest limits
 KINDS = ("part", "assembly", "features")  # entry kinds
 ENV = "AXIOM_DESIGN_LIBRARY"  # folder override (tests, shared drives)
@@ -131,16 +131,30 @@ def save_part(shape, name: str, description: str = "", tags=(), root: Path | Non
 def save_features(features: list[Feature], name: str, description: str = "", tags=(), root: Path | None = None) -> Entry:  # save a list of feature steps
     if not features:  # nothing
         raise FeatureError("Nothing to save: the feature list is empty")  # clear error
-    if any(f.kind == "imported" for f in features):  # depends on a project file
-        raise FeatureError("A feature set cannot contain an imported body (it points at a file of this project). Save the body as a part instead.")  # clear error
     lib = library_dir(root)  # folder
+    bodies = [(i, f) for i, f in enumerate(features) if f.kind == "imported"]  # imported bodies point at project files: copy them into the entry
+    for _i, f in bodies:  # check they can be found before anything is written
+        interop.resolve(f.p["file"])  # raises a clear error when the file is missing
     e = Entry(_new_id(lib, name), name.strip() or "Features", "features", description, _tags(tags), time.strftime("%Y-%m-%d"), count=len(features))  # record
     e.path = lib / e.id  # folder
     e.path.mkdir(parents=True)  # make it
-    (e.path / "features.json").write_text(json.dumps({"features": [f.to_dict() for f in features]}, indent=2), encoding="utf-8")  # steps
+    stored = [Feature.from_dict(f.to_dict()) for f in features]  # copies, so the caller's steps keep pointing at the project
+    for i, f in bodies:  # each imported body
+        (e.path / "bodies").mkdir(exist_ok=True)  # folder
+        shutil.copyfile(interop.resolve(f.p["file"]), e.path / "bodies" / f"{i}.brep")  # the exact geometry
+        stored[i].p["file"] = f"bodies/{i}.brep"  # relative to the entry
+        stored[i].p["library_body"] = True  # marker: copy me into the project when inserted
+        colours = f.p.get("colours")  # colour map of the body
+        if colours:  # has one
+            try:  # a missing colour file only loses colours
+                shutil.copyfile(interop.resolve(colours), e.path / "bodies" / f"{i}.colours.json")  # copy
+                stored[i].p["colours"] = f"bodies/{i}.colours.json"  # relative
+            except (FeatureError, OSError):  # unreadable
+                stored[i].p["colours"] = ""  # none
+    (e.path / "features.json").write_text(json.dumps({"features": [f.to_dict() for f in stored]}, indent=2), encoding="utf-8")  # steps
     try:  # a preview when the steps build on their own
         from .features import build  # rebuild
-        shape = build(features)  # body
+        shape = build(load_features(e))  # body (bodies read from the entry)
         e.size_mm, e.volume_mm3 = _extent(shape), volume(shape)  # numbers
         render_thumbnail(shape, e.thumbnail)  # preview
     except FeatureError:  # they need an existing body
@@ -234,7 +248,13 @@ def load_features(e: Entry) -> list[Feature]:  # steps of a feature-set entry
     if e.kind != "features":  # wrong kind
         raise FeatureError(f"'{e.name}' is a {e.kind}, not a feature set")  # clear error
     data = json.loads((e.path / "features.json").read_text(encoding="utf-8"))  # file
-    return [Feature.from_dict(d) for d in data.get("features", [])]  # records
+    out = [Feature.from_dict(d) for d in data.get("features", [])]  # records
+    for f in out:  # bodies stored inside the entry: point at the entry's own files (the workspace copies them into the project on insert)
+        if f.p.get("library_body"):  # a stored body
+            f.p["file"] = str(e.path / f.p["file"])  # absolute
+            if f.p.get("colours"):  # colour map
+                f.p["colours"] = str(e.path / f.p["colours"])  # absolute
+    return out  # steps
 
 
 def load_assembly(e: Entry) -> tuple[list, list]:  # (components, mates): components = [{"name", "placement", "colour", "source", "shape"}]
@@ -247,3 +267,13 @@ def load_assembly(e: Entry) -> tuple[list, list]:  # (components, mates): compon
         c["shape"] = interop.read_brep(e.path / c["file"]) if c.get("file") else None  # geometry
         comps.append(c)  # keep
     return comps, data.get("mates", [])  # structure
+
+
+def scale_for_size(e: Entry, target_mm: float, axis: str = "longest") -> float:  # factor that makes the entry's chosen extent (x, y, z or the longest) equal target_mm
+    if axis == "longest":  # biggest side
+        ref = max(e.size_mm)  # extent
+    else:  # one axis
+        ref = e.size_mm["xyz".index(axis)]  # extent
+    if ref <= 0 or target_mm <= 0:  # nothing to scale by
+        raise FeatureError("The entry has no size to scale from, or the target size is not positive")  # clear error
+    return target_mm / ref  # factor
