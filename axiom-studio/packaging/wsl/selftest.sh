@@ -15,7 +15,7 @@ check "OpenFOAM blockMesh" "Usage" blockMesh -help  # CFD mesher
 check "CalculiX" "[Vv]ersion" ccx -v  # FEM
 check "Gmsh" "[0-9]+\.[0-9]+" gmsh -version  # mesher
 check "sigrok-cli" "sigrok-cli" sigrok-cli --version  # logic decoders
-check "URDF checker" "check_urdf|Usage" check_urdf  # URDF tool
+check "URDF checker" "check_urdf|Usage|URDF xml" check_urdf  # URDF tool (with no file it prints "Expect URDF xml file to parse")
 check "openEMS (Python, optional)" "AXIOM_OK|No module" python3 -c "import openEMS, CSXCAD; print('AXIOM_OK')"  # field solver (optional: missing module is reported, not failed)
 cat /opt/axiom/optional.txt  # which optional packages were installed
 echo "failed: $fail"  # summary

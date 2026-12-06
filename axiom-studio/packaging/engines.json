@@ -405,7 +405,7 @@
         "name": "URDF checker",
         "tool": "check_urdf",
         "args": [],
-        "expect": "check_urdf"
+        "expect": "check_urdf|URDF xml"
       }
     ]
   }
