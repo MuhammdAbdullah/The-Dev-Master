@@ -175,3 +175,54 @@ def test_dialog_defaults_build_a_valid_feature(page, qtbot, tool):  # defaults i
     ok = page.add_feature(tool, values)  # build
     assert ok, [m for _l, m in page.reports]  # defaults must build on a plate with a hole
     assert len(page.features) == before + 1  # added
+
+
+def test_edit_feature_changes_the_part_and_a_bad_edit_is_undone(page):  # double-click edit
+    plate(page)  # 40 x 30 x 10
+    page.add_feature("hole", {"x": 0, "y": 0, "d": 4, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # drilled
+    assert page.update_feature(0, {"sketch": "Sketch 1", "depth": 20.0, "z0": 0.0})  # twice as thick
+    assert volume(page) == pytest.approx(40 * 30 * 20 - math.pi * 4 * 20, rel=1e-6)  # the hole still goes through
+    assert page.update_feature(1, {"x": 0, "y": 0, "d": 6, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # wider hole
+    assert volume(page) == pytest.approx(40 * 30 * 20 - math.pi * 9 * 20, rel=1e-6)  # new diameter
+    assert not page.update_feature(1, {"x": 0, "y": 0, "d": 0.0, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # nonsense
+    assert page.features[1].p["d"] == 6 and volume(page) == pytest.approx(40 * 30 * 20 - math.pi * 9 * 20, rel=1e-6)  # old value kept
+
+
+def test_dialog_starts_from_the_stored_values(page, qtbot):  # editing shows what is there
+    plate(page, depth=12.0)  # base
+    f = page.features[0]  # extrude
+    tool = fui.tool_of(f.kind, f.p)  # tool
+    assert tool == "extrude"  # add mode
+    dlg = fui.FeatureDialog(tool, [s.name for s in page.sketches], [], page, fui.initial_values(tool, f.p))  # editing form
+    qtbot.addWidget(dlg)  # cleanup
+    assert dlg.values() == {"sketch": "Sketch 1", "depth": 12.0, "z0": 0.0}  # stored values
+    assert fui.tool_of("extrude", {"mode": "cut"}) == "cut" and fui.tool_of("revolve", {"mode": "cut"}) == "revolved_cut"  # cut modes map to their tools
+
+
+def test_part_follows_its_sketch(page):  # change a sketch dimension, the part changes
+    plate(page)  # 40 x 30 x 10
+    sketch = page.sketches[0]  # the plate outline
+    page.sketch_view.sketch = sketch  # being edited
+    sketch.set_size(sketch.entities[0], 50.0, "width")  # drive the width
+    page._sketch_changed()  # as the sketch tool does after a dimension
+    assert volume(page) == pytest.approx(50 * 30 * 10, rel=1e-6)  # part followed
+    assert page.sketch_users("Sketch 1") == ["Extrude 1"]  # tracked
+    sketch.remove(sketch.entities[0])  # break it: no outline left
+    page._sketch_changed()  # sketch tool reports the change
+    assert volume(page) == pytest.approx(50 * 30 * 10, rel=1e-6)  # last good shape kept
+    assert any("no longer builds" in m for _l, m in page.reports)  # explained
+
+
+def test_rollback_bar(page):  # build only up to a feature
+    plate(page)  # 40 x 30 x 10
+    page.add_feature("hole", {"x": 0, "y": 0, "d": 4, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # hole
+    page.add_feature("fillet", {"size": 3, "edges": "vertical"})  # fillet
+    full = volume(page)  # everything
+    page.set_rollback(1)  # after the hole
+    assert volume(page) == pytest.approx(12000 - math.pi * 4 * 10, rel=1e-6)  # no fillet yet
+    rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree rows
+    assert any(r.startswith("Fillet 1") and "[rolled back]" in r for r in rows)  # marked
+    assert not page.add_feature("shell", {"thickness": 1.0, "open": "top"})  # new features go at the end
+    assert any("Roll forward" in m for _l, m in page.reports)  # explained
+    page.set_rollback(None)  # roll forward
+    assert volume(page) == pytest.approx(full, rel=1e-9)  # everything again
