@@ -5,9 +5,9 @@ from __future__ import annotations  # allow modern type hints
 import re  # fit codes
 
 from .manufacturing import Sheet  # drawing sheet
+from .drawing_iso286 import (BOUNDS, HOLE_LETTERS, IT, SHAFT_FD, SHAFT_LETTERS, LIMITS_ISO286, deviations, fit_limits, parse_fit_code, tolerance_width)  # noqa: F401
 
-LIMITS_STD = ("ISO 286-1 values are taken from the standard's tables for sizes over 0 up to 500 mm, grades IT5 to IT11 and the letters D E F G H JS (holes) and d e f g h js k m n p (shafts). "  # part 1
-              "Other letters and sizes are refused, not guessed. Frame and zone layout follow ISO 5457 / ASME Y14.1 in simplified form; the title block is Axiom's own layout, not a certified template.")  # part 2
+LIMITS_STD = (LIMITS_ISO286 + " Frame and zone layout follow ISO 5457 / ASME Y14.1 in simplified form; the title block is Axiom's own layout following the ISO 7200 / ASME Y14.1 field lists, not a certified template.")  # honest note
 
 # ---- sheet sizes (mm, landscape width x height) ----------------------------------------
 SIZES = {"A0": (1189.0, 841.0), "A1": (841.0, 594.0), "A2": (594.0, 420.0), "A3": (420.0, 297.0), "A4": (297.0, 210.0),
@@ -29,70 +29,7 @@ def margin_of(fmt: str) -> float:  # border distance from the sheet edge
     return 20.0 if fmt in ("A0", "A1") else 10.0  # ISO 5457
 
 
-# ---- ISO 286-1 ---------------------------------------------------------------------------
-BOUNDS = (3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500)  # size ranges: over the previous bound, up to and including this one (mm)
-IT = {  # tolerance grade -> widths in micrometres per range
-    5: (4, 5, 6, 8, 9, 11, 13, 15, 18, 20, 23, 25, 27), 6: (6, 8, 9, 11, 13, 16, 19, 22, 25, 29, 32, 36, 40),
-    7: (10, 12, 15, 18, 21, 25, 30, 35, 40, 46, 52, 57, 63), 8: (14, 18, 22, 27, 33, 39, 46, 54, 63, 72, 81, 89, 97),
-    9: (25, 30, 36, 43, 52, 62, 74, 87, 100, 115, 130, 140, 155), 10: (40, 48, 58, 70, 84, 100, 120, 140, 160, 185, 210, 230, 250),
-    11: (60, 75, 90, 110, 130, 160, 190, 220, 250, 290, 320, 360, 400)}  # ISO 286-1 table 1
-SHAFT_FD = {  # shaft letter -> fundamental deviation in micrometres per range (es for d to h, ei for k to p)
-    "d": (-20, -30, -40, -50, -65, -80, -100, -120, -145, -170, -190, -210, -230), "e": (-14, -20, -25, -32, -40, -50, -60, -72, -85, -100, -110, -125, -135),
-    "f": (-6, -10, -13, -16, -20, -25, -30, -36, -43, -50, -56, -62, -68), "g": (-2, -4, -5, -6, -7, -9, -10, -12, -14, -15, -17, -18, -20),
-    "h": (0,) * 13, "k": (0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5), "m": (2, 4, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 23),
-    "n": (4, 8, 10, 12, 15, 17, 20, 23, 27, 31, 34, 37, 40), "p": (6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68)}  # ISO 286-1 table 2
-HOLE_LETTERS = ("D", "E", "F", "G", "H", "JS")  # supported hole letters
-SHAFT_LETTERS = ("d", "e", "f", "g", "h", "js", "k", "m", "n", "p")  # supported shaft letters
-
-
-def _range_index(size: float) -> int:  # which size range holds this nominal size
-    if not 0 < size <= 500:  # outside the table
-        raise ValueError(f"ISO 286 fits are tabulated for sizes over 0 up to 500 mm; {size:g} mm is outside")  # clear error
-    return next(i for i, b in enumerate(BOUNDS) if size <= b)  # first bound that holds it
-
-
-def parse_fit_code(code: str) -> tuple[str, int]:  # "H7" -> ("H", 7), "js6" -> ("js", 6)
-    m = re.fullmatch(r"([A-Za-z]{1,2})(\d{1,2})", code.strip())  # letters then grade
-    if not m:  # bad
-        raise ValueError(f"'{code}' is not a fit code such as H7 or g6")  # clear error
-    return m.group(1), int(m.group(2))  # letter and grade
-
-
-def deviations(size: float, code: str) -> tuple[float, float]:  # (upper, lower) deviation in mm for a hole (capital letter) or shaft (lower case)
-    letter, grade = parse_fit_code(code)  # parse
-    if grade not in IT:  # not tabulated
-        raise ValueError(f"Grade IT{grade} is not in the table (IT5 to IT11 are)")  # clear error
-    i = _range_index(size)  # range
-    width = IT[grade][i]  # tolerance width, um
-    if letter.isupper():  # hole
-        if letter not in HOLE_LETTERS:  # unsupported
-            raise ValueError(f"Hole letter {letter} is not supported (use {', '.join(HOLE_LETTERS)})")  # clear error
-        if letter == "H":
-            lo, up = 0.0, float(width)  # EI = 0
-        elif letter == "JS":
-            lo, up = -width / 2, width / 2  # symmetric
-        else:  # D to G: EI is the mirrored shaft value
-            lo = -float(SHAFT_FD[letter.lower()][i]); up = lo + width
-    else:  # shaft
-        if letter not in SHAFT_LETTERS:  # unsupported
-            raise ValueError(f"Shaft letter {letter} is not supported (use {', '.join(SHAFT_LETTERS)})")  # clear error
-        if letter == "js":
-            lo, up = -width / 2, width / 2  # symmetric
-        elif letter in "defgh":  # es is the fundamental deviation
-            up = float(SHAFT_FD[letter][i]); lo = up - width
-        else:  # k to p: ei is the fundamental deviation (k is zero outside IT4 to IT7, and only IT5 to IT7 are tabulated here)
-            lo = float(SHAFT_FD[letter][i]) if not (letter == "k" and grade > 7) else 0.0; up = lo + width
-    return up / 1000.0, lo / 1000.0  # mm
-
-
-def fit_limits(size: float, fit: str) -> dict:  # "H7/g6" -> hole and shaft deviations, limits and the clearance range
-    hole_code, shaft_code = [t.strip() for t in fit.split("/")]  # the two codes
-    hu, hl = deviations(size, hole_code)  # hole
-    su, sl = deviations(size, shaft_code)  # shaft
-    clr_min, clr_max = hl - su, hu - sl  # smallest and largest clearance (negative is interference)
-    kind = "clearance" if clr_min >= 0 else ("interference" if clr_max <= 0 else "transition")  # fit family
-    return {"hole": (hu, hl), "shaft": (su, sl), "min_clearance": clr_min, "max_clearance": clr_max, "kind": kind,
-            "hole_limits": (size + hl, size + hu), "shaft_limits": (size + sl, size + su)}  # numbers in mm
+# ---- ISO 286-1 (tables and rules live in drawing_iso286) ---------------------------------------
 
 
 def _fmt(v: float, nd: int) -> str:  # signed number with fixed decimals
@@ -182,68 +119,101 @@ def zone_of(x: float, y: float, sheet: Sheet, m: float) -> str:  # zone label su
 
 
 # ---- title block and revision table -------------------------------------------------------
-def projection_symbol(sheet: Sheet, cx: float, cy: float, projection: str, s: float = 4.0) -> None:  # the two-view symbol of a truncated cone (first or third angle)
+def projection_symbol(sheet: Sheet, cx: float, cy: float, projection: str, s: float = 4.0) -> None:  # the two-view symbol of a truncated cone, centred at (cx, cy): first angle puts the end view (two circles) to the right of the side view, third angle to the left (ISO 5456-2). Total width 4.3 s
+    old = sheet.layer
     sheet.layer = "SYMBOLS"
-    r1, r2, ln = s * 0.45, s * 0.9, s * 1.8  # small radius, large radius, length of the cone
-    x0 = cx - ln - s * 0.6  # left end of the symbol
-    # side view: trapezoid
-    sheet.line(x0, cy + r1, x0 + ln, cy + r2); sheet.line(x0, cy - r1, x0 + ln, cy - r2)
-    sheet.line(x0, cy - r1, x0, cy + r1); sheet.line(x0 + ln, cy - r2, x0 + ln, cy + r2)
-    # end view: two circles; in first angle it sits on the right, in third angle on the left
-    ex = cx + s * 1.6 if projection == "first" else x0 - s * 2.4
-    if projection == "first":  # the side view stays left, end view right
-        pass
-    sheet.circle(ex, cy, r2); sheet.circle(ex, cy, r1)
+    r1, r2, ln, gap = s * 0.45, s * 0.9, s * 1.8, s * 0.7  # small radius, large radius, length of the cone, gap between the two views
+    left = cx - 2.15 * s  # left end of the whole symbol
+    cone_x = left if projection == "first" else left + 2 * r2 + gap  # left end of the side view
+    ex = cone_x + ln + gap + r2 if projection == "first" else left + r2  # centre of the end view
+    sheet.line(cone_x, cy + r1, cone_x + ln, cy + r2); sheet.line(cone_x, cy - r1, cone_x + ln, cy - r2)  # trapezoid side view
+    sheet.line(cone_x, cy - r1, cone_x, cy + r1); sheet.line(cone_x + ln, cy - r2, cone_x + ln, cy + r2)
+    sheet.circle(ex, cy, r2); sheet.circle(ex, cy, r1)  # end view
+    sheet.layer = old
+
+
+TITLE_FIELDS = ("company", "title", "number", "rev", "sheet", "scale", "size", "material", "finish", "mass", "tolerances", "drawn", "drawn_date", "checked", "checked_date", "approved", "approved_date",
+                "doc_type", "status", "tech_ref", "date", "language", "cage", "next_assy", "mfg_appr", "qa", "tol_x", "tol_xx", "tol_ang")  # keys of the info dict that the title blocks print
+
+
+def _fit(text, width: float, size: float) -> str:  # text cut to the cell width (glyph width taken as 0.62 x height)
+    t = str(text)
+    n = max(1, int((width - 2.5) / (0.62 * size)))
+    return t if len(t) <= n else t[: max(1, n - 1)] + "~"
+
+
+def _grid(sheet: Sheet, x0: float, y_top: float, width: float, rows: list, info: dict) -> float:  # draw rows (top to bottom) of cells (fraction, label, key or None); returns the bottom y. Cell values come from info
+    old = sheet.layer
+    y = y_top
+    for rh, cells in rows:
+        yb = y - rh
+        sheet.layer = "FRAME"
+        sheet.line(x0, yb, x0 + width, yb)
+        total = sum(c[0] for c in cells)
+        x = x0
+        for k, (frac, label, key, *opt) in enumerate(cells):
+            cw = width * frac / total
+            if k:
+                sheet.layer = "FRAME"; sheet.line(x, yb, x, y)
+            size = opt[0] if opt else 3.0
+            sheet.layer = "TEXT"
+            sheet.text(x + 1, y - 2.8, _fit(label, cw, 1.8), 1.8)
+            if key is not None:
+                sheet.text(x + 1.5, yb + 1.6, _fit(info.get(key, ""), cw, size), size)
+            x += cw
+        y = yb
     sheet.layer = "FRAME"
+    sheet.rect(x0, y, width, y_top - y)
+    sheet.layer = old
+    return y
 
 
-def title_block(sheet: Sheet, x1: float, y0: float, width: float, info: dict, fmt: str, projection: str) -> float:  # draw the title block with its lower-right corner at (x1, y0); returns its top
+def _mass_text(info: dict) -> str:
+    return str(info.get("mass", info.get("weight", "")))
+
+
+def title_block_iso7200(sheet: Sheet, x1: float, y0: float, width: float, info: dict, projection: str) -> float:  # ISO 7200 field set: legal owner, title, document type and status, technical reference, identification number, revision, date of issue, language, sheet n/m, creator, checker, approver with dates, material, mass, surface, general tolerances, scale and the projection symbol; lower-right corner at (x1, y0)
+    info = dict(info, mass=_mass_text(info))
+    rows = [(8.0, [(0.5, "LEGAL OWNER", "company"), (0.25, "DOCUMENT TYPE", "doc_type"), (0.25, "DOCUMENT STATUS", "status")]),
+            (9.0, [(0.6, "TITLE", "title", 3.5), (0.4, "TECHNICAL REFERENCE", "tech_ref")]),
+            (8.0, [(0.4, "IDENTIFICATION NO. (DRAWING NO.)", "number", 3.5), (0.12, "REV", "rev"), (0.2, "DATE OF ISSUE", "date"), (0.14, "LANGUAGE", "language"), (0.14, "SHEET", "sheet")]),
+            (8.0, [(0.2, "DRAWN", "drawn"), (0.1, "DATE", "drawn_date"), (0.2, "CHECKED", "checked"), (0.1, "DATE", "checked_date"), (0.2, "APPROVED", "approved"), (0.2, "DATE", "approved_date")]),
+            (8.0, [(0.4, "MATERIAL", "material"), (0.25, "FINISH / SURFACE", "finish"), (0.2, "MASS (kg)", "mass"), (0.15, "SIZE", "size")]),
+            (8.0, [(0.5, "GENERAL TOLERANCES (DIMENSIONS IN mm)", "tolerances"), (0.2, "SCALE", "scale"), (0.3, f"PROJECTION ({projection} angle)", None)])]
+    x0 = x1 - width
+    top = y0 + sum(r[0] for r in rows)
+    bottom = _grid(sheet, x0, top, width, rows, info)
+    # projection symbol in the last cell
+    xs = x1 - width * 0.3
+    projection_symbol(sheet, xs + width * 0.3 * 0.78, y0 + 3.0, projection, 3.0)
+    sheet.layer = "FRAME"
+    return top
+
+
+def title_block_ansi(sheet: Sheet, x1: float, y0: float, width: float, info: dict, projection: str) -> float:  # ASME Y14.1 style block: tolerance and approval strips, material and finish, company, title, size, CAGE code, drawing number, revision, scale, weight, sheet n of m and the projection symbol
+    info = dict(info, mass=_mass_text(info))
+    rows = [(8.0, [(0.34, "UNLESS OTHERWISE SPECIFIED: DIMENSIONS IN mm", "tolerances"), (0.22, "X.X TOL (+/-)", "tol_x"), (0.22, "X.XX TOL (+/-)", "tol_xx"), (0.22, "ANGLES (+/-)", "tol_ang")]),
+            (8.0, [(0.16, "DRAWN", "drawn"), (0.1, "DATE", "drawn_date"), (0.16, "CHECKED", "checked"), (0.1, "DATE", "checked_date"), (0.16, "ENGR APPR", "approved"), (0.1, "DATE", "approved_date"), (0.12, "MFG APPR", "mfg_appr"), (0.1, "Q.A.", "qa")]),
+            (8.0, [(0.4, "MATERIAL", "material"), (0.3, "FINISH", "finish"), (0.3, "NEXT ASSY / USED ON", "next_assy")]),
+            (8.0, [(1.0, "COMPANY", "company", 3.5)]),
+            (9.0, [(1.0, "TITLE", "title", 3.5)]),
+            (8.0, [(0.12, "SIZE", "size"), (0.2, "CAGE CODE", "cage"), (0.5, "DWG NO.", "number", 3.5), (0.18, "REV", "rev")]),
+            (8.0, [(0.18, "SCALE", "scale"), (0.22, "WEIGHT (kg)", "mass"), (0.32, f"PROJECTION ({projection} angle)", None), (0.28, "SHEET", "sheet")])]
+    x0 = x1 - width
+    top = y0 + sum(r[0] for r in rows)
+    _grid(sheet, x0, top, width, rows, info)
+    cell_x = x0 + width * (0.18 + 0.22)  # left edge of the projection cell
+    projection_symbol(sheet, cell_x + width * 0.32 * 0.78, y0 + 3.0, projection, 3.0)
+    sheet.layer = "FRAME"
+    return top
+
+
+def title_block(sheet: Sheet, x1: float, y0: float, width: float, info: dict, fmt: str, projection: str) -> float:  # title block with its lower-right corner at (x1, y0): ASME Y14.1 style on ANSI sheets, ISO 7200 style on ISO sheets; returns its top
     old = sheet.layer
     sheet.layer = "FRAME"
-    x0 = x1 - width  # left edge
-    rows = 7  # rows of 8 mm
-    rh = 8.0
-    top = y0 + rows * rh  # top
-    sheet.rect(x0, y0, width, rows * rh)  # outline
-    for k in range(1, rows):  # row lines
-        sheet.line(x0, y0 + k * rh, x1, y0 + k * rh)
-    def label(x: float, y: float, text: str) -> None:  # small field label
-        sheet.layer = "TEXT"; sheet.text(x + 1, y + rh - 3.0, text, 2.0); sheet.layer = "FRAME"
-    def value(x: float, y: float, text: str, size: float = 3.0) -> None:  # field value
-        sheet.layer = "TEXT"; sheet.text(x + 1.5, y + 1.8, str(text), size); sheet.layer = "FRAME"
-    def split(y: float, fractions: list[float]) -> list[float]:  # vertical dividers in a row, returns the cell edges
-        xs = [x0]
-        for f in fractions:
-            xs.append(xs[-1] + f * width)
-        xs[-1] = x1
-        for x in xs[1:-1]:
-            sheet.line(x, y, x, y + rh)
-        return xs
-    r = lambda k: y0 + k * rh  # row bottom
-    # row 0: drawn / checked / approved with dates
-    xs = split(r(0), [0.19, 0.14, 0.19, 0.14, 0.19, 0.15])
-    for i, (lab, key) in enumerate((("DRAWN", "drawn"), ("DATE", "drawn_date"), ("CHECKED", "checked"), ("DATE", "checked_date"), ("APPROVED", "approved"), ("DATE", "approved_date"))):
-        label(xs[i], r(0), lab); value(xs[i], r(0), info.get(key, ""))
-    # row 1: material, finish, weight
-    xs = split(r(1), [0.4, 0.35, 0.25])
-    for i, (lab, key) in enumerate((("MATERIAL", "material"), ("FINISH", "finish"), ("MASS (kg)", "weight"))):
-        label(xs[i], r(1), lab); value(xs[i], r(1), info.get(key, ""))
-    # row 2: general tolerances and projection symbol
-    xs = split(r(2), [0.75, 0.25])
-    label(xs[0], r(2), "UNLESS OTHERWISE SPECIFIED: DIMENSIONS IN mm, TOLERANCES")
-    value(xs[0], r(2), info.get("tolerances", "ISO 2768-m"))
-    label(xs[1], r(2), f"PROJECTION ({projection} angle)")
-    projection_symbol(sheet, xs[1] + (xs[2] - xs[1]) * 0.55, r(2) + rh * 0.38, projection, 3.0)
-    # row 3: scale, size, sheet, revision
-    xs = split(r(3), [0.28, 0.24, 0.26, 0.22])
-    for i, (lab, key) in enumerate((("SCALE", "scale"), ("SIZE", "size"), ("SHEET", "sheet"), ("REV", "rev"))):
-        label(xs[i], r(3), lab); value(xs[i], r(3), info.get(key, ""))
-    # rows 4 to 6: drawing number, title, owner
-    label(x0, r(4), "DRAWING NO"); value(x0, r(4), info.get("number", ""), 3.5)
-    label(x0, r(5), "TITLE"); value(x0, r(5), info.get("title", ""), 3.5)
-    label(x0, r(6), "COMPANY / PROJECT"); value(x0, r(6), info.get("company", ""), 3.5)
+    top = (title_block_ansi if fmt.startswith("ANSI") else title_block_iso7200)(sheet, x1, y0, width, info, projection)
     sheet.layer = old
-    return top  # upper edge
+    return top
 
 
 def revision_table(sheet: Sheet, x1: float, y1: float, revisions: list[dict], width: float = 120.0, row_h: float = 5.0) -> float:  # table with its upper-right corner at (x1, y1) growing downward; header on top; returns its height
