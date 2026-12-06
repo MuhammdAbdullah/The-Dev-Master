@@ -59,7 +59,8 @@ RIBBON = {  # command tabs in the familiar order
                  ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
-                ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
+                ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", ""),  # sheets
+                ("Drawing view", "views", "drawing_view_tool", ""), ("Dimension / symbol", "dimension", "drawing_pick_tool", ""), ("Revision", "drawing", "drawing_revision_tool", ""), ("Sheet size", "drawing", "drawing_size_tool", "")],  # associative drawing tools
     "Sheet metal": [("Base flange", "extrude", "sm_base_flange", ""), ("Edge flange", "plane", "sm_edge_flange", ""), ("Hem", "fillet", "sm_hem", ""), ("Jog", "chamfer", None, "Two opposite bends that offset a flange"), ("Sketched bend", "sketch", None, "Bend along a sketched line"), ("Flatten", "plane", "sm_flatten", "Flat pattern and DXF"), ("Corner relief", "cut", "sm_corner_relief", "")],  # sheet metal
     "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
     "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
@@ -69,7 +70,7 @@ RIBBON = {  # command tabs in the familiar order
 }  # end of ribbon
 
 # Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
-RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8, 10), "Axiom links": (2, 4)}  # tab -> indexes
 
 RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
                 " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed

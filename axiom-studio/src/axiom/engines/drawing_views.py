@@ -14,7 +14,7 @@ LIMITS_VIEWS = ("Hidden-line projection of the exact solid. Dimensions: overall 
                 "Section hatch is a plain 45 degree pattern (not material specific). GD&T frames are annotations only. Not a certified manufacturing drawing.")  # part 2
 
 # sheet sizes in mm, landscape (width, height); ISO A3 and the ANSI / ASME Y14.1 sizes
-FORMATS = {"A3": (420.0, 297.0), "ANSI A": (279.4, 215.9), "ANSI B": (431.8, 279.4), "ANSI C": (558.8, 431.8), "ANSI D": (863.6, 558.8)}  # mm
+FORMATS = {"A0": (1189.0, 841.0), "A1": (841.0, 594.0), "A2": (594.0, 420.0), "A3": (420.0, 297.0), "A4": (297.0, 210.0), "ANSI A": (279.4, 215.9), "ANSI B": (431.8, 279.4), "ANSI C": (558.8, 431.8), "ANSI D": (863.6, 558.8)}  # mm
 HATCH_PITCH = 2.5  # hatch line spacing on the sheet, mm
 AXES = {"z": ((0, 0, 1), (1, 0, 0)), "y": ((0, 1, 0), (-1, 0, 0)), "x": ((1, 0, 0), (0, 1, 0))}  # section axis -> (direction toward the viewer, screen x)
 VIEWSET = {"Front": ((0, -1, 0), (1, 0, 0)), "Top": ((0, 0, 1), (1, 0, 0)), "Left side": ((-1, 0, 0), (0, -1, 0)), "Right side": ((1, 0, 0), (0, 1, 0))}  # name -> (toward viewer, screen x)
@@ -39,9 +39,10 @@ class ViewData:  # linework of one view in model millimetres (screen u right, v 
     loops: list = field(default_factory=list)  # outline polylines of cut faces (section views)
     hatch: list = field(default_factory=list)  # hatch segments (u1, v1, u2, v2)
     face_area: float = 0.0  # area of the cut face, mm^2 (section views)
+    fills: list = field(default_factory=list)  # shaded polygons (points, gray) for shaded views
 
     def extent(self) -> tuple[float, float, float, float]:  # umin, vmin, umax, vmax
-        pts = [p for poly in self.visible + self.hidden + self.loops for p in poly]  # all points
+        pts = [p for poly in self.visible + self.hidden + self.loops for p in poly] + [p for poly, _g in self.fills for p in poly]  # all points
         if not pts:  # empty view
             return (0.0, 0.0, 1.0, 1.0)  # dummy box
         return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))  # box
@@ -198,7 +199,7 @@ def new_sheet(title: str, number: str, fmt: str = "A3") -> Sheet:  # an empty sh
 
 
 def frame(sheet: Sheet, project: str, fmt: str, limits: str = LIMITS_VIEWS, projection: str = "first") -> float:  # border and title block for ISO A3 or ANSI sizes; returns the lowest y free for views
-    m = 10.0 if fmt == "A3" else 12.7  # border margin (ISO 10 mm, ANSI 0.5 in)
+    m = 10.0 if fmt.startswith("A") and not fmt.startswith("ANSI") else 12.7  # border margin (ISO 10 mm, ANSI 0.5 in)
     bw = 140.0 if sheet.width < 300 else 180.0  # title block width
     x0, y0 = sheet.width - m - bw, m  # block corner
     sheet.rect(m, m, sheet.width - 2 * m, sheet.height - 2 * m)  # border
@@ -259,7 +260,7 @@ def _cell_layout(pieces: dict, scale: float, gap: float):  # sizes of grid colum
 
 def build_drawing(project: str, name: str, shape, number: str = "", fmt: str = "A3", projection: str | None = None, sections: list | None = None,
                   details: list | None = None, frames: list | None = None, datums: list | None = None, dims: bool = True) -> Sheet:  # a sheet with the standard views, optional sections, details, dimensions and GD&T
-    projection = projection or ("first" if fmt == "A3" else "third")  # ISO sheets first-angle, ANSI third-angle by default
+    projection = projection or ("first" if not fmt.startswith("ANSI") else "third")  # ISO sheets first-angle, ANSI third-angle by default
     if projection not in ("first", "third"):  # bad
         raise FeatureError("Projection must be first or third")  # clear error
     sheet = new_sheet(name, number or f"MFG-{name.upper()}", fmt)  # empty sheet
@@ -292,7 +293,7 @@ def build_drawing(project: str, name: str, shape, number: str = "", fmt: str = "
         else:  # a circle cut out of another view
             r, z = float(spec["radius"]), float(spec.get("zoom", 4.0))
             pieces[key] = {"col": col, "row": row, "ext": (-r * z, -r * z, r * z, r * z), "data": None, "size": (lambda s, r=r, z=z: (2 * r * z * s, 2 * r * z * s)), "label": "", "kind": "detail", "spec": spec, "letter": letter}
-    margin = 10.0 if fmt == "A3" else 12.7  # border margin
+    margin = 10.0 if fmt.startswith("A") and not fmt.startswith("ANSI") else 12.7  # border margin
     pad = 24.0 if dims else 14.0  # gap between cells (room for dimensions and labels)
     area_w, area_h = sheet.width - 2 * margin - 20, sheet.height - margin - 10 - bottom - 16  # space for views (label room at the top)
     scale = next((s for s in SCALES if (lambda c: c[2] <= area_w and c[3] <= area_h)(_cell_layout(pieces, s, pad))), SCALES[-1])  # largest standard scale that fits

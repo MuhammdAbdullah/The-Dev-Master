@@ -16,6 +16,7 @@ from ..engines import manufacturing as mf  # documents engine
 from . import cad_properties as cadprops  # custom properties of the CAD part
 from ..engines.kicad import KiCadCli, PcbInfo, read_pcb  # board data and kicad-cli
 from ..ui.workspace_base import WorkspaceWidget  # common skeleton
+from .documents_drawing import DrawingInteractMixin  # drag views, pick references, export the CAD drawing
 
 OUT_FOLDER = "outputs"  # project subfolder for generated documents
 OUTPUTS = (  # output id, title, what it depends on
@@ -34,7 +35,7 @@ BOM_SHEET = "CAD assembly BOM (with fasteners)"  # sheet-list entry for the asse
 CAD_SHEET = "CAD part (exact geometry)"  # sheet-list entry for the drawing made from the real CAD solid
 
 
-class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
+class Workspace(DrawingInteractMixin, WorkspaceWidget):  # the Documents and manufacturing workspace
     """Drawing/BOM manager layout: outputs left, BOM / steps / drawings tabs centre, details right."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -71,7 +72,8 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         for w in (QLabel("Sheet"), self.sheet_pick, QLabel("Explode"), self.explode, self.explode_label):  # order
             row.addWidget(w)  # add it
         drawings_box.addLayout(row)  # controls
-        self.preview = QLabel()  # rendered sheet
+        self.preview = QLabel()  # rendered sheet (created before the tool row, which watches its mouse)
+        self._build_drawing_tools(drawings_box)  # tool row: drag views, pick references, export
         self.preview.setAlignment(Qt.AlignCenter)  # centre
         scroll = self.scroll = QScrollArea()  # scrolls big sheets
         scroll.setWidget(self.preview)  # put the picture in
@@ -205,10 +207,39 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         except (OSError, ValueError):  # unreadable
             return None  # plain
 
+    def _associative_sheet(self, shape, number: str):  # sheet from the stored drawing definition, or None when the drawing has none
+        from ..engines import drawing_def, drawing_store  # associative drawings
+        path = self.ctx.project.path("cad/drawing.json")  # options file
+        opts = drawing_store.read_options(path)  # saved
+        defn = drawing_store.get_def(opts)  # definition
+        if defn is None:  # older options or nothing saved
+            return None
+        if not defn.number:  # default number
+            defn.number = number
+        try:  # a bad definition is reported, not fatal
+            res = drawing_def.build(self.ctx.project.model.name, defn, shape)  # rebuild from the exact solid
+        except Exception as exc:
+            self.ctx.report("Warning", f"Drawing definition skipped: {exc}", self.spec.id)
+            return None
+        saved = res.defn.to_dict()  # references re-attached to the changed model
+        if saved != opts.get("def"):  # keep the re-attached references and the new model extent
+            opts["def"] = saved
+            drawing_store.write_options(path, opts)
+        for item in res.report["dangling"]:  # flag references the model change left behind
+            self.ctx.report("Warning", f"Drawing: {item['type']} {item['id']} lost its model reference ({item['what']}); it is drawn in red and needs a new pick", self.spec.id)
+        for text in res.report["warnings"]:
+            self.ctx.report("Warning", f"Drawing: {text}", self.spec.id)
+        self.drawing_result = res  # for picking and dragging
+        return res.sheet
+
     def _cad_part_sheet(self):  # three views from hidden-line projection of the real solid
         shape = self._cad_part_shape()  # solid
         if shape is None:  # none
             return None  # no sheet
+        number = cadprops.load(self.ctx.project.path(cadprops.FILE)).get("part", {}).get("Part number", "")  # the CAD part's own part number, if typed
+        associative = self._associative_sheet(shape, number or f"MFG-{len(self.items) + 1:03d}")  # drawing definition: regenerated from the solid
+        if associative is not None:
+            return associative
         spec = self._drawing_spec()  # saved by the Drawing ribbon (sections, details, GD&T, sheet format)
         if spec is not None:  # use the richer drawing builder
             from ..engines import drawing_views  # section, detail, dimensions, GD&T
