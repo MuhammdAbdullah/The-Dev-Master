@@ -31,6 +31,8 @@ from ..ui.workspace_base import WorkspaceWidget  # skeleton
 from . import pcb_roadmap as rm  # what works and what is planned
 from .pcb_board_view import LAYER_COLOURS, LAYER_TITLES, BoardView  # board canvas
 from .pcb_sch_view import SchematicView  # schematic canvas
+from .pcb_edit import PcbEditMixin  # copy, paste, find and replace, printing
+from .pcb_sim import SchematicSimMixin  # simulate straight from the schematic
 
 STATUS_COLOUR = {rm.DONE: "#2E9E44", rm.PARTIAL: "#C98A00", rm.PLANNED: "#8A9099"}  # roadmap colours
 ACCURACY = "Checks and routing are Axiom's own engineering aids, not a sign-off. Always run the fabricator's DRC before ordering boards."  # honest limits line
@@ -58,7 +60,7 @@ class _Edit(Command):  # undo step that swaps whole document snapshots
         self._apply(self.before)  # restore the earlier state
 
 
-class Workspace(WorkspaceWidget):  # Circuit and PCB
+class Workspace(SchematicSimMixin, PcbEditMixin, WorkspaceWidget):  # Circuit and PCB
     """Projects / Components / Navigator left, document tabs centre, Properties and Roadmap right, Messages bottom."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -139,7 +141,8 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
             "View": [("Fit document", "sch_fit_document", "V, D"), ("Fit all objects / fit board", "board_fit", "V, F"), ("2D layout", "view_2d", "2"), ("3D layout", "view_3d", "3"), ("Single layer mode", "single_layer", "Shift+S"), ("Next layer", "next_signal_layer", "*")],  # view
             "Project": [("Compile (ERC and sync parts)", "compile_project", ""), ("Write model changes back to schematic", "write_back", "")],  # project
             "Place": [("Part", "place_part", "P, P"), ("Wire", "place_wire", "P, W"), ("Net label", "place_net_label", "P, N"), ("Power port", "place_power_port", "P, O"), ("No-connect flag", "place_no_connect", ""), ("Bus", None, "P, B"), ("Text string", None, "P, T"), (None, None, ""), ("Interactive routing (PCB)", "interactive_route", "Ctrl+W"), ("Via (PCB)", "place_via", "P, V"), ("Polygon pour (PCB)", "place_polygon", ""), ("Component on board (PCB)", "place_component", "P, C")],  # place
-            "Design": [("Update PCB from schematic", "update_pcb", ""), ("Board shape: redefine as rectangle", "redefine_board_shape", ""), ("Layer stack: 2 layers", "stack_2", ""), ("Layer stack: 4 layers", "stack_4", ""), ("Rules...", "show_rules", ""), ("Simulate schematic", "simulate", "")],  # design
+            "Design": [("Update PCB from schematic", "update_pcb", ""), ("Board shape: redefine as rectangle", "redefine_board_shape", ""), ("Layer stack: 2 layers", "stack_2", ""), ("Layer stack: 4 layers", "stack_4", ""), ("Rules...", "show_rules", ""), ("Send schematic to Circuit simulation", "simulate", "")],  # design
+            "Simulate": [("Run simulation (from this schematic)", "sim_run", "F9"), ("Edit simulation command...", "sim_edit_command", ""), ("Probe (click a wire or part)", "sim_probe", ""), ("Show values on the sheet", "sim_toggle_values", ""), ("Clear results", "sim_clear", ""), (None, None, ""), ("Open in Circuit simulation (netlist, .step, Monte Carlo)", "simulate", "")],  # LTspice-style run from the sheet
             "Tools": [("Annotate schematics", "annotate", "T, A, A"), ("Reset and renumber all", "annotate_reset", ""), ("Electrical rules check", "run_erc", ""), ("Design rule check", "run_drc", "T, D"), ("Repour all pours", "repour", ""), ("Pour GND on bottom layer", "pour_gnd", ""), ("Measure distance", "measure", "Ctrl+M"), ("Push board to Mechanical CAD", "push_to_cad", "")],  # tools
             "Route": [("Interactive routing", "interactive_route", "Ctrl+W"), ("Auto-route selected or all connections", "active_route", "Shift+A"), ("Push and shove", None, ""), ("Differential pairs", None, ""), ("Length tuning", None, "")],  # route
             "Reports": [("Bill of materials", "show_bom", ""), ("Netlist", "show_netlist", "")],  # reports
@@ -161,7 +164,7 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
                 self.actions[label] = act  # remember
         bar = QHBoxLayout()  # standard toolbar
         bar.setSpacing(4)  # tight
-        for text, method, tip in (("Compile", "compile_project", "ERC and part sync"), ("ERC", "run_erc", "Electrical rules check"), ("Update PCB", "update_pcb", "Bring parts and nets to the board"), ("DRC", "run_drc", "Design rule check"), ("Auto-route", "active_route", "Route all connections"), ("Simulate", "simulate", "Send the schematic to Circuit simulation"), ("BOM", "show_bom", "Bill of materials"), ("Push to CAD", "push_to_cad", "STEP and outline to Mechanical CAD")):  # buttons
+        for text, method, tip in (("Compile", "compile_project", "ERC and part sync"), ("ERC", "run_erc", "Electrical rules check"), ("Update PCB", "update_pcb", "Bring parts and nets to the board"), ("DRC", "run_drc", "Design rule check"), ("Auto-route", "active_route", "Route all connections"), ("Run sim", "sim_run", "Simulate this schematic with ngspice and write the results on it (F9)"), ("Probe", "sim_probe", "Click a wire for its voltage or a part for its current"), ("BOM", "show_bom", "Bill of materials"), ("Push to CAD", "push_to_cad", "STEP and outline to Mechanical CAD")):  # buttons
             b = QPushButton(text)  # button
             b.setToolTip(tip)  # hover text
             b.clicked.connect(lambda _c=False, n=method: getattr(self, n)())  # wire it
@@ -181,7 +184,7 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
             view.message.connect(self._status_text)  # hints
             view.selection_changed.connect(self._show_properties)  # properties panel
             view.changed.connect(lambda _n: self._refresh_panels())  # panels follow edits
-        self.tabs.addTab(self._doc_page(self.schematic, self._sch_active_bar(), None), "Schematic")  # schematic tab
+        self.tabs.addTab(self._doc_page(self._build_sim_pane(), self._sch_active_bar(), None), "Schematic")  # schematic tab (sheet over the simulation plot pane)
         self.tabs.addTab(self._doc_page(self.board, self._pcb_active_bar(), self._layer_tabs()), "PCB")  # board tab
         self.view3d = MeshView()  # 3D board
         self.view3d.hint = "3D board (part bodies are boxes; KiCad's STEP export adds real 3D models). Drag to orbit, wheel to zoom."  # honest hint
@@ -441,6 +444,8 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
         self.sch = doc  # keep it
         self.schematic.doc = doc  # canvas uses it
         self.schematic.selected = []  # nothing selected
+        self.sim_result = None  # old results belong to the old sheet
+        self.schematic.sim_voltages, self.schematic.sim_currents = {}, {}  # no stale values on the new sheet
         self.schematic.rebuild()  # draw
 
     def _set_pcb(self, b: Board) -> None:  # swap the board document

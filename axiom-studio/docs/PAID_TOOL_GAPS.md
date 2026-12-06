@@ -23,7 +23,7 @@ Axiom already matches LTspice's analysis engine through ngspice; the gap is the 
 
 | Area | Feature | Open alternative (licence) | Axiom |
 | --- | --- | --- | --- |
-| Schematic | Draw schematic, wires, net labels, ground, ports | KiCad Eeschema (GPL-3.0); Axiom's own editor (PR 16) | Planned (editor in PR 16, not yet linked to simulation) |
+| Schematic | Draw schematic, wires, net labels, ground, ports | KiCad Eeschema (GPL-3.0); Axiom's own editor (PR 16) | Built (Simulate menu on the Circuit and PCB schematic runs ngspice on the drawn sheet) |
 | Schematic | Hierarchical blocks and subcircuit symbols | KiCad hierarchy (GPL-3.0) | Missing |
 | Schematic | Symbol editor, auto symbol from subcircuit | KiCad symbol editor (GPL-3.0) | Partial (Part builder makes symbols) |
 | Schematic | Read `.asc` / `.asy` files | spicelib asc reader (GPL-3.0) | Missing |
@@ -39,7 +39,7 @@ Axiom already matches LTspice's analysis engine through ngspice; the gap is the 
 | Waveforms | Bode (gain, phase, group delay), Nyquist | numpy/scipy (BSD) | Built (Bode); Missing (Nyquist, group delay) |
 | Waveforms | Alt-click power, energy integral, RMS and average of a trace | numpy | Partial (RMS/average in measurements) |
 | Waveforms | Saved plot settings, export data to text | own | Built (CSV); Missing (saved plot layouts) |
-| Probing | Click a net for voltage, a pin for current, highlight net | Axiom schematic + ngspice vectors | Planned |
+| Probing | Click a net for voltage, a pin for current, highlight net | Axiom schematic + ngspice vectors | Built (probe tool: wire = voltage, part = current, Alt+click pin = pin current; operating-point values written on the sheet) |
 | Models | Large vendor macromodel library, demo circuits | ngspice model sets, KiCad-Spice-Library (various), vendor models user-supplied | Partial (examples incl. RB-1, FC-1) |
 | Models | Behavioural sources, Laplace, tables, switches, coupled inductors | ngspice B-sources, XSPICE s\_xfer | Built (through ngspice) |
 | Models | Digital gates and state machines, SMPS controller models | ngspice XSPICE digital (BSD-3) | Partial (XSPICE available, no library) |
@@ -58,7 +58,7 @@ KiCad 10 (March 2026) now covers almost every Altium editing feature, including 
 | Schematic | Multi-sheet and hierarchical design, repeated channels | KiCad hierarchy and multi-channel | Planned (pcb\_todo) |
 | Schematic | Electrical rules check (ERC) | kicad-cli ERC | Built (kicad-cli) |
 | Schematic | Variants (fitted / not fitted, alternate parts) | KiCad 10 variants | Missing |
-| Schematic | Design blocks / snippets, copy and paste | KiCad 9-10 design blocks | Planned (copy/paste in pcb\_todo) |
+| Schematic | Design blocks / snippets, copy and paste | KiCad 9-10 design blocks | Partial (copy, cut, paste, duplicate built; design blocks Missing) |
 | Libraries | Symbol, footprint and 3D model editors, footprint wizard (IPC-7351) | KiCad editors; KicadModTree (GPL-3.0) | Partial (Part builder) |
 | Libraries | Supplier search, lifecycle, prices | Octopart-style APIs are proprietary; open: user CSV, KiCad HTTP libraries | Missing |
 | PCB | Board shape, layer stack manager (up to 128 signal layers) | KiCad board setup | Partial (fixed outline; stack-up in SI workspace) |
@@ -73,7 +73,7 @@ KiCad 10 (March 2026) now covers almost every Altium editing feature, including 
 | 3D | Live 3D board view, STEP models, clearance checks | KiCad 3D viewer, OpenCASCADE (LGPL-2.1) | Partial (box bodies) |
 | 3D | Rigid-flex and bending | KiCad: no fold; FreeCAD sheet-metal for flex | Missing |
 | SI/PI | Impedance calculator, SI analysis, PDN analysis | Axiom SI workspace; openEMS (GPL-3.0); KiCad calculator | Partial (closed-form SI) |
-| Simulation | Mixed-signal SPICE from schematic | ngspice (BSD-3) | Partial (separate netlist workspace) |
+| Simulation | Mixed-signal SPICE from schematic | ngspice (BSD-3) | Built for analogue (generic diode/BJT/MOSFET models, ideal op-amp); Missing (digital/XSPICE parts, vendor model library) |
 | Outputs | Gerber X2, NC drill, pick-and-place, BOM | kicad-cli | Built (kicad-cli + Documents) |
 | Outputs | ODB++, IPC-2581, 3D PDF | KiCad 9-10 | Missing (one kicad-cli call each) |
 | Outputs | Draftsman fabrication and assembly drawings | KiCad PDF plots + Axiom drawing engine | Partial (bounding-box drawings) |
@@ -279,13 +279,13 @@ These are the small tools people use hundreds of times a day without thinking ab
 
 | Area | Small feature | Seen in | Axiom |
 | --- | --- | --- | --- |
-| Files | Autosave and crash recovery | all | Missing |
-| Files | Recent files list and pinned projects on the start page | all | Missing (recent workspaces only) |
+| Files | Autosave and crash recovery | all | Built (copy every 2 minutes, crash lock, restore offer on open) |
+| Files | Recent files list and pinned projects on the start page | all | Built (File > Open recent, hub list); Missing (pinning) |
 | Files | Project templates and example projects | all | Partial (RB-1, FC-1, examples) |
 | Files | Pack and go / archive project to one zip | SOLIDWORKS, EPLAN, Altium | Missing |
 | Files | File properties and custom properties (author, revision, part number) | all | Missing |
-| Edit | Copy, cut, paste, paste special, duplicate | all | Missing (Ctrl+C reserved) |
-| Edit | Find and replace across the project (text, tags, nets, devices) | all | Missing |
+| Edit | Copy, cut, paste, paste special, duplicate | all | Partial (Circuit and PCB schematic and board, text boxes everywhere; other workspaces Missing; paste special Missing) |
+| Edit | Find and replace across the project (text, tags, nets, devices) | all | Built (model parts and signals, schematic, project text files; one undo step) |
 | Edit | Undo and redo history list | all | Built (grouped steps); Missing (visible history list) |
 | Edit | Multi-select, select similar, selection filter | all | Partial |
 | Edit | Align, distribute, rotate, mirror, array copy | all | Partial (PCB editor) |
@@ -301,15 +301,15 @@ These are the small tools people use hundreds of times a day without thinking ab
 | Navigation | Mouse gestures and radial menu (S key toolbox) | SOLIDWORKS, Altium | Missing |
 | Navigation | Go to definition / jump between cross-references | TIA, EPLAN, Altium | Missing |
 | Navigation | Bookmarks and favourites | TIA, EPLAN | Missing |
-| Measure | Measure distance, angle, area on screen | all | Missing |
-| Annotate | Text notes, comments, redline mark-ups, sticky notes | all | Missing |
-| Annotate | Revision clouds and change marks | EPLAN, SOLIDWORKS | Missing |
+| Measure | Measure distance, angle, area on screen | all | Built for 2D drawings (schematic, PCB, Electrical, Fluid); Missing (3D CAD and factory views) |
+| Annotate | Text notes, comments, redline mark-ups, sticky notes | all | Built (sticky notes on 2D drawings, saved and printed) |
+| Annotate | Revision clouds and change marks | EPLAN, SOLIDWORKS | Built (revision clouds with tags on 2D drawings) |
 | Libraries | Favourite parts, recently used parts, library search with filters | all | Missing |
 | Libraries | User library with own parts and blocks | all | Partial (Part builder) |
 | Reports | Report templates the user can edit (columns, sort, group) | EPLAN, Altium, Automation Studio | Missing |
 | Reports | Export lists to Excel (XLSX) and CSV | all | Partial (CSV); Missing (XLSX) |
-| Output | Print and print preview, page setup, batch print | all | Missing (cheat sheet only) |
-| Output | PDF with bookmarks and clickable cross-references | EPLAN, Altium, Automation Studio | Missing |
+| Output | Print and print preview, page setup, batch print | all | Built (print, preview, PDF for every workspace; drawings as vector pages, other workspaces as pictures); Missing (page setup, batch print) |
+| Output | PDF with bookmarks and clickable cross-references | EPLAN, Altium, Automation Studio | Partial (bookmarks per drawing; clickable cross-references Missing) |
 | Output | Export images (PNG, SVG) of any view | all | Partial |
 | Output | Title block editor and sheet templates | all | Partial (CAD drawings only) |
 | Settings | Per-user preferences, import and export of settings | all | Partial (settings page; no import/export) |
@@ -360,7 +360,7 @@ The paid tools link to each other through exported files or paid connectors (MCA
 | TIA Portal PLCSIM and Factory I/O | PLC I/O to 3D plant sensors and actuators each scan | Snap7, OPC UA, Modbus TCP | Factory scene and PLC run on one clock in-process (no driver); Hardware Link swaps in a real PLC over S7, Modbus or OPC UA | Built (shared clock, Hardware Link); real PLC untested |
 | PLCSIM Advanced and plant simulation (virtual commissioning) | Synchronous co-simulation of PLC, drives, plant | FMI 2.0/3.0 FMUs (open standard) | Co-simulation Run button: one clock for SPICE, MCU, PLC, fluid, factory, HMI; FMU import for third-party models | Planned (Run button); Missing (FMI) |
 | TIA Portal WinCC HMI tags | HMI objects bound to PLC tags | OPC UA, own bindings | HMI widgets bind to shared signals; same tag works in sim and on real PLC | Partial |
-| LTspice and Altium (schematic to simulation) | Same schematic simulated and laid out | SPICE netlist, KiCad files | Circuit simulation reads the PCB schematic directly; probe by clicking | Planned |
+| LTspice and Altium (schematic to simulation) | Same schematic simulated and laid out | SPICE netlist, KiCad files | Circuit simulation reads the PCB schematic directly; probe by clicking | Built (same sheet, same KiCad file; the run is shared with Circuit simulation and the instruments) |
 | Altium and LTspice to instruments | Simulated signals into virtual scope and meter | CSV, sigrok | Instruments read any run in the shared model | Built (ngspice runs) |
 | SOLIDWORKS to Simulation and Flow | Exact geometry, materials, loads on faces | STEP, Gmsh | Analysis reads CAD bodies and materials directly; face picking in 3D | Partial (simple shapes) |
 | SOLIDWORKS to robot (URDF exporter) | Links, joints, mass, inertia, meshes | URDF, SDF | Robotics builds URDF from the assembly and mates | Built (URDF passes check\_urdf) |
@@ -375,7 +375,7 @@ Ordered by how often engineers, electricians and students use each feature in th
 
 ### Tier 1: used every day by all three groups
 
-- [ ] Simulate from the drawn schematic with click-to-probe (voltage on nets, current on pins) — LTspice; uses PR 16 editor + ngspice
+- [x] Simulate from the drawn schematic with click-to-probe (voltage on nets, current on pins) — LTspice; uses PR 16 editor + ngspice (done 6 Dec 2026, branch axiom-tier1-basics)
 - [ ] Sketch constraint solver (planegcs) and 3D picking of faces, edges and planes — SOLIDWORKS; unblocks most CAD tools
 - [ ] Merge open CAD PRs 13, 14, 21 to 26 (features, holes, fillets, rollback, section view, assemblies, drawings)
 - [ ] IEC 60617 symbol library, mouse wiring and page-based schematics with automatic cross-references — EPLAN; reuse QElectroTech elements
@@ -387,9 +387,9 @@ Ordered by how often engineers, electricians and students use each feature in th
 - [ ] Ready training scenes (10 to start: A to B, set/reset, timers, counters, sorting by height and weight, pick and place, palletizer, warehouse, level control) — Factory I/O; important for students
 
 * [ ] ISO 1219 hydraulic and pneumatic circuit drawing with animated simulation (pressure colours, moving cylinders) — Automation Studio; Hopsan engine
-* [ ] Editor basics everywhere: copy, cut, paste, duplicate; find and replace across the project; autosave with crash recovery; recent files on the start page
-* [ ] Print and print preview, PDF with bookmarks and clickable cross-references, for every drawing workspace
-* [ ] Measure distance, angle and area on screen in PCB, CAD, Electrical and Factory
+* [x] Editor basics everywhere: copy, cut, paste, duplicate; find and replace across the project; autosave with crash recovery; recent files on the start page (done 6 Dec 2026; copy/paste of objects so far in Circuit and PCB only)
+* [x] Print and print preview, PDF with bookmarks and clickable cross-references, for every drawing workspace (done 6 Dec 2026 except clickable cross-references)
+* [x] Measure distance, angle and area on screen in PCB, CAD, Electrical and Factory (done 6 Dec 2026 for 2D drawings; 3D CAD and factory still to do)
 * [ ] Problems list that jumps to the faulty object; visible undo history list
 * [ ] Properties panel that edits many selected objects at once; zoom to selection, named views, unit switch (mm / inch / mil)
 
@@ -413,7 +413,7 @@ Ordered by how often engineers, electricians and students use each feature in th
 * [ ] Component catalogues with sizing: pumps, valves, cylinders with datasheet links — Automation Studio
 * [ ] Cross-probe and highlight a net or signal across schematic, PCB, wiring and PLC views; go to definition and cross-reference jumps
 * [ ] Library favourites, recently used parts, filtered search; user report templates; XLSX export of every list
-* [ ] Annotations: notes, comments, redline mark-ups and revision clouds on any sheet
+* [x] Annotations: notes, comments, redline mark-ups and revision clouds on any sheet (sticky notes and clouds done 6 Dec 2026)
 * [ ] Tool-specific quick wins: LTspice E-series value picker and plot trace tools; Altium designator annotate and smart paste; SOLIDWORKS drag handles, hide / isolate / transparency; TIA tag auto-complete and rename with references; Factory I/O time scale and camera bookmarks; EPLAN interruption points and device navigator
 
 ### Tier 3: monthly or specialist

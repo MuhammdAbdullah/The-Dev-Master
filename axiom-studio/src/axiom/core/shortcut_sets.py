@@ -32,6 +32,19 @@ g("save", "Save project", "Ctrl+S", "File", method="@save_project", origin="axio
 g("exit", "Exit", "Alt+F4", "File", method="@close", origin="axiom")  # File > Exit
 g("undo", "Undo", "Ctrl+Z", "Edit", method="@undo", origin="axiom")  # Edit > Undo
 g("redo", "Redo", "Ctrl+Y", "Edit", method="@redo", origin="axiom")  # Edit > Redo
+g("cut", "Cut", "Ctrl+X", "Edit", method="@cut", origin="axiom", note="Windows standard; text boxes keep their own")  # Ctrl+X
+g("copy", "Copy", "Ctrl+C", "Edit", method="@copy", origin="axiom", note="Windows standard; text boxes keep their own")  # Ctrl+C
+g("paste", "Paste", "Ctrl+V", "Edit", method="@paste", origin="axiom", note="Windows standard; text boxes keep their own")  # Ctrl+V
+g("duplicate", "Duplicate", "Ctrl+D", "Edit", method="@duplicate", origin="axiom")  # Ctrl+D
+g("select_all", "Select all", "Ctrl+A", "Edit", method="@select_all", origin="axiom")  # Ctrl+A
+g("find", "Find", "Ctrl+F", "Edit", method="@show_find", origin="axiom")  # Ctrl+F
+g("replace", "Find and replace", "Ctrl+H", "Edit", method="@show_find", args=(True,), origin="axiom")  # Ctrl+H
+g("print", "Print", "Ctrl+P", "File", method="@print_workspace", origin="axiom")  # Ctrl+P
+g("print_preview", "Print preview", "", "File", method="@print_preview", origin="axiom")  # no key
+g("export_pdf", "Export PDF", "Ctrl+Shift+E", "File", method="@export_pdf", origin="axiom")  # Ctrl+Shift+E
+g("measure", "Measure on the drawing", "", "Tools", method="@canvas_tool", args=("measure",), origin="axiom", note="the PCB board keeps its own Ctrl+M measure")  # no key
+g("add_note", "Add note", "", "Tools", method="@canvas_tool", args=("note",), origin="axiom")  # no key
+g("add_cloud", "Add revision cloud", "", "Tools", method="@canvas_tool", args=("cloud",), origin="axiom")  # no key
 g("switcher", "Switch workspace", "Ctrl+Tab", "Navigation", method="@show_switcher", origin="axiom")  # switcher
 g("map", "Workspace map", "Ctrl+M", "Navigation", method="@show_map", origin="axiom")  # map
 g("back", "Back", "Alt+Left", "Navigation", method="@go_back", origin="axiom")  # history back
@@ -62,6 +75,9 @@ p("sch_edit_text", "Edit text in place", "F2", "Edit", "schematic")  # F2
 p("sch_rubber_stamp", "Rubber stamp (copy and paste many)", "Ctrl+R", "Edit", "schematic")  # Ctrl+R
 p("write_back", "Write model changes back to the schematic", "", "Project", method="write_back", origin="axiom")  # no Altium key
 p("run_erc", "Electrical rules check", "", "Project", method="run_erc", origin="axiom", note="no single default key in the familiar tool; set one if you like")  # ERC
+p("sim_run", "Run simulation from the schematic", "F9", "Simulate", "schematic", method="sim_run", origin="axiom", note="the familiar PCB tool has no single default key; F9 matches common simulator use")  # F9
+p("sim_probe", "Probe a wire or part (after a run)", "", "Simulate", "schematic", method="sim_probe", origin="axiom")  # probe tool
+p("sim_edit_command", "Edit simulation command", "", "Simulate", "schematic", method="sim_edit_command", origin="axiom")  # .tran / .ac dialog
 p("view_board_planning", "Board planning mode", "1", "View", "board")  # 1
 p("view_2d", "2D layout mode", "2", "View", "board", method="adapter:pcb_show_tab", args=("PCB",))  # 2
 p("view_3d", "3D layout mode", "3", "View", "board")  # 3

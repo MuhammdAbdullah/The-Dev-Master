@@ -67,6 +67,7 @@ def main() -> int:  # entry point for "axiom-studio" and "python -m axiom"
         return smoke_test(Path(sys.argv[2]))  # run it and quit
     app, window = build_window(sys.argv)  # build everything
     window.show()  # show the window
+    window.offer_recovery()  # a crash or unsaved close left an autosaved copy
     return app.exec()  # run until closed
 
 

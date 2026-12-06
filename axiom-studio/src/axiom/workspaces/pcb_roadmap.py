@@ -26,8 +26,9 @@ ROADMAP: list[RoadmapItem] = [  # ordered by how often people use them
     RoadmapItem("Schematic", "Buses and bus entries", PLANNED, "Buses in KiCad files are kept and drawn but cannot be drawn or split into nets yet."),  # buses
     RoadmapItem("Schematic", "Hierarchical sheets and multi-sheet projects", PLANNED, "Sub-sheets in KiCad files are kept untouched; editing works on the top sheet only."),  # hierarchy
     RoadmapItem("Schematic", "Multi-unit parts (gates)", PARTIAL, "Unit 1 is placed; choosing other units is planned."),  # gates
-    RoadmapItem("Schematic", "Copy, paste and rubber stamp", PLANNED, ""),  # clipboard
-    RoadmapItem("Schematic", "Find similar objects and global edit", PLANNED, ""),  # find similar
+    RoadmapItem("Schematic", "Copy, paste and rubber stamp", PARTIAL, "Copy, cut, paste and duplicate work (Ctrl+C/X/V/D) with new references; rubber stamp (repeat paste) is planned."),  # clipboard
+    RoadmapItem("Schematic", "Simulate from the schematic", DONE, "F9 builds a netlist from the sheet, runs ngspice and shows node voltages and part currents on the sheet; a probe plots any net or pin."),  # schematic simulation
+    RoadmapItem("Schematic", "Find similar objects and global edit", PARTIAL, "Find and replace (Ctrl+F / Ctrl+H) searches references and values and replaces in one undo step; find-similar with filters is planned."),  # find similar
     RoadmapItem("PCB", "Update PCB from schematic (change order)", DONE, "Adds, updates and removes footprints and assigns pad nets; new parts are parked beside the board."),  # ECO
     RoadmapItem("PCB", "Place and move footprints, rotate, flip to bottom", DONE, "Drag to move, Space rotates, L flips to the other side."),  # placement
     RoadmapItem("PCB", "Board outline", PARTIAL, "Redefine as a rectangle by dragging; outlines from KiCad files (lines, arcs, circles, polygons) are read; drawing free-form outlines is planned."),  # outline

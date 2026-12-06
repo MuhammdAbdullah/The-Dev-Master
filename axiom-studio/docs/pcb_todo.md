@@ -16,8 +16,9 @@ Generated from src/axiom/workspaces/pcb_roadmap.py. Status words: done, partial,
 | Buses and bus entries | planned | Buses in KiCad files are kept and drawn but cannot be drawn or split into nets yet. |
 | Hierarchical sheets and multi-sheet projects | planned | Sub-sheets in KiCad files are kept untouched; editing works on the top sheet only. |
 | Multi-unit parts (gates) | partial | Unit 1 is placed; choosing other units is planned. |
-| Copy, paste and rubber stamp | planned |  |
-| Find similar objects and global edit | planned |  |
+| Copy, paste and rubber stamp | partial | Copy, cut, paste and duplicate work (Ctrl+C/X/V/D) with new references; rubber stamp (repeat paste) is planned. |
+| Simulate from the schematic | done | F9 builds a netlist from the sheet, runs ngspice and shows node voltages and part currents on the sheet; a probe plots any net or pin. |
+| Find similar objects and global edit | partial | Find and replace (Ctrl+F / Ctrl+H) searches references and values and replaces in one undo step; find-similar with filters is planned. |
 
 ## PCB
 

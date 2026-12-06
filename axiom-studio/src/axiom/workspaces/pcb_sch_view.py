@@ -5,7 +5,7 @@ from __future__ import annotations  # allow modern type hints
 import math  # arcs
 import re  # label auto-increment
 
-from PySide6.QtCore import QPointF, QRectF, Qt  # geometry and flags
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal  # geometry, flags and signals
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen, QTransform  # drawing
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem  # scene items
 
@@ -18,6 +18,7 @@ C = {  # schematic colours (familiar look: cream sheet, blue wires, dark red bod
     "sheet": "#FFFFF5", "border": "#8A6D3B", "grid": "#ECE7D8", "wire": "#1F3FBF", "bus": "#1F3FBF", "junction": "#1F3FBF",
     "body": "#8B1A1A", "fill": "#FFFFC2", "pin": "#303030", "text": "#202020", "label": "#202020", "power": "#202020",
     "nc": "#1F3FBF", "select": "#00A3E0", "ghost": "#7A7A7A", "net": "#E040FB", "error": "#E5484D",
+    "sim_v": "#0B6E4F", "sim_v_bg": "#E3F6EE", "sim_i": "#8A4B00", "sim_i_bg": "#FFF0DC",  # simulation results written on the sheet
 }  # end colours
 
 
@@ -150,6 +151,7 @@ class SchematicView(EditorView):  # the schematic canvas
 
     background = C["sheet"]  # cream paper
     grid_colour = C["grid"]  # faint grid
+    probed = Signal(str, str, str)  # probe tool click: ("net", net name, "") or ("pin", reference, pin number) or ("part", reference, "")
 
     def __init__(self, doc: Schematic) -> None:  # build
         super().__init__()  # canvas setup
@@ -172,6 +174,9 @@ class SchematicView(EditorView):  # the schematic canvas
         self._before = None  # snapshot before the current edit
         self.highlight_net: str | None = None  # net shown in colour
         self.cursor = (0.0, 0.0)  # last snapped pointer position
+        self.sim_voltages: dict[str, str] = {}  # net name -> operating-point text written on the sheet ("4.97 V")
+        self.sim_currents: dict[str, str] = {}  # reference -> current text written beside the part ("12.3 mA")
+        self.show_sim = True  # results visible on the sheet
         self.rebuild()  # first drawing
 
     # ---- drawing -------------------------------------------------------------------
@@ -219,6 +224,8 @@ class SchematicView(EditorView):  # the schematic canvas
             item.setBrush(QColor(C["select"] if any(s is t for s in self.selected) else C["text"]))  # colour
             item.setPos(t.at[0], t.at[1] - 1.5)  # place
             self.items_by_obj[id(t)] = item  # remember
+        if self.show_sim and (self.sim_voltages or self.sim_currents):  # simulation results on the sheet
+            self._draw_sim_overlay()  # voltage tags on nets, currents beside parts
         if self.ghost_sym is not None:  # keep the placing ghost
             self.ghost = SymbolItem(self, self.ghost_sym, ghost=True)  # ghost item
             self.ghost.setZValue(10)  # on top
@@ -243,6 +250,90 @@ class SchematicView(EditorView):  # the schematic canvas
         if not ghost:  # real label
             self.items_by_obj[id(lab)] = text  # remember
         return items  # scene items
+
+    def _net_anchor(self, net) -> tuple[float, float] | None:  # where a net's voltage tag goes: its label, else the middle of its longest wire, else a pin
+        for lab in self.doc.labels:  # labels first (the familiar place to read a net)
+            if (int(round(lab.at[0] * 1000)), int(round(lab.at[1] * 1000))) in net.points:  # on this net
+                return (lab.at[0], lab.at[1] + 0.6)  # just under the label text
+        wires = [w for w in self.doc.wires if (int(round(w.a[0] * 1000)), int(round(w.a[1] * 1000))) in net.points]  # its wires
+        if wires:  # has wires
+            w = max(wires, key=lambda w: abs(w.a[0] - w.b[0]) + abs(w.a[1] - w.b[1]))  # longest one
+            return ((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2)  # its middle
+        pins = [p for p in net.pins if not p.ref.startswith("#")]  # real pins
+        return pins[0].at if pins else (net.pins[0].at if net.pins else None)  # a pin, or nothing
+
+    def _tag(self, text: str, x: float, y: float, fg: str, bg: str) -> None:  # one small boxed result text on the sheet
+        sc = self.scene()  # scene
+        item = sc.addSimpleText(text, _mm_font(1.6))  # text in mm units
+        item.setBrush(QColor(fg))  # colour
+        r = item.boundingRect()  # size
+        rect = QRectF(x + 0.3, y - r.height() - 0.6, r.width() + 0.6, r.height() + 0.4)  # background box area
+        placed = getattr(self, "_tag_rects", None)  # tags already on the sheet in this redraw
+        if placed is None:  # first tag
+            placed = self._tag_rects = []  # start the list
+        for _ in range(12):  # move down until the tag no longer covers another (a few steps at most)
+            if not any(rect.intersects(o) for o in placed):  # free spot
+                break  # keep it
+            rect.translate(0, r.height() + 0.5)  # one row lower
+        placed.append(QRectF(rect))  # remember the spot
+        item.setPos(rect.x() + 0.3, rect.y() + 0.2)  # text inside the box
+        box = sc.addRect(rect, QPen(QColor(fg), 0.12), QBrush(QColor(bg)))  # background box
+        box.setZValue(4)  # above wires
+        item.setZValue(5)  # above its box
+
+    def _draw_sim_overlay(self) -> None:  # operating-point voltages on nets and currents beside parts (like a simulator's "show operating point")
+        self._tag_rects = []  # fresh collision list for this redraw
+        for net in self.doc.nets():  # each net
+            text = self.sim_voltages.get(net.name)  # its value
+            at = self._net_anchor(net) if text else None  # where to write it
+            if at is not None:  # has a place
+                self._tag(text, at[0], at[1], C["sim_v"], C["sim_v_bg"])  # voltage tag
+        for sym in self.doc.symbols:  # each part
+            text = self.sim_currents.get(sym.ref)  # its current
+            if text:  # known
+                x0, y0, x1, y1 = self.doc.bbox(sym)  # body box
+                self._tag(text, x1, y1 + 2.6, C["sim_i"], C["sim_i_bg"])  # under the body, right side
+
+    def set_sim_results(self, voltages: dict[str, str], currents: dict[str, str]) -> None:  # show (or clear, with empty dicts) results on the sheet
+        self.sim_voltages, self.sim_currents = dict(voltages), dict(currents)  # store
+        self.rebuild()  # redraw
+
+    def pin_at(self, p: tuple[float, float], tol: float = 1.0) -> tuple[str, str] | None:  # (reference, pin number) of the pin end under the pointer
+        for sym in reversed(self.doc.symbols):  # top-most first
+            if sym.ref.startswith("#"):  # power ports and flags are not parts
+                continue  # skip
+            for pin, at in self.doc.pins_of(sym):  # each pin end
+                if abs(at[0] - p[0]) <= tol and abs(at[1] - p[1]) <= tol:  # close
+                    return sym.ref, pin.number  # found
+        return None  # no pin here
+
+    def probe_at(self, x: float, y: float, alt: bool = False) -> None:  # probe click at a sheet point (tests and the assistant use the mouse code path)
+        self.cursor = self.snap(QPointF(x, y))  # snapped point
+        self._probe_click((x, y), alt)  # same as a click
+
+    def _probe_click(self, raw: tuple[float, float], alt: bool = False) -> None:  # probe tool: what was clicked, as a net, a pin or a part
+        pin = self.pin_at(raw)  # pin end first (current into that pin)
+        if pin is not None and alt:  # Alt+click on a pin: its current
+            self.probed.emit("pin", pin[0], pin[1])  # tell the workspace
+            return  # done
+        net = self.doc.net_at(self.cursor)  # net at the snapped point
+        hit = self.doc.item_at(raw)  # item under the pointer
+        if net is None and isinstance(hit, Wire):  # on the middle of a wire
+            net = self.doc.net_at(hit.a)  # its net
+        if net is None and isinstance(hit, NetLabel):  # on a label
+            net = self.doc.net_at(hit.at)  # its net
+        if net is None and pin is not None:  # on a pin end that is on no net
+            self.probed.emit("pin", pin[0], pin[1])  # its current
+            return  # done
+        if net is not None:  # a net: voltage probe (red probe in the familiar simulator)
+            self.highlight_net = net.name  # show which net
+            self.rebuild()  # redraw
+            self.probed.emit("net", net.name, "")  # tell the workspace
+            return  # done
+        if isinstance(hit, SchSymbol) and not hit.ref.startswith("#"):  # a part body: current probe (clamp probe)
+            self.probed.emit("part", hit.ref, "")  # tell the workspace
+            return  # done
+        self.message.emit("Probe: click a wire for its voltage, a part for its current, or Alt+click a pin end for that pin's current.")  # hint
 
     def _net_points(self) -> set:  # point keys of the highlighted net
         if not self.highlight_net:  # nothing highlighted
@@ -293,7 +384,7 @@ class SchematicView(EditorView):  # the schematic canvas
         if tool != "place":  # leaving the place tool
             self.ghost_sym = None  # no ghost
         self.rebuild()  # redraw
-        hints = {"select": "Select: click a part or wire, drag to move, Delete removes. Alt+click shows a whole net.", "wire": "Wire: click to start, click to add corners, right-click or Esc to finish. Shift+Space changes the corner mode, Backspace removes the last corner.", "place": "Place: Space rotates, X / Y mirror, Tab edits properties, click places, Esc stops.", "label": "Net label: click a wire or pin. Tab changes the name; names ending in a number count up.", "power": "Power port: click to place. Tab chooses the rail.", "noconnect": "No-connect flag: click on an unused pin."}  # hints
+        hints = {"probe": "Probe: click a wire for its voltage, a part for its current, Alt+click a pin end for that pin's current. Esc stops.", "select": "Select: click a part or wire, drag to move, Delete removes. Alt+click shows a whole net.", "wire": "Wire: click to start, click to add corners, right-click or Esc to finish. Shift+Space changes the corner mode, Backspace removes the last corner.", "place": "Place: Space rotates, X / Y mirror, Tab edits properties, click places, Esc stops.", "label": "Net label: click a wire or pin. Tab changes the name; names ending in a number count up.", "power": "Power port: click to place. Tab chooses the rail.", "noconnect": "No-connect flag: click on an unused pin."}  # hints
         self.message.emit(hints.get(tool, ""))  # status bar
         self.setFocus()  # take keys
 
@@ -377,6 +468,9 @@ class SchematicView(EditorView):  # the schematic canvas
     def tool_press(self, p: QPointF, event=None) -> None:  # left click
         self.cursor = self.snap(p)  # snapped point
         alt = bool(event and event.modifiers() & Qt.AltModifier)  # Alt held
+        if self.tool == "probe":  # simulation probe
+            self._probe_click((p.x(), p.y()), alt)  # voltage or current
+            return  # done
         if self.tool in ("place", "power") and self.ghost_sym is not None:  # drop the part
             self.begin()  # undo step
             g = self.ghost_sym  # ghost data
@@ -503,6 +597,8 @@ class SchematicView(EditorView):  # the schematic canvas
             return ["Space", "X", "Y", "Tab", "Esc"]  # rotate, mirror, properties, cancel
         if self.tool == "wire":  # drawing a wire
             return ["Shift+Space", "Backspace", "Esc"]  # corner mode, unwind, finish
+        if self.tool == "probe":  # probing simulation results
+            return ["Esc"]  # stop probing
         if self.tool in ("label", "noconnect"):  # placing a label or flag
             return ["Tab", "Esc"]  # properties, cancel
         if self.tool == "select" and self.selected:  # something picked

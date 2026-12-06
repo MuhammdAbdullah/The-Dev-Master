@@ -50,6 +50,22 @@ Notes on choices:
 - **Fluid power:** FluidSIM (F9 start, F8 pause). **Factory scene:** Factory I/O has no run/edit keys, so F5 / F6 are Axiom keys; its other keys (F4 drivers, PgUp/PgDn cameras, F12 screenshot) are reserved.
 - **Signal integrity, analysis, robotics, instruments, documents, part builder, links:** no single familiar tool; Axiom keys are marked "[Axiom key]".
 
+## Edit keys everywhere
+
+These global keys work in every workspace (added on branch axiom-tier1-basics, 6 December 2026). A workspace key with the same keys still wins while that workspace is open.
+
+| Key | Action |
+|---|---|
+| Ctrl+X / Ctrl+C / Ctrl+V | Cut, copy, paste (schematic and PCB parts, or text in the focused text box) |
+| Ctrl+D | Duplicate the selection |
+| Ctrl+A | Select all |
+| Ctrl+F / Ctrl+H | Find / find and replace across the project |
+| Ctrl+P | Print the open workspace |
+| Ctrl+Shift+E | Export the open workspace to PDF |
+| F9 (schematic) | Run the simulation from the drawn schematic (LTspice and Altium use F9-style run keys too) |
+
+Measure, Add note and Add revision cloud are in the Edit menu with no default key.
+
 ## Adding a key
 
 Add one line to `shortcut_sets.py` with the workspace's helper, the documented key and a `method` (a method of the workspace, `child.method`, `adapter:function` in `ui/shortcut_adapters.py`, or `@window_method`). Leave `method` empty to reserve a planned key. Run `pytest tests/test_shortcuts.py`; it fails on clashes and on handlers that do not exist.

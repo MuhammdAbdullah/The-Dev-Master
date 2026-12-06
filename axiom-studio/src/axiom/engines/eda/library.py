@@ -293,6 +293,7 @@ def _builtin_symbols() -> list[list]:  # every built-in symbol, drawn by Axiom i
         top = 2.54 * (n // 2) + 1.27  # body top
         out.append(_symbol(f"Conn_01x{n:02d}", "J", f"Conn_01x{n:02d}", [_rect(-1.27, top, 1.27, top - 2.54 * n, "background")], pins, f"Generic connector, single row, 01x{n:02d}", "connector header", f"Connector_PinHeader_2.54mm:PinHeader_1x{n:02d}_P2.54mm_Vertical", hide_pin_names=True))  # connector (pin names hidden, as in KiCad)
     out.append(_symbol("V_DC", "V", "5", [_circle(0, 0, 2.54), _poly([(0, 1.905), (0, 0.635)]), _poly([(-0.635, 1.27), (0.635, 1.27)]), _poly([(-0.635, -1.27), (0.635, -1.27)])], [_pin("passive", "1", "+", 0, 5.08, 270, 2.54), _pin("passive", "2", "-", 0, -5.08, 90, 2.54)], "DC voltage source (simulation only)", "simulation source", "", hide_pin_numbers=True, extra=[_prop("Sim.Device", "V", 0, 0, 0, True)]))  # sim source
+    out.append(_symbol("I_DC", "I", "1m", [_circle(0, 0, 2.54), _poly([(0, -1.524), (0, 1.524)]), _poly([(-0.635, 0.889), (0, 1.524), (0.635, 0.889)])], [_pin("passive", "1", "+", 0, 5.08, 270, 2.54), _pin("passive", "2", "-", 0, -5.08, 90, 2.54)], "DC current source (simulation only); the arrow shows the current leaving pin 1 into the circuit", "simulation source current", "", hide_pin_numbers=True, extra=[_prop("Sim.Device", "I", 0, 0, 0, True), _prop("Sim.Pins", "2=+ 1=-", 0, 0, 0, True)]))  # sim current source
     return out  # built-in symbols
 
 

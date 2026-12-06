@@ -2,8 +2,10 @@
 
 from __future__ import annotations  # allow modern type hints
 
-from PySide6.QtWidgets import (QLabel, QPlainTextEdit, QPushButton,  # widgets
+from PySide6.QtWidgets import (QLabel, QListWidget, QPlainTextEdit, QPushButton,  # widgets
                                QTableWidget, QTableWidgetItem, QTreeWidgetItem)  # table and tree rows
+
+from ..core.editing import existing_recent  # recent projects that still exist
 
 from ..engines.discovery import discover_engines  # engine status
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -26,6 +28,13 @@ class Workspace(WorkspaceWidget):  # the hub page
         template = QPushButton("Load template: Robot buggy RB-1")  # starter template button
         template.clicked.connect(self._load_buggy)  # wire it
         self.canvas_layout.addWidget(template)  # add it
+        self.canvas_layout.addWidget(QLabel("Recent projects (double-click to open)"))  # recent heading
+        self.recent = QListWidget()  # most recent first
+        self.recent.setObjectName("RecentProjects")  # name for tests
+        self.recent.setMaximumHeight(110)  # compact
+        self.recent.itemDoubleClicked.connect(self._open_recent)  # open on double-click
+        self.canvas_layout.addWidget(self.recent)  # add it
+        self.refresh_recent()  # fill it
         self.status = QTableWidget(len(WORKSPACES), 3)  # readiness table
         self.status.setHorizontalHeaderLabels(["Workspace", "Built so far", "Engines"])  # columns
         for row, spec in enumerate(WORKSPACES):  # each workspace
@@ -41,6 +50,19 @@ class Workspace(WorkspaceWidget):  # the hub page
         for info in discover_engines(self.ctx.settings.engine_paths):  # each engine
             mark = "● found" if info.path else "○ not found"  # shape plus word
             self.inspector_layout.addWidget(QLabel(f"{mark}  {info.title}"))  # one line
+
+    def refresh_recent(self) -> None:  # fill the recent list from Settings
+        self.recent.clear()  # old rows
+        for folder in existing_recent(self.ctx.settings.recent_projects):  # still on disk
+            self.recent.addItem(folder)  # one row
+
+    def activated(self, carried) -> None:  # shown again: the list may have changed
+        self.refresh_recent()  # refill
+
+    def _open_recent(self, item) -> None:  # double-click
+        win = self.window()  # main window
+        if hasattr(win, "open_recent"):  # it can open projects
+            win.open_recent(item.text())  # open it
 
     def _save_brief(self) -> None:  # copy the brief into the model
         self.ctx.project.model.brief = self.brief.toPlainText()  # store it
