@@ -186,6 +186,115 @@ def _tool_revolve(p: dict):  # solid revolved from the sketch about the sketch x
     return _union([BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, z0), axis), math.radians(angle)).Shape() for f in faces])  # revolved tool
 
 
+def _outer_wire(face):  # the outline of a face
+    from OCP.BRepTools import BRepTools  # wire tools
+    return _s(BRepTools, "OuterWire")(face)  # outer wire
+
+
+def _tool_loft(p: dict):  # solid blended from the first outline of one sketch (at z0) to the first outline of another (at z0 + height)
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections  # lofting
+    height = float(p["height"])  # distance between the two profiles
+    if height <= 0:  # nonsense
+        raise FeatureError("Loft height must be greater than zero")  # clear error
+    z0 = float(p.get("z0", 0.0))  # start height
+    fa = sketch_faces(_sketch_of(p), z0)[0]  # first profile
+    fb = sketch_faces(Sketch.from_dict(p["sketch_b"]), z0 + height)[0]  # second profile
+    loft = BRepOffsetAPI_ThruSections(True, p.get("style", "smooth") == "straight")  # solid, ruled when straight
+    loft.AddWire(_outer_wire(fa))  # bottom
+    loft.AddWire(_outer_wire(fb))  # top
+    loft.Build()  # run
+    if not loft.IsDone():  # failed
+        raise FeatureError("The two profiles cannot be blended (try outlines with the same number of corners)")  # clear error
+    return loft.Shape()  # solid
+
+
+def _open_chain(sketch: Sketch) -> list[tuple[float, float]]:  # the sketch's lines joined into one open path (end points snap together)
+    from .sketch import SNAP_MM  # snap distance
+    lines = [e for e in sketch.entities if e.kind == "line"]  # path segments
+    if not lines:  # nothing drawn
+        raise FeatureError("The path sketch needs at least one line")  # clear error
+    same = lambda a, b: math.hypot(a[0] - b[0], a[1] - b[1]) <= SNAP_MM  # touching
+    first = lines.pop(0)  # start
+    pts = [(first.a, first.b), (first.c, first.d)]  # points so far
+    grown = True  # keep going
+    while grown and lines:  # until no line touches an end
+        grown = False  # assume done
+        for ln in lines:  # each remaining line
+            a, b = (ln.a, ln.b), (ln.c, ln.d)  # its ends
+            if same(a, pts[-1]):  # continues the end
+                pts.append(b)  # add
+            elif same(b, pts[-1]):  # drawn backwards
+                pts.append(a)  # add
+            elif same(b, pts[0]):  # continues the start
+                pts.insert(0, a)  # add
+            elif same(a, pts[0]):  # drawn backwards at the start
+                pts.insert(0, b)  # add
+            else:  # not touching
+                continue  # next
+            lines.remove(ln)  # used
+            grown = True  # keep going
+            break  # restart
+    if lines:  # something left over
+        raise FeatureError("The path lines must join end to end into one path")  # clear error
+    if len(pts) > 3 and same(pts[0], pts[-1]):  # closed loop
+        raise FeatureError("The sweep path must be open (not a closed loop)")  # clear error
+    return pts  # ordered points
+
+
+def _tool_sweep(p: dict):  # solid made by moving the profile along a plan-view line path; the profile is drawn as (u, v): u sideways, v up, placed square to the path's first segment
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_RoundCorner, BRepBuilderAPI_Transform  # builders
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell  # sweep
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    z0 = float(p.get("z0", 0.0))  # path height
+    pts = _open_chain(Sketch.from_dict(p["sketch_b"]))  # path points
+    mp = BRepBuilderAPI_MakePolygon()  # path wire
+    for x, y in pts:  # each point
+        mp.Add(gp_Pnt(x, y, z0))  # add
+    (x0, y0), (x1, y1) = pts[0], pts[1]  # first segment
+    length = math.hypot(x1 - x0, y1 - y0)  # its length
+    tx, ty = (x1 - x0) / length, (y1 - y0) / length  # direction along the path
+    place = gp_Trsf()  # profile plane -> world
+    place.SetTransformation(gp_Ax3(gp_Pnt(x0, y0, z0), gp_Dir(tx, ty, 0), gp_Dir(-ty, tx, 0)))  # world -> profile system
+    place = place.Inverted()  # profile system -> world: u along the left normal, v up, normal along the path
+    solids = []  # one per profile outline
+    for face in sketch_faces(_sketch_of(p), 0.0):  # each outline
+        shell = BRepOffsetAPI_MakePipeShell(mp.Wire())  # sweep along the path
+        shell.SetTransitionMode(BRepBuilderAPI_RoundCorner)  # corners are rounded, not mitred
+        shell.Add(BRepBuilderAPI_Transform(_outer_wire(face), place, True).Shape())  # profile at the start
+        shell.Build()  # run
+        if not shell.IsDone() or not shell.MakeSolid():  # failed
+            raise FeatureError("The profile cannot be swept along this path (check that it is a closed outline and the path has no tight turns)")  # clear error
+        solids.append(shell.Shape())  # keep it
+    return _union(solids)  # one tool
+
+
+def _tool_rib(p: dict):  # thin wall standing on each line of the sketch
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon  # builders
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
+    from OCP.gp import gp_Pnt, gp_Vec  # geometry
+    t, depth = float(p["thickness"]), float(p["depth"])  # wall thickness and height
+    if t <= 0 or depth <= 0:  # nonsense
+        raise FeatureError("Rib thickness and height must be greater than zero")  # clear error
+    z0 = float(p.get("z0", 0.0))  # start height
+    lines = [e for e in _sketch_of(p).entities if e.kind == "line"]  # rib centre lines
+    if not lines:  # nothing drawn
+        raise FeatureError("A rib needs at least one line in its sketch")  # clear error
+    walls = []  # one per line
+    for e in lines:  # each line
+        length = math.hypot(e.c - e.a, e.d - e.b)  # its length
+        if length < EPS:  # degenerate
+            continue  # skip
+        nx, ny = -(e.d - e.b) / length * t / 2, (e.c - e.a) / length * t / 2  # half-thickness sideways
+        mp = BRepBuilderAPI_MakePolygon()  # outline of the wall
+        for x, y in ((e.a - nx, e.b - ny), (e.c - nx, e.d - ny), (e.c + nx, e.d + ny), (e.a + nx, e.b + ny)):  # corners
+            mp.Add(gp_Pnt(x, y, z0))  # add
+        mp.Close()  # close it
+        walls.append(BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(mp.Wire(), True).Face(), gp_Vec(0, 0, depth)).Shape())  # prism
+    if not walls:  # all degenerate
+        raise FeatureError("A rib needs at least one line with a length")  # clear error
+    return _union(walls)  # one tool
+
+
 def _tool_hole(p: dict, top_z: float):  # drill, counterbore or countersink cutter at (x, y) from the top face down
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder  # primitives
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # geometry
@@ -278,8 +387,8 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
 
 def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     p, kind = ft.p, ft.kind  # shorthand
-    if kind in ("extrude", "revolve"):  # add or remove material from a sketch
-        tool = _tool_extrude(p) if kind == "extrude" else _tool_revolve(p)  # the solid
+    if kind in ("extrude", "revolve", "loft", "sweep", "rib"):  # add or remove material from sketches
+        tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid
         mode = p.get("mode", "add")  # add or cut
         if shape is None:  # first feature must add
             if mode != "add":  # nothing to cut from
@@ -330,6 +439,28 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
             tools[f"{ft.name}.{i}"] = (mode, c)  # patterns of patterns work
             shape = _fuse(shape, c) if mode == "add" else _cut(shape, c)  # combine
         return shape  # result
+    if kind == "draft":  # tilt the vertical walls so the part can leave a mould (narrower going up from the bottom)
+        from OCP.BRepAdaptor import BRepAdaptor_Surface  # surface type
+        from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle  # draft
+        from OCP.GeomAbs import GeomAbs_Plane  # planar
+        from OCP.gp import gp_Dir, gp_Pln, gp_Pnt  # geometry
+        angle = float(p["angle"])  # degrees
+        if not 0 < abs(angle) < 45:  # sensible range
+            raise FeatureError("Draft angle must be between 0 and 45 degrees")  # clear error
+        draft = BRepOffsetAPI_DraftAngle(shape)  # builder
+        neutral = gp_Pln(gp_Pnt(0, 0, bbox(shape)[2]), gp_Dir(0, 0, 1))  # the bottom does not move
+        walls = 0  # how many faces
+        for f in _faces(shape):  # each face
+            surf = BRepAdaptor_Surface(f)  # its surface
+            if surf.GetType() == GeomAbs_Plane and abs(surf.Plane().Axis().Direction().Z()) < 1e-6:  # vertical planar wall
+                draft.Add(f, gp_Dir(0, 0, 1), math.radians(angle), neutral)  # tilt it
+                walls += 1  # count
+        if not walls:  # nothing to tilt
+            raise FeatureError("No vertical flat walls to draft")  # clear error
+        draft.Build()  # run
+        if not draft.IsDone():  # failed
+            raise FeatureError(f"draft of {angle:g} degrees does not fit this part (angle too large, or walls that meet curved faces)")  # clear error
+        return draft.Shape()  # result
     if kind == "shell":  # hollow out, open at the top or bottom face
         from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid  # hollowing
         t = float(p["thickness"])  # wall thickness

@@ -17,8 +17,8 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Fillet and chamfer**: Any part: edges are picked by rule (vertical, top, bottom, top outline, bottom outline, all, horizontal), not yet by clicking in the 3D view. Also the chassis corner fillet and hole chamfer.
 - [~] **Hole tool (tapped, counterbore, countersink)**: Holes at any x, y on the top face: plain, blind, counterbore, countersink, plus the chassis board holes. Tapped (threaded) holes and holes on other faces are planned.
 - [~] **Linear and circular patterns, mirror**: Repeat an extrude, cut, revolve or hole: linear (x, y, z spacing), circular (about a vertical axis) and mirror (x, y or z plane). Patterns of faces and bodies are planned.
-- [~] **Revolve, sweep, loft**: Revolve and revolved cut work (any angle, about the sketch x or y axis). Sweep and loft are planned.
-- [~] **Shell, rib, draft**: Shell works (open top or bottom). It must come before pockets and blind holes (a kernel limit, the message says so). Rib and draft are planned.
+- [~] **Revolve, sweep, loft**: Revolve and revolved cut (any angle, about the sketch x or y axis), loft between the first outline of two sketches (smooth or straight), sweep of a profile along a plan-view path of connected lines (rounded corners). No guide curves, no 3D paths, no cut versions of sweep and loft.
+- [~] **Shell, rib, draft**: Shell (open top or bottom; it must come before pockets and blind holes, a kernel limit the message explains), rib (thin walls on sketch lines, standing from a chosen height) and draft (tilts all vertical flat walls from the bottom). Draft of chosen faces, parting-line drafts and curved ribs are planned.
 - [ ] **Reference planes, axes and points**: Default planes and origin are listed in the tree but cannot be picked yet.
 - [x] **Materials and mass properties**: Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.
 - [~] **Equations and global variables**: Chassis parameters act as variables; no equations between them yet.

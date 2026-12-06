@@ -172,7 +172,7 @@ def test_cad_ribbon_marks_planned_tools_and_roadmap(window):  # unfinished CAD t
     from axiom.workspaces import cad_roadmap as rm  # roadmap data
     window.open_workspace("cad")  # Mechanical CAD
     page = window.pages["cad"]  # its page
-    assert not page.tool_buttons["Sweep"].isEnabled() and "Planned" in page.tool_buttons["Sweep"].text()  # planned tool tagged
+    assert not page.tool_buttons["Reference plane"].isEnabled() and "Planned" in page.tool_buttons["Reference plane"].text()  # planned tool tagged
     assert page.tool_buttons["Rebuild"].isEnabled()  # working tool enabled
     assert page.roadmap.topLevelItemCount() >= 5  # roadmap groups shown
     doc = Path(__file__).resolve().parents[1] / "docs" / "cad_todo.md"  # checklist file
@@ -197,7 +197,7 @@ def test_cad_sketch_dimension_and_extrude(window):  # Sketch tab -> rectangle ->
     assert page.view_stack.currentIndex() == 0 and len(page.view.bodies) == bodies + 1  # back to 3D with a new body
     rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree rows
     assert any(r.startswith("Extrude 1 (8 mm)") for r in rows)  # feature listed
-    assert page.run_command("sweep") == "planned" and page.run_command("Exit sketch") == "ran"  # command search
+    assert page.run_command("reference plane") == "planned" and page.run_command("Exit sketch") == "ran"  # command search
 
 
 def test_slim_strip_shows_only_related_workspaces(window):  # PCB work does not show PLC; All and Settings always there
