@@ -171,7 +171,7 @@ def bodies(scene: fs.Scene, include_boxes: bool = True, parts: list[str] | None 
             out.append(Body(n, _bar(f"{n}_link1", p.x, p.y, ex, ey, 0.12, z, z + 0.08), "#22D3EE"))  # upper arm
             out.append(Body(n, _bar(f"{n}_link2", ex, ey, p.tool_x, p.tool_y, 0.1, z + 0.08, z + 0.15), "#67E8F9"))  # forearm
             quill_bottom = BELT_Z + 0.2 + p.stroke_z - p.tool_z  # tool tip on the box top (the box rides under the quill)
-            out.append(Body(n, _cyl(f"{n}_quill", p.tool_x, p.tool_y, quill_bottom, 0.025, z + 0.15 - quill_bottom), "#E5E7EB"))  # quill
+            out.append(Body(n, _cyl(f"{n}_quill", p.tool_x, p.tool_y, quill_bottom, 0.025, max(z + 0.15 - quill_bottom, 0.1)), "#E5E7EB"))  # quill (never shorter than 10 cm, so the STEP solid stays valid)
         if p.z:  # raised to another level
             for k in range(first, len(out)):  # this part's solids
                 out[k].solid = _lift(out[k].solid, _mm(p.z))  # move up
