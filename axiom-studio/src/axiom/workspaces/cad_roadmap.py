@@ -17,11 +17,11 @@ class RoadmapItem:  # one capability
 
 ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people use them
     RoadmapItem('Sketch', 'Line, rectangle, circle', PARTIAL, 'Axiom sketcher on the Top plane with grid and end-point snapping; other planes and FreeCAD Sketcher hosting later.'),  # line, rectangle, circle
-    RoadmapItem('Sketch', 'Smart dimension', PARTIAL, 'Select an entity and type its size; sizes are shown on every entity. Not yet stored as driving constraints.'),  # smart dimension
+    RoadmapItem('Sketch', 'Smart dimension', PARTIAL, 'Select an entity and type its size; sizes are shown on every entity. Features that use the sketch follow the new size. Not yet stored as driving constraints or relations.'),  # smart dimension
     RoadmapItem('Sketch', 'Relations (horizontal, vertical, coincident, equal, tangent)', PLANNED, "Needs a constraint solver (FreeCAD's planegcs)."),  # relations
     RoadmapItem('Sketch', 'Arc and spline', PLANNED, ''),  # arc and spline
     RoadmapItem('Sketch', 'Trim, extend, offset, mirror entities', PLANNED, ''),  # trim, extend, offset, mirror entities
-    RoadmapItem('Part modelling', 'Parametric part from dimensions', PARTIAL, 'The RB-1 chassis with its parameters, plus a feature-history part you build from sketches (suppress, delete from the tree; saved in cad/part.json). Dimensions of history features are edited by deleting and re-adding for now.'),  # parametric part from dimensions
+    RoadmapItem('Part modelling', 'Parametric part from dimensions', PARTIAL, 'The RB-1 chassis with its parameters, plus a feature-history part built from sketches (saved in cad/part.json). Double-click a feature to edit its numbers; features follow their sketch; right-click to suppress, roll back or delete.'),  # parametric part from dimensions
     RoadmapItem('Part modelling', 'Extrude and extruded cut from your own sketch', PARTIAL, 'Exact OpenCASCADE solids: extrude and extruded cut merge with the part, circles are true circles. Sketches are on the Top plane (start height is adjustable); no mid-plane or two-direction extrude, no draft.'),  # extrude and extruded cut from your own sketch
     RoadmapItem('Part modelling', 'Fillet and chamfer', PARTIAL, 'Any part: edges are picked by rule (vertical, top, bottom, top outline, bottom outline, all, horizontal), not yet by clicking in the 3D view. Also the chassis corner fillet and hole chamfer.'),  # fillet and chamfer
     RoadmapItem('Part modelling', 'Hole tool (tapped, counterbore, countersink)', PARTIAL, 'Holes at any x, y on the top face: plain, blind, counterbore, countersink, plus the chassis board holes. Tapped (threaded) holes and holes on other faces are planned.'),  # hole tool
@@ -36,7 +36,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Interface', 'Command search box', DONE, 'Type a command name in the ribbon search; planned commands say so.'),  # command search box
     RoadmapItem('Interface', 'Right-click shortcut menu in the 3D view', PARTIAL, 'Views, display style and fit work; other entries planned.'),  # right-click shortcut menu in the 3d view
     RoadmapItem('Interface', 'Mouse-gesture wheel', PLANNED, 'Right-drag gesture menu.'),  # mouse-gesture wheel
-    RoadmapItem('Interface', 'Rollback bar', PLANNED, 'Drag to edit earlier features.'),  # rollback bar
+    RoadmapItem('Interface', 'Rollback bar', PARTIAL, 'Right-click a feature: Roll back to here, Roll forward. Later features are greyed and not built. No draggable bar; new features can only be added at the end.'),  # rollback bar
     RoadmapItem('Interface', 'Rebuild errors list', PARTIAL, 'Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.'),  # rebuild errors list
     RoadmapItem('Interface', 'Version history with compare', PLANNED, 'Project history folder exists; no CAD compare view yet.'),  # version history with compare
     RoadmapItem('View', 'Shaded 3D view with orbit, zoom, standard views', DONE, "Axiom's own simple viewer."),  # shaded 3d view with orbit, zoom, standard views

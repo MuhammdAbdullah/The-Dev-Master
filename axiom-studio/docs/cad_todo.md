@@ -5,14 +5,14 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## Sketch
 
 - [~] **Line, rectangle, circle**: Axiom sketcher on the Top plane with grid and end-point snapping; other planes and FreeCAD Sketcher hosting later.
-- [~] **Smart dimension**: Select an entity and type its size; sizes are shown on every entity. Not yet stored as driving constraints.
+- [~] **Smart dimension**: Select an entity and type its size; sizes are shown on every entity. Features that use the sketch follow the new size. Not yet stored as driving constraints or relations.
 - [ ] **Relations (horizontal, vertical, coincident, equal, tangent)**: Needs a constraint solver (FreeCAD's planegcs).
 - [ ] **Arc and spline**: 
 - [ ] **Trim, extend, offset, mirror entities**: 
 
 ## Part modelling
 
-- [~] **Parametric part from dimensions**: The RB-1 chassis with its parameters, plus a feature-history part you build from sketches (suppress, delete from the tree; saved in cad/part.json). Dimensions of history features are edited by deleting and re-adding for now.
+- [~] **Parametric part from dimensions**: The RB-1 chassis with its parameters, plus a feature-history part built from sketches (saved in cad/part.json). Double-click a feature to edit its numbers; features follow their sketch; right-click to suppress, roll back or delete.
 - [~] **Extrude and extruded cut from your own sketch**: Exact OpenCASCADE solids: extrude and extruded cut merge with the part, circles are true circles. Sketches are on the Top plane (start height is adjustable); no mid-plane or two-direction extrude, no draft.
 - [~] **Fillet and chamfer**: Any part: edges are picked by rule (vertical, top, bottom, top outline, bottom outline, all, horizontal), not yet by clicking in the 3D view. Also the chassis corner fillet and hole chamfer.
 - [~] **Hole tool (tapped, counterbore, countersink)**: Holes at any x, y on the top face: plain, blind, counterbore, countersink, plus the chassis board holes. Tapped (threaded) holes and holes on other faces are planned.
@@ -30,7 +30,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **Command search box**: Type a command name in the ribbon search; planned commands say so.
 - [~] **Right-click shortcut menu in the 3D view**: Views, display style and fit work; other entries planned.
 - [ ] **Mouse-gesture wheel**: Right-drag gesture menu.
-- [ ] **Rollback bar**: Drag to edit earlier features.
+- [~] **Rollback bar**: Right-click a feature: Roll back to here, Roll forward. Later features are greyed and not built. No draggable bar; new features can only be added at the end.
 - [~] **Rebuild errors list**: Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.
 - [ ] **Version history with compare**: Project history folder exists; no CAD compare view yet.
 
@@ -100,4 +100,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 13 work, 22 partly, 30 planned.
+Totals: 13 work, 23 partly, 29 planned.

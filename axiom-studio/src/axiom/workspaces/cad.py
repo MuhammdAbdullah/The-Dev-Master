@@ -86,6 +86,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
         self.part_shape = None  # result of the feature history
+        self.rollback: int | None = None  # rollback bar: build only features up to this index (None = all)
         if self.features and self._ocp_ok():  # rebuild the saved part
             self._rebuild_part(quiet=True)  # shape
         self.canvas_layout.addWidget(self._build_bottom())  # Model / Motion study tabs and status bar
@@ -166,6 +167,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.tree.setIndentation(16)  # room for arrows
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click on features
         self.tree.customContextMenuRequested.connect(self._tree_menu)  # suppress, delete
+        self.tree.itemDoubleClicked.connect(lambda item, _c: self.edit_feature(item.data(0, Qt.UserRole)) if item.data(0, Qt.UserRole) is not None else None)  # double-click edits a feature
         pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._properties_page()),  # working pages
                  ("config", "Configurations: planned", self._planned_page("Configurations (variants of one part) are planned. See the Roadmap.")),  # planned
                  ("display", "Display manager: planned", self._planned_page("Display manager (appearances and decals) is planned. See the Roadmap."))]  # planned
@@ -498,6 +500,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
 
     def _sketch_changed(self) -> None:  # an entity was added, removed or resized
         self._save_sketches()  # save
+        self._sketch_edited()  # features that use this sketch follow it
         self._refresh_tree()  # tree
 
     def exit_sketch(self) -> None:  # back to the 3D view
@@ -605,7 +608,11 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
                 return False  # stop
             params["sketch"] = sketch.to_dict()  # frozen copy
             params["sketch_name"] = sketch.name  # for the tree
+        if self.rollback is not None:  # new features go at the end
+            self.ctx.report("Warning", "Roll forward first (right-click a feature, Roll forward): new features are added at the end of the history.", "cad")  # explain
+            return False  # stop
         feature = ftr.Feature(kind, self._new_feature_name(tool), params)  # new step
+        self._sync_sketches()  # other features see current sketches
         try:  # build before keeping it
             shape = ftr.build(self.features + [feature])  # whole history
         except ftr.FeatureError as exc:  # does not build
@@ -628,6 +635,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
 
     def delete_feature(self, index: int) -> bool:  # remove a feature and rebuild
         gone = self.features.pop(index)  # take it out
+        self.rollback = None  # indexes changed: roll forward
         if self.features and not self._rebuild_part():  # later features need it
             self.features.insert(index, gone)  # put it back
             self._rebuild_part(quiet=True)  # restore the shape
@@ -637,12 +645,68 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self._after_part_change(gone.name)  # save and redraw
         return True  # done
 
+    def _effective(self) -> list:  # the features that are built: all of them, or up to the rollback bar
+        return self.features if self.rollback is None else self.features[:self.rollback + 1]  # list
+
+    def _sync_sketches(self) -> None:  # features follow their sketch: a changed dimension changes the part
+        by_name = {s.name: s for s in self.sketches}  # current sketches
+        for f in self.features:  # each feature
+            name = f.p.get("sketch_name")  # which sketch it uses
+            if name in by_name:  # still exists
+                f.p["sketch"] = by_name[name].to_dict()  # current copy
+
+    def sketch_users(self, sketch_name: str) -> list[str]:  # features that use a sketch
+        return [f.name for f in self.features if f.p.get("sketch_name") == sketch_name]  # names
+
+    def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
+        f = self.features[index]  # feature
+        tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in ("extrude", "revolve", "hole")], self, fui.initial_values(tool, f.p))  # form with stored values
+        return dlg.exec() and self.update_feature(index, dlg.values())  # apply
+
+    def update_feature(self, index: int, values: dict) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build
+        f = self.features[index]  # feature
+        tool = fui.tool_of(f.kind, f.p)  # its tool
+        _kind, params = fui.make_params(tool, values)  # new parameters
+        if "sketch" in params:  # name -> stored sketch
+            sketch = next((s for s in self.sketches if s.name == params["sketch"]), None)  # find it
+            if sketch is None:  # gone
+                self.ctx.report("Warning", f"Sketch '{params['sketch']}' not found", "cad")  # explain
+                return False  # stop
+            params["sketch"], params["sketch_name"] = sketch.to_dict(), sketch.name  # frozen copy and name
+        old = f.p  # keep for undo
+        f.p = params  # try
+        if not self._rebuild_part():  # does not build
+            f.p = old  # put it back
+            self._rebuild_part(quiet=True)  # restore the shape
+            return False  # failed
+        self._after_part_change(f.name)  # save and redraw
+        return True  # done
+
+    def set_rollback(self, index: int | None) -> None:  # move the rollback bar: build only up to this feature, or None for all
+        self.rollback = index  # remember
+        self._rebuild_part(quiet=True)  # shape up to the bar
+        self._after_part_change("Rollback" if index is not None else "Roll forward")  # redraw
+
+    def _sketch_edited(self) -> None:  # a sketch used by features changed: rebuild the part from it
+        current = self.sketch_view.sketch  # sketch being edited
+        if current is None or not self.sketch_users(current.name):  # nobody uses it
+            return  # nothing to update
+        self._sync_sketches()  # fresh copies
+        before = self.part_shape  # keep in case the edit breaks a feature
+        if self._rebuild_part(quiet=True):  # still builds
+            self._after_part_change(f"Sketch '{current.name}' changed")  # redraw
+        else:  # open outline or similar
+            self.part_shape = before  # keep the last good shape
+            self.ctx.report("Warning", f"Sketch '{current.name}' no longer builds {', '.join(self.sketch_users(current.name))} (close the outline). The part shows the last good shape.", "cad")  # explain
+
     def _rebuild_part(self, quiet: bool = False) -> bool:  # rebuild the shape from the history
-        if not self.features:  # nothing
+        self._sync_sketches()  # features follow their sketches
+        if not self._effective():  # nothing
             self.part_shape = None  # empty
             return True  # fine
         try:  # build
-            self.part_shape = ftr.build(self.features)  # shape
+            self.part_shape = ftr.build(self._effective())  # shape
         except ftr.FeatureError as exc:  # failed
             if not quiet:  # tell the user
                 self.ctx.report("Error", f"CAD: {exc}", "cad")  # Problems tab
@@ -699,6 +763,10 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         menu = QMenu(self.tree)  # menu
         f = self.features[index]  # feature
         menu.addAction("Unsuppress" if f.suppressed else "Suppress", lambda: self.set_suppressed(index, not f.suppressed))  # toggle
+        menu.addAction("Edit feature...", lambda: self.edit_feature(index))  # change numbers
+        menu.addAction("Roll back to here", lambda: self.set_rollback(index))  # rollback bar
+        if self.rollback is not None:  # bar is up
+            menu.addAction("Roll forward (build everything)", lambda: self.set_rollback(None))  # clear it
         menu.addAction("Delete", lambda: self.delete_feature(index))  # remove
         menu.popup(self.tree.viewport().mapToGlobal(pos))  # show it
         self._last_tree_menu = menu  # keep for tests
@@ -821,6 +889,9 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         for text, kids, index in feat_rows:  # feature history rows (right-click: suppress, delete)
             item = QTreeWidgetItem(root, [text])  # row
             item.setData(0, Qt.UserRole, index)  # which feature
+            if self.rollback is not None and index > self.rollback:  # beyond the rollback bar
+                item.setForeground(0, QColor("#8A9099"))  # greyed out, not built
+                item.setText(0, text + " [rolled back]")  # say so
             for kid in kids:  # its sketch
                 QTreeWidgetItem(item, [kid])  # child row
         if self.ctx.project.model.files.get("kicad_pcb"):  # a board exists

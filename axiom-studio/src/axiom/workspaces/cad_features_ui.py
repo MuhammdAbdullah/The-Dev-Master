@@ -39,6 +39,22 @@ SPECS: dict[str, tuple[str, str, list[Field]]] = {  # what each tool asks for
 KIND_OF = {"cut": "extrude", "revolved_cut": "revolve"}  # tools that are the same feature kind in cut mode
 
 
+def tool_of(kind: str, params: dict) -> str:  # which ribbon tool made a stored feature (extrude and revolve have a cut mode)
+    if kind in ("extrude", "revolve") and params.get("mode") == "cut":  # removes material
+        return "cut" if kind == "extrude" else "revolved_cut"  # the cut tools
+    return kind  # same name as the kind
+
+
+def initial_values(tool: str, params: dict) -> dict:  # dialog values for an existing feature
+    out = {}  # result
+    for f in SPECS[tool][2]:  # each field
+        if f.key == "sketch":  # features store the sketch itself; the dialog shows its name
+            out["sketch"] = params.get("sketch_name", "")  # name
+        else:  # plain value
+            out[f.key] = params.get(f.key, f.default)  # stored or default
+    return out  # values
+
+
 def defaults(tool: str) -> dict:  # starting values of a tool, without the part-dependent choices
     return {f.key: f.default for f in SPECS[tool][2]}  # key -> default
 
@@ -55,7 +71,7 @@ def make_params(tool: str, values: dict) -> tuple[str, dict]:  # (feature kind, 
 
 
 class FeatureDialog(QDialog):  # asks for one feature's parameters
-    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None):  # build the form
+    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None):  # build the form (initial = values of the feature being edited)
         super().__init__(parent)  # base
         self.tool = tool  # which tool
         title, _mode, fields = SPECS[tool]  # spec
@@ -80,6 +96,11 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
                 w.setRange(f.low, f.high)  # limits
                 w.setSuffix(" mm" if f.kind == "mm" else "°")  # unit
                 w.setValue(float(f.default))  # start
+            if initial and f.key in initial:  # editing: start from the stored value
+                if isinstance(w, QComboBox):  # drop-down
+                    w.setCurrentText(str(initial[f.key]))  # select it
+                else:  # number
+                    w.setValue(initial[f.key])  # set it
             self.widgets[f.key] = w  # keep it
             form.addRow(f.label, w)  # row
         col.addLayout(form)  # add
