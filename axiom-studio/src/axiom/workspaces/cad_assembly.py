@@ -45,6 +45,9 @@ class AssemblyMixin:  # methods added to the CAD workspace
         path = self.ctx.project.path("cad/chassis.step" if source == "chassis" else source)  # STEP file
         if not path.exists():  # missing
             raise ftr.FeatureError(f"{path.name} is missing (rebuild the chassis or restore the file)")  # clear error
+        if path.suffix.lower() == ".brep":  # imported body or library part
+            from ..engines import interop  # BREP reader
+            return interop.read_brep(path)  # shape
         return cad.occt_read_step(path)  # read it
 
     # ---- actions -------------------------------------------------------------------------

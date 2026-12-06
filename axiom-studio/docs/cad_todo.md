@@ -77,7 +77,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [x] **Roadmap**: This list.
 - [x] **File explorer (project CAD files)**: Lists the project's cad folder.
-- [~] **Design library**: The fastener library only. Saved personal parts and templates are planned.
+- [~] **Design library**: Save the part, the assembly or chosen feature steps as a reusable entry in a personal folder (~/.axiom/design_library) with a thumbnail, tags and size; search, insert as a component, as an imported body or as feature steps, drag an entry into the 3D view. Fasteners stay in Assembly. No shared or team library, no parametric (resizable) templates: a part keeps the size it was saved with.
 - [~] **Appearances**: A colour for the chassis, the feature part and each component: material presets or any colour, saved with the project, listed in the Display tab. Colour only: no textures, shine, transparency or decals; not per face.
 - [x] **Custom properties**: Name/value pairs (Part number, Vendor, Description, Cost and your own) for the part, chassis and each component, saved in cad/properties.json. They appear in the Documents BOM (Mechanical lines) and the part number is used on the CAD part drawing. Text only: no cost roll-up, no property-driven drawing notes.
 - [ ] **Simulation advisor**: 
@@ -100,6 +100,10 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## Files
 
 - [x] **STEP and STL export**: Written by OpenCASCADE.
-- [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
+- [~] **Open STEP files from other tools**: STEP is read as a real body (names, colours and assembly structure through XCAF): shown with its colours, added to the history as an imported body so cuts, holes and fillets work on it, or split into components for an assembly. Unit is read from the file (inch, mm, ...) with an override. Check and heal (sew gaps, ShapeFix). Imported solids are not parametric: only holes can be resized, moved or deleted.
+- [~] **Import IGES, BREP, STL, OBJ, 3MF**: IGES and BREP as exact bodies. STL, OBJ and 3MF become a solid when the mesh is closed (coplanar triangles merged, up to 4000 flat regions); otherwise they stay a reference mesh that is shown but not editable. A mesh cylinder stays facets. Drag and drop of files onto the 3D view.
+- [~] **Export STEP, IGES, BREP, STL, OBJ, 3MF with units**: Files > Export file: the unit is declared in STEP, IGES and 3MF and scales the numbers in STL and OBJ; assemblies keep component names and colours in STEP and 3MF. BREP has no unit. No export of colours to IGES/STL/OBJ.
+- [~] **DXF import and export of outlines**: DXF in: lines, circles, arcs, polylines with bulges, splines, ellipses, block inserts, units from the header, layers listed; becomes a sketch. DXF out: a sketch, or a picked flat face with its holes. ASCII DXF only; no text, dimensions or hatches.
+- [~] **Feature recognition on imported solids**: Holes (diameter, depth, through or blind, counterbore, countersink), bosses, fillets by radius, pockets and flat faces, listed in a panel; selecting a row highlights its faces; holes can be resized, moved or deleted (recorded as a history step). Works on exact B-rep, not on meshes; threads and free-form blends are not recognised.
 
-Totals: 17 work, 43 partly, 7 planned.
+Totals: 17 work, 47 partly, 7 planned.

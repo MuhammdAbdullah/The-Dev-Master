@@ -27,6 +27,7 @@ from ..engines import configurations as cfgs  # variant maths
 from .cad_history_ui import HistoryMixin  # version history
 from .cad_properties import PropertiesMixin  # custom properties
 from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
+from .cad_interop import InteropMixin  # files: import, export, DXF, recognition, design library
 from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
 from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
 from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
@@ -65,6 +66,8 @@ RIBBON = {  # command tabs in the familiar order
     "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
     "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
     "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
+    "Files": [("Import file", "export", "import_file_tool", ""), ("Export file", "export", "export_file_tool", ""), ("Export DXF", "sketch", "export_dxf_tool", ""),  # exchange
+              ("Recognise features", "check", "recognize_tool", ""), ("Check and heal", "check", "check_tool", ""), ("Design library", "library", "library_tool", "")],  # imported solids and the library
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
@@ -77,7 +80,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(InteropMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -114,6 +117,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.canvas_layout.addWidget(self.view_stack, 1)  # fill
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
+        self._init_interop()  # project folder for imported files, reference meshes, drops
         self._init_refs()  # saved reference planes, axes and points
         self._init_appearance()  # saved colours
         self._init_properties()  # saved custom properties
@@ -758,6 +762,8 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
 
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
+        if f.kind in ("imported", "hole_edit"):  # files and hole edits
+            return self.edit_interop_feature(index)  # their own editor
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
         dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
         return dlg.exec() and self.update_feature(index, dlg.values())  # apply
@@ -855,9 +861,11 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
                     self.ctx.report("Warning", f"Section view cleared: {exc}", "cad")  # explain
             if self.section is None:  # whole part: triangles know their B-rep face, polylines their edge, so it can be picked
                 pm = self._tessellate_pick("part", self.part_shape)  # mesh with pick maps
-                self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
+                if not self._draw_imported_colours(pm, (shift, 0.0, 0.0)):  # faces coloured by the imported file
+                    self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
             else:  # section: display only, not pickable
                 self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part")  # grey body unless coloured
+        self._draw_ref_meshes()  # imported meshes that are not solids
         self._draw_sheetmetal()  # sheet metal body
         self._prune_picks()  # picks on bodies that are gone
 
@@ -870,7 +878,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         p = f.p  # parameters
         extra = {"extrude": f"{p.get('depth', 0):g} mm", "revolve": f"{p.get('angle', 360):g}°", "hole": f"Ø{p.get('d', 0):g}", "fillet": f"R{p.get('size', 0):g}",  # sizes
                  "chamfer": f"{p.get('size', 0):g} mm", "linear_pattern": f"{p.get('count', 0)} x {p.get('source', '')}", "circular_pattern": f"{p.get('count', 0)} x {p.get('source', '')}",  # patterns
-                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm", "loft": f"{p.get('height', 0):g} mm", "sweep": f"{p.get('sketch_b_name', '')}", "rib": f"{p.get('thickness', 0):g} x {p.get('depth', 0):g} mm", "draft": f"{p.get('angle', 0):g}°"}.get(f.kind, "")  # more
+                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm", "loft": f"{p.get('height', 0):g} mm", "sweep": f"{p.get('sketch_b_name', '')}", "rib": f"{p.get('thickness', 0):g} x {p.get('depth', 0):g} mm", "draft": f"{p.get('angle', 0):g}°", "imported": f"{p.get('source', '')}", "hole_edit": f"{p.get('op', '')} Ø{p.get('d_old', 0):g}"}.get(f.kind, "")  # more
         return f"{f.name} ({extra})" + (" [suppressed]" if f.suppressed else "")  # row
 
     def _tree_menu(self, pos) -> None:  # right-click on a feature row: suppress, unsuppress, delete
