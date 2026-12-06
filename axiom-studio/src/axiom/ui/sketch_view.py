@@ -402,6 +402,10 @@ class SketchView(QWidget):  # the sketch editor canvas
             p.drawLine(a, b)  # line
             for q in (a, b):  # end points
                 p.drawEllipse(q, 2.5, 2.5)  # dot
+        elif e.kind == "rect" and e.rotatable:  # turned rectangle
+            cs = [self.to_screen(*q) for q in geom.rect_corners(e)]  # corners
+            for i in range(4):  # sides
+                p.drawLine(cs[i], cs[(i + 1) % 4])  # side
         elif e.kind == "rect":  # rectangle
             p.drawRect(QRectF(self.to_screen(e.a, e.b), self.to_screen(e.a + e.c, e.b + e.d)).normalized())  # box
         elif e.kind == "arc":  # arc with centre mark
@@ -437,6 +441,11 @@ class SketchView(QWidget):  # the sketch editor canvas
         if e.kind == "line":  # length at the middle
             m = self.to_screen((e.a + e.c) / 2, (e.b + e.d) / 2)  # middle
             p.drawText(QPointF(m.x() + 6, m.y() - 6), f"{e.length():.2f}")  # length
+        elif e.kind == "rect" and e.rotatable:  # turned rectangle: size on the middle of the first two sides
+            cs = geom.rect_corners(e)  # corners
+            m1, m2 = self.to_screen((cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2), self.to_screen((cs[1][0] + cs[2][0]) / 2, (cs[1][1] + cs[2][1]) / 2)  # side middles
+            p.drawText(QPointF(m1.x() + 4, m1.y() + 14), f"{abs(e.c):.2f}")  # width
+            p.drawText(QPointF(m2.x() + 6, m2.y()), f"{abs(e.d):.2f}  ({e.e:.1f}°)")  # height and angle
         elif e.kind == "rect":  # width under, height beside
             r = QRectF(self.to_screen(e.a, e.b), self.to_screen(e.a + e.c, e.b + e.d)).normalized()  # box
             p.drawText(QPointF(r.center().x() - 14, r.bottom() + 16), f"{abs(e.c):.2f}")  # width
@@ -495,10 +504,8 @@ def _distance(e: Entity, x: float, y: float) -> float:  # distance from a point 
     if e.kind == "circle":  # circle outline
         return abs(math.hypot(x - e.a, y - e.b) - e.c)  # radial gap
     if e.kind == "rect":  # four sides
-        x0, x1 = sorted((e.a, e.a + e.c))  # x range
-        y0, y1 = sorted((e.b, e.b + e.d))  # y range
-        sides = [(x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)]  # edges
-        return min(_seg(x, y, *s) for s in sides)  # nearest side
+        cs = geom.rect_corners(e)  # corners (turned when rotatable)
+        return min(_seg(x, y, *cs[i], *cs[(i + 1) % 4]) for i in range(4))  # nearest side
     if e.kind == "arc":  # radial gap within the sweep, else the nearer end
         ang = (math.degrees(math.atan2(y - e.b, x - e.a)) - e.d) % 360  # angle from the start
         if ang <= geom.arc_sweep(e):  # inside the sweep
@@ -519,7 +526,8 @@ def _named_points(e: Entity) -> dict:  # the points a relation can name on an en
     if e.kind == "arc":  # arc
         return {"start": geom.arc_point(e, e.d), "end": geom.arc_point(e, e.e), "centre": (e.a, e.b)}  # ends and centre
     if e.kind == "rect":  # rectangle
-        return {"c0": (e.a, e.b), "c1": (e.a + e.c, e.b), "c2": (e.a + e.c, e.b + e.d), "c3": (e.a, e.b + e.d), "centre": (e.a + e.c / 2, e.b + e.d / 2)}  # corners and middle
+        cs = geom.rect_corners(e)  # corners
+        return {"c0": cs[0], "c1": cs[1], "c2": cs[2], "c3": cs[3], "centre": ((cs[0][0] + cs[2][0]) / 2, (cs[0][1] + cs[2][1]) / 2)}  # corners and middle
     if e.kind == "spline":  # spline
         return {"start": tuple(e.pts[0]), "end": tuple(e.pts[-1])}  # ends
     return {"centre": (e.a, e.b)}  # circle, ellipse
@@ -533,9 +541,8 @@ def _nearest_point_name(e: Entity, click: tuple[float, float]) -> str:  # which 
 def _nearest_side_name(e: Entity, click: tuple[float, float]) -> str:  # which side of a rectangle a click was nearest ("" for a line)
     if e.kind != "rect":  # lines have no sides
         return ""  # none
-    x0, x1 = e.a, e.a + e.c  # x range
-    y0, y1 = e.b, e.b + e.d  # y range
-    sides = {"bottom": (x0, y0, x1, y0), "right": (x1, y0, x1, y1), "top": (x1, y1, x0, y1), "left": (x0, y1, x0, y0)}  # sides
+    cs = geom.rect_corners(e)  # corners (turned when rotatable)
+    sides = {name: (*cs[i], *cs[(i + 1) % 4]) for i, name in enumerate(("bottom", "right", "top", "left"))}  # sides
     return min(sides, key=lambda k: _seg(click[0], click[1], *sides[k]))  # nearest
 
 

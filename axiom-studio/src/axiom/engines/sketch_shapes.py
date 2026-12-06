@@ -1,7 +1,8 @@
 """More sketch shapes built from the basic entities: ellipse, regular polygon, slot, rectangle of four lines, centre line (construction), sketch fillet and chamfer.
 
 Polygon, slot and the four-line rectangle are ordinary lines and arcs plus the relations that keep their shape (so they can be dimensioned, dragged and extruded like anything else).
-Limits: fillet and chamfer work on two straight lines that meet at an end point; no text and no conics.
+Rotatable rectangles (centre rectangle, 3-point rectangle) are one `rect` entity with `rotatable` set; its angle (degrees, about the corner a, b) is a solver unknown, so sides take horizontal, vertical, parallel, perpendicular, angle and length like any line.
+Fillet and chamfer: two straight lines that meet (the original case), and any pair of lines, arcs and circles that cross or touch (hand-checked tangent geometry, see fillet_curves).
 """  # module purpose
 
 from __future__ import annotations  # allow modern type hints
@@ -83,6 +84,31 @@ def add_rect_lines(sketch, x: float, y: float, w: float, h: float) -> list:  # r
     return [bottom, right, top, left]  # sides
 
 
+def add_rect_center(sketch, cx: float, cy: float, w: float, h: float, rotation_deg: float = 0.0):  # rectangle from its centre and size, turned by rotation_deg (anticlockwise)
+    if w <= 0 or h <= 0:  # flat
+        raise ValueError("A rectangle needs a width and a height greater than zero")  # clear error
+    r = math.radians(rotation_deg)  # turn
+    ux, uy = math.cos(r), math.sin(r)  # width direction
+    # corner c0 = centre - (w/2) u - (h/2) v with v = (-uy, ux)
+    ox, oy = cx - w / 2 * ux + h / 2 * uy, cy - w / 2 * uy - h / 2 * ux  # origin corner
+    ent = sketch.add("rect", ox, oy, w, h, rotation_deg % 360.0)  # entity (e holds the angle)
+    ent.rotatable = True  # the angle is a solver unknown
+    return ent  # rectangle
+
+
+def add_rect_3pt(sketch, p1, p2, p3):  # rectangle whose first side runs p1 -> p2 and whose far side passes through p3 (a negative height puts it on the right of p1 -> p2)
+    w = math.hypot(p2[0] - p1[0], p2[1] - p1[1])  # width
+    if w <= 0:  # nothing
+        raise ValueError("The first two points of a 3-point rectangle must differ")  # clear error
+    ux, uy = (p2[0] - p1[0]) / w, (p2[1] - p1[1]) / w  # width direction
+    h = (p3[0] - p1[0]) * -uy + (p3[1] - p1[1]) * ux  # signed distance of the third point from the first side
+    if abs(h) < 1e-9:  # flat
+        raise ValueError("The third point lies on the first side, so the rectangle would have no height")  # clear error
+    ent = sketch.add("rect", p1[0], p1[1], w, h, math.degrees(math.atan2(uy, ux)) % 360.0)  # entity
+    ent.rotatable = True  # the angle is a solver unknown
+    return ent  # rectangle
+
+
 def add_centerline(sketch, x1: float, y1: float, x2: float, y2: float):  # a construction line (centre line): dashed, never part of a profile
     if math.hypot(x2 - x1, y2 - y1) <= 0:  # nothing
         raise ValueError("A centre line needs two different points")  # clear error
@@ -126,16 +152,22 @@ def _drop_corner_relations(sketch, l1, l2) -> None:  # forget relations that no 
     def gone(r) -> bool:  # does the relation stop holding?
         if r["kind"] in ("coincident", "tangent", "perpendicular", "parallel", "angle") and set(r["ents"]) == ids:  # a join between the two lines
             return True  # gone
-        return r["kind"] == "length" and r["ents"][0] in ids  # their lengths change
+        return False  # length dimensions stay (at the new length, see _refresh)
 
     sketch.relations = [r for r in sketch.relations if not gone(r)]  # keep the rest
 
 
-def fillet(sketch, l1, l2, radius: float):  # round the corner where two lines meet with an arc of the given radius; returns the arc
+def _refresh(sketch, *lines) -> None:  # length dimensions of shortened lines follow their new length
+    for ln in lines:  # each line
+        _geom.refresh_lengths(sketch, ln)  # update
+
+
+def fillet(sketch, l1, l2, radius: float, picks=None):  # round the corner where two lines meet (or where lines, arcs and circles cross) with an arc of the given radius; returns the arc
     if radius <= 0:  # nonsense
         raise ValueError("The fillet radius must be greater than zero")  # clear error
-    if l1.kind != "line" or l2.kind != "line":  # lines only
-        raise ValueError("Sketch fillet works on two lines (explode rectangles into lines first)")  # clear error
+    if l1.kind != "line" or l2.kind != "line":  # not two lines: the general curve case
+        from . import sketch_corners as _corners  # line, arc and circle corners
+        return _corners.fillet_curves(sketch, l1, l2, radius, picks)  # delegate
     p1, p2, corner = _corner(l1, l2)  # where they meet
     u1, n1, u2, n2 = _directions(l1, l2, p1, p2, corner)  # directions away from the corner
     cos_phi = max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1]))  # angle between the lines
@@ -156,6 +188,7 @@ def fillet(sketch, l1, l2, radius: float):  # round the corner where two lines m
     _drop_corner_relations(sketch, l1, l2)  # joins at the old corner are gone
     _move_end(l1, p1, t1)  # shorten line 1
     _move_end(l2, p2, t2)  # shorten line 2
+    _refresh(sketch, l1, l2)  # their length dimensions follow
     if (a2 - a1) % 360 < 180:  # anticlockwise from the first tangent point
         arc = sketch.add_arc(cx, cy, radius, a1, a2)  # arc
         arc_parts = ("start", "end")  # which arc end meets which line
@@ -169,18 +202,20 @@ def fillet(sketch, l1, l2, radius: float):  # round the corner where two lines m
     except ValueError:  # undo everything
         for ln, vals in zip((l1, l2), keep[1]):  # restore the lines
             ln.a, ln.b, ln.c, ln.d = vals  # numbers
+        _refresh(sketch, l1, l2)  # length dimensions back to the old length
         sketch.entities = [e for e in sketch.entities if e is not arc]  # drop the arc
         sketch.relations = keep[0]  # relations again
         raise  # report
     return arc  # the fillet arc
 
 
-def chamfer(sketch, l1, l2, d1: float, d2: float | None = None):  # cut the corner where two lines meet with a straight line, d1 along line 1 and d2 along line 2 (default d1); returns the new line
+def chamfer(sketch, l1, l2, d1: float, d2: float | None = None, picks=None):  # cut the corner where two lines meet with a straight line, d1 along line 1 and d2 along line 2 (default d1); returns the new line
     d2 = d1 if d2 is None else d2  # equal legs by default
     if d1 <= 0 or d2 <= 0:  # nonsense
         raise ValueError("The chamfer distances must be greater than zero")  # clear error
-    if l1.kind != "line" or l2.kind != "line":  # lines only
-        raise ValueError("Sketch chamfer works on two lines (explode rectangles into lines first)")  # clear error
+    if l1.kind != "line" or l2.kind != "line":  # not two lines: the general curve case
+        from . import sketch_corners as _corners  # line, arc and circle corners
+        return _corners.chamfer_curves(sketch, l1, l2, d1, d2, picks)  # delegate
     p1, p2, corner = _corner(l1, l2)  # where they meet
     u1, n1, u2, n2 = _directions(l1, l2, p1, p2, corner)  # directions away from the corner
     if d1 >= n1 - 1e-9 or d2 >= n2 - 1e-9:  # does not fit
@@ -191,6 +226,7 @@ def chamfer(sketch, l1, l2, d1: float, d2: float | None = None):  # cut the corn
     _drop_corner_relations(sketch, l1, l2)  # old joins are gone
     _move_end(l1, p1, t1)  # shorten
     _move_end(l2, p2, t2)  # shorten
+    _refresh(sketch, l1, l2)  # their length dimensions follow
     cut = sketch.add("line", *t1, *t2)  # the chamfer line
     _rel(sketch, "coincident", [l1, cut], [p1, "start"])  # joined to line 1
     _rel(sketch, "coincident", [l2, cut], [p2, "end"])  # joined to line 2

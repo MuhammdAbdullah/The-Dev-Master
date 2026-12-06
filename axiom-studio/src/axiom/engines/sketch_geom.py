@@ -373,6 +373,65 @@ def _others(sketch, ent) -> list[tuple]:  # primitives of every other entity
     return out  # list
 
 
+# ---- keeping relations when an entity is cut into pieces ------------------------------------
+POINT_SLOTS = {"coincident": (0, 1), "distance": (0, 1), "hdist": (0, 1), "vdist": (0, 1), "symmetric": (0, 1), "pointon": (0,), "midpoint": (0,)}  # which references of a relation are points
+LOSES_MEANING = ("fixed",)  # relations that describe the exact old numbers and are dropped when the entity is cut (a length dimension is kept at the new length instead)
+
+
+def refresh_lengths(sketch, ent) -> int:  # a line was shortened: its length dimensions follow its new length, so the sketch stays as defined as before; returns how many were updated
+    n = 0  # count
+    if ent.kind != "line":  # only lines have a length dimension here
+        return 0  # none
+    for r in sketch.relations:  # each relation
+        if r["kind"] == "length" and r["ents"] == [ent.id] and not (r.get("pts") or [""])[0]:  # a length dimension of this line
+            r["value"] = float(ent.length())  # new value
+            n += 1  # count
+    return n  # updated
+
+
+def retarget_relations(sketch, old, old_rels: list, pieces: list) -> int:  # re-attach the relations of a removed entity to the pieces that replace it; returns how many were dropped
+    """`pieces` is a list of (entity, {old part name: new part name}).
+    - A relation that names an end point or middle goes to the piece that still has that point (same place), otherwise it is dropped.
+    - Direction and size relations (horizontal, vertical, parallel, perpendicular, collinear, angle, concentric, radius, diameter, tangent to a circle, equal radius, point on it) are copied to every piece, because every piece keeps the old direction or radius.
+    - a length dimension is kept on each line piece at the piece's new length (so the piece stays as defined as before); fixed, the midpoint of the old line and equal length of a line are dropped.
+    Dimensions that are points (distance, hdist, vdist) therefore survive when the point they measure to survives."""
+    dropped = 0  # count
+    for r in old_rels:  # each relation
+        if r["kind"] in LOSES_MEANING or (r["kind"] == "midpoint" and r["ents"][1] == old.id) or (r["kind"] == "equal" and old.kind == "line") or r["kind"] == "pin":  # no longer true
+            dropped += 1  # count
+            continue  # next
+        parts = list(r.get("pts") or []) + [""] * (len(r["ents"]) - len(r.get("pts") or []))  # parts
+        made = 0  # copies made
+        for piece, pmap in pieces:  # each piece
+            new_parts, ok = [], True  # parts for this piece
+            for slot, (eid, part) in enumerate(zip(r["ents"], parts)):  # each reference
+                if eid != old.id:  # another entity
+                    new_parts.append(part)  # unchanged
+                elif part in pmap:  # a named point that survives
+                    new_parts.append(pmap[part])  # mapped
+                elif part in ("start", "end", "mid"):  # a point that is gone
+                    ok = False  # cannot keep
+                    new_parts.append(part)  # placeholder
+                elif part == "" and old.kind == "circle" and piece.kind == "arc" and slot in POINT_SLOTS.get(r["kind"], ()):  # a circle's centre was named by ""
+                    new_parts.append("centre")  # arcs name it
+                else:  # direction, size, sides, centre
+                    new_parts.append(part)  # unchanged
+            if not ok:  # lost a point
+                continue  # next piece
+            if r["kind"] in POINT_SLOTS and any(old.id == eid and parts[i] in ("start", "end") for i, eid in enumerate(r["ents"])) and made:  # a point relation goes to one piece only
+                continue  # already placed
+            new = dict(r)  # copy
+            if r["kind"] == "length" and piece.kind == "line":  # keep the dimension on the piece, at its new length
+                new["value"] = float(piece.length())  # new value
+            new["ents"] = [piece.id if e == old.id else e for e in r["ents"]]  # swap the entity
+            new["pts"] = new_parts if any(new_parts) else []  # parts
+            sketch.relations.append(new)  # keep
+            made += 1  # count
+        if not made:  # nowhere to go
+            dropped += 1  # count
+    return dropped  # lost
+
+
 # ---- trim ---------------------------------------------------------------------------
 def trim(sketch, ent, x: float, y: float) -> str:  # remove the part of an entity nearest the click, up to the next crossings; returns a short message
     others = _others(sketch, ent)  # cutters
@@ -386,10 +445,16 @@ def trim(sketch, ent, x: float, y: float) -> str:  # remove the part of an entit
         if len(keep) == len(bounds) - 1:  # pick exactly on a boundary: drop the first interval touching it
             keep = keep[1:]  # drop one
         a, b = (ent.a, ent.b), (ent.c, ent.d)  # original ends
+        old_rels = [r for r in sketch.relations if ent.id in r["ents"]]  # relations to carry over
         sketch.remove(ent)  # replace it
+        pieces = []  # (entity, part map)
         for lo, hi in keep:  # remaining pieces
-            sketch.add("line", a[0] + lo * dx, a[1] + lo * dy, a[0] + hi * dx, a[1] + hi * dy)  # piece
-        return "Line trimmed" if keep else "Line removed (it crosses nothing)"  # message
+            piece = sketch.add("line", a[0] + lo * dx, a[1] + lo * dy, a[0] + hi * dx, a[1] + hi * dy)  # piece
+            piece.construction = ent.construction  # same kind of line
+            pieces.append((piece, {**({"start": "start"} if lo < 1e-9 else {}), **({"end": "end"} if hi > 1 - 1e-9 else {})}))  # old ends that survive
+        lost = retarget_relations(sketch, ent, old_rels, pieces)  # keep what still holds
+        sketch.last_note = f"{lost} relation(s) on the trimmed line could not be kept" if lost else ""  # tell the caller
+        return ("Line trimmed" if keep else "Line removed (it crosses nothing)") + (f"; {len(old_rels) - lost} relation(s) kept, {lost} dropped" if old_rels else "")  # message
     if ent.kind in ("arc", "circle"):  # arc or circle
         full = ent.kind == "circle"  # a circle
         start = 0.0 if full else ent.d % 360  # start angle
@@ -403,12 +468,16 @@ def trim(sketch, ent, x: float, y: float) -> str:  # remove the part of an entit
             k = max((i for i, c in enumerate(cuts) if c <= pick), default=len(cuts) - 1)  # cut before the pick (wraps)
             lo, hi = cuts[k], cuts[(k + 1) % len(cuts)]  # removed interval
             cx, cy, r = ent.a, ent.b, ent.c  # circle
+            old_rels = [r_ for r_ in sketch.relations if ent.id in r_["ents"]]  # relations to carry over
             sketch.remove(ent)  # replace it
             others_cuts = [cuts[(k + 1 + j) % len(cuts)] for j in range(len(cuts) - 1)]  # starts of remaining pieces
+            pieces = []  # (entity, part map)
             for j, s0 in enumerate(others_cuts):  # each remaining piece runs to the next cut
                 s1 = cuts[(k + 2 + j) % len(cuts)]  # its end
-                sketch.add("arc", cx, cy, r, s0 % 360, s1 % 360)  # arc piece
-            return f"Circle trimmed ({hi - lo if hi > lo else hi - lo + 360:.1f} degrees removed)"  # message
+                pieces.append((sketch.add("arc", cx, cy, r, s0 % 360, s1 % 360), {}))  # arc piece (a circle has no start or end to keep)
+            lost = retarget_relations(sketch, ent, old_rels, pieces)  # keep radius, diameter, concentric, centre relations
+            sketch.last_note = f"{lost} relation(s) on the trimmed circle could not be kept" if lost else ""  # tell the caller
+            return f"Circle trimmed ({hi - lo if hi > lo else hi - lo + 360:.1f} degrees removed)" + (f"; {len(old_rels) - lost} relation(s) kept, {lost} dropped" if old_rels else "")  # message
         pick = pick if pick <= sweep else (0.0 if pick - sweep > 360 - pick else sweep)  # pick beyond the ends goes to the nearer end
         cuts = [c for c in cuts if 1e-5 < c < sweep - 1e-5]  # inside the arc
         bounds = [0.0] + cuts + [sweep]  # interval ends
@@ -416,10 +485,16 @@ def trim(sketch, ent, x: float, y: float) -> str:  # remove the part of an entit
         if len(keep) == len(bounds) - 1:  # pick on a boundary
             keep = keep[1:]  # drop one
         cx, cy, r = ent.a, ent.b, ent.c  # arc
+        old_rels = [r_ for r_ in sketch.relations if ent.id in r_["ents"]]  # relations to carry over
         sketch.remove(ent)  # replace it
+        pieces = []  # (entity, part map)
         for lo, hi in keep:  # remaining pieces
-            sketch.add("arc", cx, cy, r, (start + lo) % 360, (start + hi) % 360)  # piece
-        return "Arc trimmed" if keep else "Arc removed (it crosses nothing)"  # message
+            piece = sketch.add("arc", cx, cy, r, (start + lo) % 360, (start + hi) % 360)  # piece
+            piece.construction = ent.construction  # same kind of arc
+            pieces.append((piece, {"centre": "centre", **({"start": "start"} if lo < 1e-9 else {}), **({"end": "end"} if hi > sweep - 1e-9 else {})}))  # old points that survive
+        lost = retarget_relations(sketch, ent, old_rels, pieces)  # keep what still holds
+        sketch.last_note = f"{lost} relation(s) on the trimmed arc could not be kept" if lost else ""  # tell the caller
+        return ("Arc trimmed" if keep else "Arc removed (it crosses nothing)") + (f"; {len(old_rels) - lost} relation(s) kept, {lost} dropped" if old_rels else "")  # message
     raise ValueError(f"A {ent.kind} cannot be trimmed (trim works on lines, arcs and circles; explode rectangles into lines first)")  # clear error
 
 
@@ -488,6 +563,24 @@ def offset_entity(sketch, ent, distance: float, toward: tuple[float, float] | No
         if ent.kind == "circle":  # circle
             return sketch.add("circle", ent.a, ent.b, r)  # new circle
         return sketch.add("arc", ent.a, ent.b, r, ent.d, ent.e)  # new arc
+    if ent.kind == "rect" and getattr(ent, "rotatable", False):  # turned rectangle: grow along its own axes
+        ang = math.radians(ent.e)  # turn
+        ux, uy = math.cos(ang), math.sin(ang)  # width direction
+        w, h = abs(ent.c), abs(ent.d)  # sizes
+        sw, sh = math.copysign(1.0, ent.c), math.copysign(1.0, ent.d)  # drawn directions
+        if toward is not None:  # outward when the click is outside
+            rx, ry = toward[0] - ent.a, toward[1] - ent.b  # click relative to the origin corner
+            lx, ly = (rx * ux + ry * uy) * sw, (-rx * uy + ry * ux) * sh  # click in the rectangle's own axes
+            outward = not (0 <= lx <= w and 0 <= ly <= h)  # side
+        else:  # sign of the distance
+            outward = distance >= 0  # outward
+        g = dist if outward else -dist  # growth per side
+        if w + 2 * g <= 0 or h + 2 * g <= 0:  # collapsed
+            raise ValueError("The offset would make the rectangle disappear")  # clear error
+        # origin moves by -g along each drawn direction (u scaled by sw, v = (-uy, ux) scaled by sh)
+        new = sketch.add("rect", ent.a - g * sw * ux + g * sh * uy, ent.b - g * sw * uy - g * sh * ux, sw * (w + 2 * g), sh * (h + 2 * g), ent.e)  # new rectangle
+        new.rotatable = True  # still turned
+        return new  # rectangle
     if ent.kind == "rect":  # grown or shrunk rectangle
         x0, x1 = sorted((ent.a, ent.a + ent.c))  # x range
         y0, y1 = sorted((ent.b, ent.b + ent.d))  # y range
@@ -539,11 +632,11 @@ def mirror_entities(sketch, ents: list, axis) -> list:  # mirrored copies about 
             new.pts = [list(refl(px, py)) for px, py in e.pts]  # mirrored fit points
             made.append(new)  # keep
         elif e.kind == "rect":  # rectangle
-            if abs(math.sin(math.radians(2 * ang))) < 1e-9:  # axis is horizontal or vertical: still a rectangle
+            if abs(math.sin(math.radians(2 * ang))) < 1e-9 and not getattr(e, "rotatable", False):  # axis is horizontal or vertical: still a rectangle
                 (xa, ya), (xb, yb) = refl(e.a, e.b), refl(e.a + e.c, e.b + e.d)  # opposite corners
                 made.append(sketch.add("rect", xa, ya, xb - xa, yb - ya))  # mirrored rectangle
             else:  # tilted axis: four lines
-                cs = [refl(e.a, e.b), refl(e.a + e.c, e.b), refl(e.a + e.c, e.b + e.d), refl(e.a, e.b + e.d)]  # corners
+                cs = [refl(*q) for q in rect_corners(e)]  # corners
                 for i in range(4):  # sides
                     made.append(sketch.add("line", *cs[i], *cs[(i + 1) % 4]))  # side
     return made  # new entities

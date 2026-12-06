@@ -53,6 +53,7 @@ class Sketch:  # entities on one plane
     next_id: int = 1  # next entity number
     relations: list = field(default_factory=list)  # relations and driving dimensions, see sketch_solver
     plane_def: dict | None = None  # frame of a user plane (origin, x, normal); None for the default planes and for files saved before planes existed
+    last_note: str = field(default="", repr=False, compare=False)  # what the last corner or trim tool dropped or kept (shown to the user)
 
     def add(self, kind: str, a: float, b: float, c: float, d: float = 0.0, e: float = 0.0) -> Entity:  # add an entity
         ent = Entity(kind, a, b, c, d, self.next_id, e)  # new entity
@@ -154,14 +155,20 @@ class Sketch:  # entities on one plane
     def add_rect_lines(self, x: float, y: float, w: float, h: float) -> list[Entity]:  # rectangle as four lines with implicit relations
         return _shapes.add_rect_lines(self, x, y, w, h)  # delegate
 
+    def add_rect_center(self, cx: float, cy: float, w: float, h: float, rotation_deg: float = 0.0) -> Entity:  # rotatable rectangle from its centre
+        return _shapes.add_rect_center(self, cx, cy, w, h, rotation_deg)  # delegate
+
+    def add_rect_3pt(self, p1, p2, p3) -> Entity:  # rotatable rectangle from a side and a third point
+        return _shapes.add_rect_3pt(self, p1, p2, p3)  # delegate
+
     def add_centerline(self, x1: float, y1: float, x2: float, y2: float) -> Entity:  # construction line
         return _shapes.add_centerline(self, x1, y1, x2, y2)  # delegate
 
-    def fillet(self, l1: Entity, l2: Entity, radius: float) -> Entity:  # round the corner where two lines meet
-        return _shapes.fillet(self, l1, l2, radius)  # delegate
+    def fillet(self, l1: Entity, l2: Entity, radius: float, picks=None) -> Entity:  # round a corner: two lines that meet, or lines, arcs and circles that cross (picks = the clicked points that choose the corner and the kept parts)
+        return _shapes.fillet(self, l1, l2, radius, picks)  # delegate
 
-    def chamfer(self, l1: Entity, l2: Entity, d1: float, d2: float | None = None) -> Entity:  # cut the corner where two lines meet
-        return _shapes.chamfer(self, l1, l2, d1, d2)  # delegate
+    def chamfer(self, l1: Entity, l2: Entity, d1: float, d2: float | None = None, picks=None) -> Entity:  # cut a corner of two lines, arcs or circles
+        return _shapes.chamfer(self, l1, l2, d1, d2, picks)  # delegate
 
     def set_size(self, ent: Entity, value: float, which: str = "") -> None:  # smart dimension: drive an entity's size
         if value <= 0:  # sizes must be positive

@@ -154,6 +154,19 @@ def _parts(r: dict) -> list[str]:  # part names padded to the entity count
     return p + [""] * (len(r["ents"]) - len(p))  # pad
 
 
+def _side_dir(e, part: str) -> tuple[tuple[float, float], float]:  # unit direction and length of a line or rectangle side (a rectangle's direction comes from its turn angle, so it stays defined at zero size)
+    if e.kind == "rect":  # side
+        ang = math.radians(e.e) if getattr(e, "rotatable", False) else 0.0  # turn
+        ux, uy = math.cos(ang), math.sin(ang)  # width direction
+        sw, sh = (1.0 if e.c >= 0 else -1.0), (1.0 if e.d >= 0 else -1.0)  # drawn directions
+        i = RECT_SIDES.index(part)  # which side
+        d = [(sw * ux, sw * uy), (-sh * uy, sh * ux), (-sw * ux, -sw * uy), (sh * uy, -sh * ux)][i]  # bottom, right, top, left
+        return d, abs(e.c) if i in (0, 2) else abs(e.d)  # direction and size
+    x1, y1, x2, y2 = _line(e, part)  # ends
+    n = math.hypot(x2 - x1, y2 - y1) or 1.0  # length
+    return ((x2 - x1) / n, (y2 - y1) / n), n  # direction
+
+
 def _unit_dir(x1, y1, x2, y2) -> tuple[float, float]:  # unit direction of a segment
     n = math.hypot(x2 - x1, y2 - y1) or 1.0  # length
     return (x2 - x1) / n, (y2 - y1) / n  # unit vector
@@ -211,11 +224,11 @@ def _rows(r: dict, by_id: dict, start: dict) -> list[float]:  # error of one rel
     if k == "equal":  # same length or radius
         return [_size(ents[0], parts[0]) - _size(ents[1], parts[1])]  # difference
     if k in ("parallel", "perpendicular"):  # two lines
-        a, b = _line(ents[0], parts[0]), _line(ents[1], parts[1])  # lines
-        la, lb = math.hypot(a[2] - a[0], a[3] - a[1]) or 1.0, math.hypot(b[2] - b[0], b[3] - b[1]) or 1.0  # lengths
-        u, v = (a[2] - a[0], a[3] - a[1]), (b[2] - b[0], b[3] - b[1])  # directions
-        cross, dot = (u[0] * v[1] - u[1] * v[0]) / (la * lb), (u[0] * v[0] + u[1] * v[1]) / (la * lb)  # sine and cosine
-        return [(cross if k == "parallel" else dot) * min(la, lb)]  # scaled to mm
+        u, la = _side_dir(ents[0], parts[0])  # unit direction and length
+        v, lb = _side_dir(ents[1], parts[1])  # unit direction and length
+        cross, dot = u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]  # sine and cosine
+        scale = max(la, lb) if "rect" in (ents[0].kind, ents[1].kind) else min(la, lb)  # a rectangle side may not collapse to satisfy the relation: its direction comes from its turn angle
+        return [(cross if k == "parallel" else dot) * scale]  # scaled to mm
     if k == "tangent":  # line to circle, circle to circle, or curve ends meeting smoothly
         if parts[0] and parts[1]:  # end points: same point and same direction
             p, q = _point(ents[0], parts[0]), _point(ents[1], parts[1])  # the points
@@ -603,7 +616,7 @@ def _lm(p: _Problem, x_start: list[float], tol: float, max_iter: int) -> tuple[b
         jtj, jtr = _normal_equations(jac, flat, n)  # normal matrix and gradient
         improved = False  # step accepted?
         for _ in range(14):  # raise damping until the step helps
-            dx = _damped_step(jtj, jtr, lam, n)  # step
+            dx = [float(v) for v in _damped_step(jtj, jtr, lam, n)]  # step (plain floats, never numpy scalars)
             xn = [x[i] + dx[i] for i in range(n)]  # candidate
             nb = p.all_rows(xn)  # its residuals
             nflat = [v for b in nb for v in b]  # vector

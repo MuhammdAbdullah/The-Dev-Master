@@ -137,9 +137,8 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
     polys = []  # polygons from rectangles and line loops
     for e in solid:  # rectangles
         if e.kind == "rect":  # rectangle
-            x0, x1 = sorted((e.a, e.a + e.c))  # x range
-            y0, y1 = sorted((e.b, e.b + e.d))  # y range
-            polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # corners
+            from .sketch_geom import rect_corners  # corners (turned when rotatable)
+            polys.append(rect_corners(e))  # corners
     loops = [lp for lp in edge_loops(sketch.entities) if any(e.kind != "line" for e, _f in lp)]  # chains with arcs or splines: exact curves
     polys += [loop_polygon(lp) for lp in edge_loops(sketch.entities) if all(e.kind == "line" for e, _f in lp)]  # pure line loops
     for lp in loops:  # build a wire from true arcs and splines
