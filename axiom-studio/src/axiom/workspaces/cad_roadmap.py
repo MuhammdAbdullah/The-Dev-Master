@@ -69,7 +69,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Side panels', 'Roadmap', DONE, 'This list.'),  # roadmap
     RoadmapItem('Side panels', 'File explorer (project CAD files)', DONE, "Lists the project's cad folder."),  # file explorer
     RoadmapItem('Side panels', 'Design library', PARTIAL, 'The fastener library only. Saved personal parts and templates are planned.'),  # design library
-    RoadmapItem('Side panels', 'Appearances', PLANNED, ''),  # appearances
+    RoadmapItem('Side panels', 'Appearances', PARTIAL, 'A colour for the chassis, the feature part and each component: material presets or any colour, saved with the project, listed in the Display tab. Colour only: no textures, shine, transparency or decals; not per face.'),  # appearances
     RoadmapItem('Side panels', 'Custom properties', PLANNED, ''),  # custom properties
     RoadmapItem('Side panels', 'Simulation advisor', PLANNED, ''),  # simulation advisor
     RoadmapItem('Axiom links', 'Send mass properties to the robot (URDF link)', DONE, 'Updates base_link mass, inertia and mesh.'),  # send mass properties to the robot

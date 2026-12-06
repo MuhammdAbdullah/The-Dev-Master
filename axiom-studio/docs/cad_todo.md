@@ -78,7 +78,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **Roadmap**: This list.
 - [x] **File explorer (project CAD files)**: Lists the project's cad folder.
 - [~] **Design library**: The fastener library only. Saved personal parts and templates are planned.
-- [ ] **Appearances**: 
+- [~] **Appearances**: A colour for the chassis, the feature part and each component: material presets or any colour, saved with the project, listed in the Display tab. Colour only: no textures, shine, transparency or decals; not per face.
 - [ ] **Custom properties**: 
 - [ ] **Simulation advisor**: 
 
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 15 work, 31 partly, 21 planned.
+Totals: 15 work, 32 partly, 20 planned.
