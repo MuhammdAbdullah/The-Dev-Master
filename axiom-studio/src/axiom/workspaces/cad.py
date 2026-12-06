@@ -56,7 +56,7 @@ RIBBON = {  # command tabs in the familiar order
                ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", "")],  # editing tools
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
-    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", "curvature_tool", ""), ("Zebra stripes", "stress", "zebra_tool", ""),  # inspect
+    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", "curvature_tool", ""), ("Zebra stripes", "stress", "zebra_tool", ""), ("Curvature comb", "stress", "comb_tool", ""),  # inspect
                  ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
@@ -66,8 +66,8 @@ RIBBON = {  # command tabs in the familiar order
     "Surfaces": [("Extruded surface", "extrude", "surf_extrude", ""), ("Revolved surface", "revolve", "surf_revolve", ""), ("Swept surface", "sweep", "surf_sweep", ""), ("Lofted surface", "loft", "surf_loft", ""), ("Boundary surface", "sweep", "surf_boundary", ""),  # make
                  ("Ruled surface", "loft", "surf_ruled", ""), ("Planar surface", "plane", "surf_planar", ""), ("Offset surface", "offset", "surf_offset", ""), ("Knit", "mate", "surf_knit", ""), ("Trim surface", "trim", "surf_trim", ""),  # join and cut
                  ("Extend surface", "trim", "surf_extend", ""), ("Fill surface", "plane", "surf_fill", ""), ("Delete face", "cut", "surf_delete", ""), ("Thicken", "shell", "surf_thicken", "")],  # edit and solidify
-    "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
-    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
+    "Mold tools": [("Draft analysis", "draft", "draft_tool", ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
+    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", "direct_delete_face", "Same operation as Surfaces > Delete face: removes the clicked or listed faces and heals the hole with a flat or fitted patch, on the solid or on a surface body"), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
@@ -193,7 +193,7 @@ class Workspace(SurfacesMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, Hist
         shown = label.replace(" ", "\n", 1) if len(label) > 9 else label  # long names on two lines, never cut off
         if method:  # works today
             btn.setText(shown)  # label
-            btn.setToolTip(label)  # tooltip
+            btn.setToolTip(f"{label}: {note}" if note else label)  # tooltip (with the note when the tab gives one)
             btn.clicked.connect(getattr(self, method))  # run it
         else:  # not built yet: shown greyed out and tagged, never silently missing
             btn.setText(f"{shown}\nPlanned")  # tagged

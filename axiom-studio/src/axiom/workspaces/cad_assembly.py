@@ -26,6 +26,8 @@ class AssemblyMixin:  # methods added to the CAD workspace
         out: dict[str, str] = {}  # result
         if self.part_shape is not None:  # a feature part exists
             out["Part (features)"] = "part"  # the part being modelled
+        for name in self._surface_body_shapes():  # surface bodies of the feature part (shells and faces)
+            out[f"Surface: {name}"] = f"surface:{name}"  # one component each
         chassis = self.ctx.project.path("cad/chassis.step")  # RB-1 chassis export
         if chassis.exists():  # built
             out["Chassis (RB-1)"] = "chassis"  # the chassis
@@ -35,12 +37,30 @@ class AssemblyMixin:  # methods added to the CAD workspace
                 out[f"STEP file: {f.name}"] = f"cad/{f.name}"  # imported or exported file
         return out  # sources
 
+    def _surface_body_shapes(self) -> dict:  # name -> shape of the surface bodies of the feature part
+        from ..engines import surfaces as srf  # surface engine
+        if self.part_shape is None:  # nothing built
+            return {}  # none
+        surfaces = srf.split_bodies(self.part_shape)[1]  # shapes
+        names = srf.body_names(self._effective())  # their names in the same order
+        return dict(zip(names, surfaces)) if len(names) == len(surfaces) else {}  # names must line up
+
     def _local_shape(self, source: str):  # the unplaced shape of a source
-        if source.startswith("fastener:"):  # a library part
+        from ..engines import surfaces as srf  # surface engine
+        if source.startswith("surface:"):  # one surface body of the feature part
+            shapes = self._surface_body_shapes()  # bodies
+            if source[8:] not in shapes:  # gone
+                raise ftr.FeatureError(f"The surface '{source[8:]}' no longer exists in the feature part")  # clear error
+            return shapes[source[8:]]  # shape        if source.startswith("fastener:"):  # a library part
             return fst.from_source_key(source)  # built from its key
         if source == "part":  # feature part
             if self.part_shape is None:  # gone
                 raise ftr.FeatureError("The feature part is empty")  # clear error
+            if srf.split_bodies(self.part_shape)[1]:  # surface bodies are separate components
+                solid = srf.solids_only(self.part_shape)  # the solid body
+                if solid is None:  # surfaces only
+                    raise ftr.FeatureError("The feature part has no solid body; insert its surface bodies instead")  # clear error
+                return solid  # solids only
             return self.part_shape  # shape
         path = self.ctx.project.path("cad/chassis.step" if source == "chassis" else source)  # STEP file
         if not path.exists():  # missing
@@ -135,7 +155,8 @@ class AssemblyMixin:  # methods added to the CAD workspace
             return []  # nothing
         hits = asm.interference(self._asm_placed)  # check every pair
         if not hits:  # clean
-            self.ctx.log(f"Interference: none between {len(self.assembly.components)} components. {asm.LIMITS}")  # console
+            nsurf = sum(1 for s in self._asm_placed.values() if asm.is_surface(s))  # surface components
+            self.ctx.log(f"Interference: none between {len(self.assembly.components)} components" + (f" ({nsurf} surface component(s) skipped: no volume)" if nsurf else "") + f". {asm.LIMITS}")  # console
         for h in hits:  # each clash
             self.ctx.report("Warning", f"Interference: {h.a} and {h.b} overlap by {h.volume_mm3:.2f} mm³", "cad")  # Problems tab
         self.interference_result = hits  # for tests and the status line
@@ -191,13 +212,16 @@ class AssemblyMixin:  # methods added to the CAD workspace
                 continue  # skip
             cad.occt_write_stl(shape, self.ctx.project.path(f"cad/asm_{c.name}.stl"))  # STL kept for other tools
             pm = self._tessellate_pick(c.name, shape)  # triangles know their face, polylines their edge
-            self.view.add_body(pm.triangles, self.colour_of(c.name, COLOURS[i % len(COLOURS)]), key=c.name, pick=pm)  # its own colour or the next in the cycle
+            surface = asm.is_surface(shape)  # a shell or face without volume
+            self.view.add_body(pm.triangles, self.colour_of(c.name, "#4F9DDE" if surface else COLOURS[i % len(COLOURS)]), key=c.name, pick=pm, alpha=150 if surface else 255)  # its own colour or the next in the cycle; surfaces translucent
         return True  # drawn
 
     def _add_assembly_rows(self, root) -> None:  # tree rows: components and mates
         if not self.assembly.components:  # empty
             return  # nothing
-        top = QTreeWidgetItem(root, [f"Assembly ({len(self.assembly.components)} components, {len(self.assembly.mates)} mates)"])  # heading
+        nsurf = sum(1 for s in self._asm_placed.values() if asm.is_surface(s))  # surface components
+        extra = f", {nsurf} surface(s) without volume" if nsurf else ""  # note
+        top = QTreeWidgetItem(root, [f"Assembly ({len(self.assembly.components)} components{extra}, {len(self.assembly.mates)} mates)"])  # heading
         for c in self.assembly.components:  # each component
             item = QTreeWidgetItem(top, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "") + (" [hidden]" if c.name in self.hidden_bodies else "")])  # row
             item.setData(0, ROLE_COMPONENT, c.name)  # right-click target

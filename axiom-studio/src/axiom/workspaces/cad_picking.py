@@ -86,14 +86,26 @@ class PickMixin:  # methods added to the CAD workspace
         label.setText(text)  # show it
 
     # ---- using picks in features ---------------------------------------------------------
-    def picked_descriptors(self, kind: str) -> list[dict]:  # descriptors of the picked faces or edges of the feature part
+    def picked_surface_faces(self) -> list[dict]:  # descriptors of every picked face on the part's solid or on a surface body, each with the name of its body ("(solid)" for the solid), for the surface tools
+        from ..engines import surfaces as srf  # surface engine
+        out = []  # result
+        for p in self.view.selection:  # each pick
+            topo = self._topos.get(p.key)  # numbering of that body
+            body = srf.SOLID if p.key == "part" else getattr(self, "_surface_names", {}).get(p.key)  # which body it belongs to
+            if p.kind == "face" and topo is not None and body is not None:  # a face of a known body
+                out.append({**topo.descriptor("face", p.index), "body": body})  # stored form plus the body
+        return out  # descriptors
+
+    def picked_descriptors(self, kind: str) -> list[dict]:  # descriptors of the picked faces or edges of the feature part ("sface": faces of any surface body or the solid, for the surface tools)
+        if kind == "sface":  # surface tools
+            return self.picked_surface_faces()  # faces with their bodies
         topo = self._topos.get("part")  # numbering of the drawn part
         if topo is None:  # nothing drawn
             return []  # none
         return [topo.descriptor(kind, p.index) for p in self.view.selection if p.key == "part" and p.kind == kind]  # stored form
 
     def pick_counts(self) -> dict:  # how many faces and edges of the part are picked
-        return {k: len(self.picked_descriptors(k)) for k in ("face", "edge")}  # counts
+        return {k: len(self.picked_descriptors(k)) for k in ("face", "edge", "sface")}  # counts
 
     def _attach_picks(self, tool: str, params: dict, old: dict | None = None) -> bool:  # fill params['picked'] when a field chose 'picked'; False (with a message) when there is nothing to use
         for f in fui.SPECS[tool][2]:  # each field
@@ -105,7 +117,8 @@ class PickMixin:  # methods added to the CAD workspace
             if not descs and old and old.get("picked"):  # editing: keep what is stored
                 descs = old["picked"]  # unchanged picks
             if not descs:  # nothing to use
-                self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: no {f.pick}s are selected. Click {f.pick}s on the part in the 3D view first (Ctrl+click for several), or choose a rule.", "cad")  # explain
+                noun = "face" if f.pick == "sface" else f.pick  # wording
+                self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: no {noun}s are selected. Click {noun}s on the part in the 3D view first (Ctrl+click for several), or choose a rule.", "cad")  # explain
                 return False  # stop
             if f.pick == "face" and tool == "hole" and len(descs) != 1:  # one place only
                 self.ctx.report("Warning", "Hole: select exactly one flat face to drill into.", "cad")  # explain

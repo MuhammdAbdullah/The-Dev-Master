@@ -40,6 +40,8 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         self.display = "shaded"  # "shaded" or "wireframe"
         self.ref_overlays: list[dict] = []  # reference planes, axes and points drawn over the model (see ui/refgeom_draw.py)
         self.hint = "Drag to orbit · wheel to zoom · F to fit"  # help line
+        self.overlay_lines: list[tuple[list, str]] = []  # polylines (3D points, colour) drawn over the model, for example a curvature comb; the owner refills them on every redraw
+        self.legend: list[tuple[str, str]] = []  # (label, colour) swatches drawn in the top-left corner, for example the curvature scale
         self.setFocusPolicy(Qt.StrongFocus)  # receive key presses (F)
         self._init_picking()  # face and edge picking (off until enabled)
 
@@ -47,6 +49,8 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         self.bodies.clear()  # empty
         self.body_style.clear()  # their translucency and per-triangle colours
         self.body_keys.clear()  # their names
+        self.overlay_lines.clear()  # lines over the model
+        self.legend.clear()  # colour scale
         self._body_pick.clear()  # their pick data
         self.update()  # repaint
 
@@ -171,6 +175,18 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
                     if crease[k]:  # sharp
                         painter.drawLine(poly[k], poly[(k + 1) % 3])  # edge
         self._paint_pick_edges(painter, centre, cx, cy, scale)  # picked and hovered edges on top
+        painter.setRenderHint(QPainter.Antialiasing, True)  # smooth lines
+        for line_pts, line_colour in self.overlay_lines:  # comb teeth and envelopes
+            painter.setPen(QPen(QColor(line_colour), 1.1))  # line colour
+            s2 = [self._project(tuple(q[i] - centre[i] for i in range(3)), cx, cy, scale, eye) for q in line_pts]  # projected points
+            for a, b in zip(s2, s2[1:]):  # each piece
+                painter.drawLine(QPointF(a[0], a[1]), QPointF(b[0], b[1]))  # draw
+        if self.legend:  # colour scale in the top-left corner
+            row = painter.fontMetrics().height() + 4  # row height
+            painter.setPen(QColor("#2B2F36") if self.light_style else QColor("#A9B1BF"))  # text colour
+            for k, (label, swatch) in enumerate(self.legend):  # each swatch
+                painter.fillRect(12, 12 + k * row, 14, row - 4, QColor(swatch))  # colour box
+                painter.drawText(32, 12 + k * row + row - 7, label)  # text
         text = QColor("#2B2F36") if self.light_style else QColor("#A9B1BF")  # readable on the background
         from .refgeom_draw import paint_refs  # reference geometry overlay
         painter.setRenderHint(QPainter.Antialiasing, True)  # smooth overlay lines

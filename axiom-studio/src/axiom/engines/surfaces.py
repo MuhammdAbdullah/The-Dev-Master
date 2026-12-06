@@ -11,8 +11,9 @@ from .features import EPS, FeatureError, _cast, _faces, _outer_wire, _place, _s,
 from .sketch import Sketch  # sketches
 
 LIMITS = ("Exact OpenCASCADE B-rep surfaces. Knit uses the sewing tolerance you give: gaps larger than it stay open and are reported; a knitted solid is checked for closure and a positive volume only. "
-          "Boundary surfaces are filled with a G0 (edge-touching) fit, not a guaranteed-smooth patch. Trim and extend work on the surface body, not on neighbours it was knitted to. "
-          "Extend works on untrimmed rectangular patches only. Thicken uses the kernel's offset: very thick walls or tight curvature can fail and then report an error.")  # honest limits
+          "Boundary surfaces: the four-curve style is a classic bilinear Coons patch built exactly from the curves (rational curves such as arcs are first approximated within 1e-8 mm); the fit style is G0 by default, or G1 (tangent to a chosen neighbour body along the shared edges, measured by tangent_angle, about 0.0007 degrees on a sphere cap in the tests). G2 is not offered: the kernel's filling tool refuses it for edge and face constraints. A G1 fill whose neighbour meets a flat boundary at more than 87 degrees is refused (the kernel crashes at 90). "
+          "Trim and extend work on the surface body, not on neighbours it was knitted to. Extend also works on trimmed faces: the kernel extends the underlying surface and the trimmed edges move outwards by the length. "
+          "Thicken uses the kernel's offset: very thick walls or tight curvature can fail and then report an error.")  # honest limits
 SURFACE_KINDS = ("surf_extrude", "surf_revolve", "surf_sweep", "surf_loft", "surf_ruled", "surf_planar", "surf_boundary", "surf_offset", "surf_knit", "surf_trim", "surf_extend", "surf_fill", "surf_delete", "surf_thicken")  # feature kinds
 SOLID = "(solid)"  # source name meaning the part's solid body
 ALL = "(all)"  # source name meaning every surface body
@@ -227,20 +228,108 @@ def _edges_of(shapes: list) -> list:  # every distinct edge of the wires
     return out  # edges
 
 
-def boundary_surface(wires: list, style: str = "fill"):  # surface bounded by closed outlines. 'fill' fits a G0 patch to every edge (any number of edges); 'coons' blends four boundary curves with a Coons patch
+CONTINUITIES = ("G0", "G1")  # how a boundary fill meets its neighbours (G2 is refused by the kernel's filling tool, see LIMITS)
+LAST_FILL: dict = {}  # what the last boundary fill matched: {'g1_edges': n, 'g0_edges': n, 'continuity': 'G1'}
+
+
+def _adjacent_face(edge, faces: list, tol: float = 1e-3):  # the face (of those given) that carries this edge: every sampled point of the edge lies on it within tol; None when no face does
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex  # point as shape
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape  # distance
+    from OCP.gp import gp_Pnt  # point
+    ad = BRepAdaptor_Curve(edge)  # edge curve
+    f, l = ad.FirstParameter(), ad.LastParameter()  # range
+    pts = [ad.Value(f + (l - f) * (i + 0.5) / 5) for i in range(5)]  # samples inside the edge
+    for face in faces:  # each candidate
+        ok = True  # assume on it
+        for q in pts:  # each sample
+            ds = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(q.X(), q.Y(), q.Z())).Vertex(), face)  # distance
+            if not ds.IsDone() or ds.Value() > tol:  # off the face
+                ok = False  # not this one
+                break  # next face
+        if ok:  # found
+            return face  # it
+    return None  # no neighbour here
+
+
+def _normal_at(face, pt):  # unit normal (as a tuple) of a face's surface at the point nearest to pt, and that distance
+    from OCP.BRep import BRep_Tool  # surface
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf  # projection
+    from OCP.GeomLProp import GeomLProp_SLProps  # normal
+    surf = _s(BRep_Tool, "Surface")(face)  # the surface as placed
+    pr = GeomAPI_ProjectPointOnSurf(pt, surf)  # nearest point
+    if pr.NbPoints() == 0:  # none
+        raise FeatureError("Cannot find the surface normal there")  # clear error
+    u, v = pr.LowerDistanceParameters()  # parameters
+    n = GeomLProp_SLProps(surf, u, v, 1, 1e-9).Normal()  # normal
+    return (n.X(), n.Y(), n.Z()), pr.LowerDistance()  # tuple and distance
+
+
+def tangent_angle(face_a, face_b, edge, samples: int = 24) -> float:  # largest angle in degrees between the surface normals of two faces along an edge they share, ignoring which side each normal points to (0 = tangent continuous G1; a G0 join shows its kink here)
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve
+    ad = BRepAdaptor_Curve(edge)  # edge curve
+    f, l = ad.FirstParameter(), ad.LastParameter()  # range
+    worst = 0.0  # result
+    for i in range(samples):  # each sample inside the edge
+        q = ad.Value(f + (l - f) * (i + 0.5) / samples)  # point
+        na, _ = _normal_at(face_a, q)  # first normal
+        nb, _ = _normal_at(face_b, q)  # second normal
+        c = abs(max(-1.0, min(1.0, sum(x * y for x, y in zip(na, nb)))))  # |cos|
+        worst = max(worst, math.degrees(math.acos(c)))  # angle
+    return worst  # degrees
+
+
+STEEP_DEG = 87.0  # a tangent fill is refused when the neighbour meets a flat boundary at more than this angle (the kernel's filling tool crashes at 90)
+
+
+def _check_steepness(wires: list, pairs: list) -> None:  # refuse a tangent fill whose neighbour meets the (flat) boundary plane at nearly a right angle: the filling tool cannot do it and can crash the process
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # planarity test
+    for w in wires:  # each outline
+        mk = BRepBuilderAPI_MakeFace(w, True)  # flat face when the outline is planar
+        if not mk.IsDone():  # not planar: no simple test
+            continue  # skip
+        flat = mk.Face()  # the flat face
+        for e, face in pairs:  # each edge with its neighbour
+            ad = BRepAdaptor_Curve(e)  # curve
+            f, l = ad.FirstParameter(), ad.LastParameter()  # range
+            for i in range(8):  # samples
+                q = ad.Value(f + (l - f) * (i + 0.5) / 8)  # point
+                n0, _ = _normal_at(flat, q)  # boundary plane normal
+                nb, _ = _normal_at(face, q)  # neighbour normal
+                ang = math.degrees(math.acos(abs(max(-1.0, min(1.0, sum(x * y for x, y in zip(n0, nb)))))))  # between the two tangent planes
+                if ang > STEEP_DEG:  # too steep
+                    raise FeatureError(f"A tangent (G1) fill is not possible here: the neighbouring surface meets the boundary plane at {ang:.1f} degrees, so the fill would have to leave the edge almost perpendicular to its plane (limit {STEEP_DEG:g} degrees). Use G0, or a boundary the surface does not cross at a right angle")  # clear error
+
+
+def boundary_surface(wires: list, style: str = "fill", continuity: str = "G0", neighbours: list | None = None):  # surface bounded by closed outlines. 'fill' fits a patch to every edge (any number of edges); 'coons' blends four boundary curves with a Coons patch. continuity G1 makes the fill tangent to the neighbouring faces (given in `neighbours`) along every edge they share
+    if continuity not in CONTINUITIES:  # unknown
+        raise FeatureError(f"Continuity must be G0 or G1 (G2 is not offered: the kernel's filling tool refuses it for edge and face constraints)")  # clear error
     if style == "coons":  # four curves
         return _coons(_edges_of(wires))  # patch
     from OCP.BRepFill import BRepFill_Filling  # filling
-    from OCP.GeomAbs import GeomAbs_C0  # continuity
-    fill = BRepFill_Filling(3, 15, 2, False, 1e-4, 1e-3, 1e-2, 0.1, 8, 9)  # default settings, G0 on the edges
+    from OCP.GeomAbs import GeomAbs_C0, GeomAbs_G1  # continuity
+    fill = BRepFill_Filling(3, 15, 2, False, 1e-4, 1e-3, 1e-2, 0.1, 8, 9)  # default settings
     edges = _edges_of(wires)  # boundary
     if not edges:  # none
         raise FeatureError("The boundary has no edges")  # clear error
-    for e in edges:  # each boundary edge
-        fill.Add(e, GeomAbs_C0)  # constrain
+    g1 = g0 = 0  # edges that got a tangent constraint, edges that did not
+    matched = [(e, _adjacent_face(e, neighbours)) for e in edges] if continuity == "G1" and neighbours else [(e, None) for e in edges]  # neighbouring face along each edge
+    _check_steepness(wires, [(e, f) for e, f in matched if f is not None])  # the kernel crashes on a right-angle tangent fill
+    for e, face in matched:  # each boundary edge
+        if face is not None:  # tangent to it
+            fill.Add(e, face, GeomAbs_G1, True)  # constrain position and tangent plane
+            g1 += 1  # counted
+        else:  # position only
+            fill.Add(e, GeomAbs_C0)  # constrain position
+            g0 += 1  # counted
+    if continuity == "G1" and g1 == 0:  # nothing to be tangent to
+        raise FeatureError("G1 needs a neighbouring face along the boundary: none of the boundary edges lies on the neighbour body. Choose the body the outline was taken from, or use G0")  # clear error
     fill.Build()  # run
     if not fill.IsDone():  # failed
         raise FeatureError("The boundary cannot be filled (the outline must be closed and the edges must meet)")  # clear error
+    LAST_FILL.clear()  # forget
+    LAST_FILL.update({"g1_edges": g1, "g0_edges": g0, "continuity": continuity, "g1_error": fill.G1Error() if g1 else 0.0})  # record
     return fill.Face()  # face
 
 
@@ -250,8 +339,6 @@ def _coons(edges: list):  # Coons patch from exactly four edges
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # face
     from OCP.Geom import Geom_TrimmedCurve  # trimming
     from OCP.GeomConvert import GeomConvert  # conversion
-    from OCP.GeomFill import GeomFill_CoonsStyle  # style
-    from OCP.GeomFill import GeomFill_BSplineCurves  # patch
     from OCP.TopAbs import TopAbs_REVERSED  # orientation
     if len(edges) != 4:  # needs four
         raise FeatureError(f"A Coons patch needs exactly four boundary edges (the outline has {len(edges)})")  # clear error
@@ -278,13 +365,91 @@ def _coons(edges: list):  # Coons patch from exactly four edges
                 break  # next
         else:  # stuck
             raise FeatureError("The four boundary edges do not join end to end")  # clear error
-    try:  # the kernel accepts the Coons style only for some curve sets
-        patch = GeomFill_BSplineCurves(ordered[0], ordered[1], ordered[2], ordered[3], GeomFill_CoonsStyle)  # patch
-    except Exception:  # fall back to the curved (bicubic) four-edge blend
-        from OCP.GeomFill import GeomFill_CurvedStyle  # style
-        patch = GeomFill_BSplineCurves(ordered[0], ordered[1], ordered[2], ordered[3], GeomFill_CurvedStyle)  # patch
-    face = BRepBuilderAPI_MakeFace(patch.Surface(), 1e-6).Face()  # face
+    from OCP.Geom import Geom_BSplineCurve  # copies
+    # head to tail: bottom P00->P10, right P10->P11, top P11->P01, left P01->P00. The blend wants all four running with u (bottom, top) and v (left, right).
+    bottom, right, top, left = (Geom_BSplineCurve(c) for c in ordered)  # private copies
+    top.Reverse()  # P01 -> P11
+    left.Reverse()  # P00 -> P01
+    surf = bilinear_coons_surface(bottom, right, top, left)  # exact bilinearly blended patch
+    face = BRepBuilderAPI_MakeFace(surf, 1e-6).Face()  # face
     return _check(face, "Coons patch")  # face
+
+
+def _unit_curve(c):  # a non-rational B-spline copy of a curve with its parameter range mapped to 0..1 (a rational curve such as an arc is approximated within 1e-8 mm)
+    from OCP.collections import Array1_double  # array
+    from OCP.GeomAbs import GeomAbs_C2  # continuity
+    from OCP.GeomConvert import GeomConvert_ApproxCurve  # approximation
+    if c.IsRational():  # blends of rational curves are not a B-spline: approximate it first
+        ap = GeomConvert_ApproxCurve(c, 1e-8, GeomAbs_C2, 200, 9)  # fit
+        if not ap.IsDone():  # failed
+            raise FeatureError("A boundary curve could not be converted for the Coons patch")  # clear error
+        c = ap.Curve()  # polynomial B-spline
+    k = c.Knots()  # knots
+    k0, k1 = k.Value(k.Lower()), k.Value(k.Upper())  # range
+    nk = Array1_double(k.Lower(), k.Upper())  # new knots
+    for i in range(k.Lower(), k.Upper() + 1):  # each
+        nk.SetValue(i, (k.Value(i) - k0) / (k1 - k0))  # mapped
+    c.SetKnots(nk)  # apply
+    return c  # curve
+
+
+def _make_compatible(c1, c2) -> None:  # give two B-spline curves the same degree and the same knots (exact: only poles are added)
+    from OCP.collections import Array1_double, Array1_int  # arrays
+    p = max(c1.Degree(), c2.Degree(), 1)  # common degree
+    for c in (c1, c2):  # raise
+        if c.Degree() < p:  # lower
+            c.IncreaseDegree(p)  # same curve
+    mult: dict[float, int] = {}  # knot -> largest multiplicity
+    for c in (c1, c2):  # gather
+        ks, ms = c.Knots(), c.Multiplicities()  # data
+        for i in range(ks.Lower(), ks.Upper() + 1):  # each knot
+            key = round(ks.Value(i), 12)  # key
+            mult[key] = max(mult.get(key, 0), ms.Value(i))  # keep the larger
+    keys = sorted(mult)  # increasing
+    ka, ma = Array1_double(1, len(keys)), Array1_int(1, len(keys))  # arrays
+    for i, kv in enumerate(keys, start=1):  # fill
+        ka.SetValue(i, kv)  # knot
+        ma.SetValue(i, mult[kv])  # multiplicity
+    for c in (c1, c2):  # insert what is missing (Add = False: raise multiplicities to the targets)
+        c.InsertKnots(ka, ma, 1e-10, False)  # same curve, more poles
+
+
+def _greville(c) -> list[float]:  # Greville abscissae: the parameter at which each pole of a curve has most influence; a linear function of the parameter has exactly these values as its pole coefficients
+    seq, p = c.KnotSequence(), c.Degree()  # knot sequence
+    lo = seq.Lower()  # first index
+    return [sum(seq.Value(lo + j + m) for m in range(1, p + 1)) / p if p else seq.Value(lo + j) for j in range(c.NbPoles())]  # abscissae
+
+
+def bilinear_coons_surface(bottom, right, top, left):  # classic bilinearly blended Coons patch S(u,v) = (1-v) bottom(u) + v top(u) + (1-u) left(v) + u right(v) - bilinear corner term, as an exact B-spline surface. All four curves run with the parameter (bottom and top along u from v = 0 to 1, left and right along v) and have the parameter range 0..1 after this call
+    from OCP.collections import Array2_gp_Pnt  # poles
+    from OCP.Geom import Geom_BSplineSurface  # surface
+    from OCP.gp import gp_Pnt  # point
+    cu = [_unit_curve(bottom), _unit_curve(top)]  # u curves
+    cv = [_unit_curve(left), _unit_curve(right)]  # v curves
+    _make_compatible(cu[0], cu[1])  # same knots in u
+    _make_compatible(cv[0], cv[1])  # same knots in v
+    nu, nv = cu[0].NbPoles(), cv[0].NbPoles()  # pole counts
+    h, g = _greville(cu[0]), _greville(cv[0])  # linear functions in u and v as pole coefficients
+    pb = [cu[0].Pole(i + 1) for i in range(nu)]  # bottom poles
+    pt = [cu[1].Pole(i + 1) for i in range(nu)]  # top poles
+    pl = [cv[0].Pole(j + 1) for j in range(nv)]  # left poles
+    pr = [cv[1].Pole(j + 1) for j in range(nv)]  # right poles
+    c00, c10, c01, c11 = pb[0], pb[-1], pt[0], pt[-1]  # corners from the u curves
+    for corner, other in ((c00, pl[0]), (c10, pr[0]), (c01, pl[-1]), (c11, pr[-1])):  # the v curves must meet them
+        if corner.Distance(other) > 1e-4:  # gap
+            raise FeatureError(f"The four boundary curves do not meet at a corner (gap {corner.Distance(other):.3g} mm)")  # clear error
+    poles = Array2_gp_Pnt(1, nu, 1, nv)  # surface poles
+    for i in range(nu):  # each column
+        for j in range(nv):  # each row
+            xyz = []  # coordinates
+            for k in range(3):  # x, y, z
+                co = lambda q: (q.X(), q.Y(), q.Z())[k]  # coordinate
+                a = (1 - g[j]) * co(pb[i]) + g[j] * co(pt[i])  # ruled between bottom and top
+                b = (1 - h[i]) * co(pl[j]) + h[i] * co(pr[j])  # ruled between left and right
+                tt = (1 - h[i]) * (1 - g[j]) * co(c00) + h[i] * (1 - g[j]) * co(c10) + h[i] * g[j] * co(c11) + (1 - h[i]) * g[j] * co(c01)  # bilinear through the corners
+                xyz.append(a + b - tt)  # Coons
+            poles.SetValue(i + 1, j + 1, gp_Pnt(*xyz))  # pole
+    return Geom_BSplineSurface(poles, cu[0].Knots(), cv[0].Knots(), cu[0].Multiplicities(), cv[0].Multiplicities(), cu[0].Degree(), cv[0].Degree())  # surface
 
 
 def offset_surface(shape, distance: float, tol: float = 1e-4):  # parallel copy of a surface body at a distance along its normals (negative = against them)
@@ -428,6 +593,28 @@ def trim_by_surface(shape, tool, keep: str = "positive"):  # cut a surface body 
     return knit(kept, 1e-4)[0] if len(kept) > 1 else kept[0]  # one body
 
 
+def _extend_trimmed(face, base, length: float, side: str):  # extend a trimmed face by `length` mm on the given sides: the kernel extends the underlying surface and rebuilds the boundary (trimmed edges move outwards, the face keeps its trim shape elsewhere)
+    from OCP.BRepLib import BRepLib  # face extension
+    from OCP.BRepTools import BRepTools  # parameter range
+    from OCP.GeomLProp import GeomLProp_SLProps  # derivatives
+    from OCP.TopoDS import TopoDS_Face  # result type
+    u0, u1, v0, v1 = _s(BRepTools, "UVBounds")(face)  # range of the face
+    sl = GeomLProp_SLProps(base, 0.5 * (u0 + u1), 0.5 * (v0 + v1), 1, 1e-9)  # properties at the middle
+    step = {"u": length / max(sl.D1U().Magnitude(), 1e-12), "v": length / max(sl.D1V().Magnitude(), 1e-12)}  # parameter step for `length` mm along each direction
+    cur = face  # grows side by side
+    for key in (("u0", "u1", "v0", "v1") if side == "all" else (side,)):  # each side
+        out = TopoDS_Face()  # result
+        flags = (key == "u0", key == "u1", key == "v0", key == "v1")  # which side
+        try:  # the kernel may refuse
+            _s(BRepLib, "ExtendFace")(cur, step[key[0]], *flags, out)  # extend
+        except Exception as exc:  # refused
+            raise FeatureError(f"The trimmed surface cannot be extended on side {key} ({exc})") from None  # clear error
+        if out.IsNull() or area(out) <= area(cur) * (1 + 1e-9):  # nothing grew
+            raise FeatureError(f"The kernel did not extend this trimmed surface on side {key}")  # clear error
+        cur = out  # next side
+    return cur  # extended face
+
+
 def extend_surface(shape, length: float, side: str = "all"):  # lengthen a single untrimmed rectangular patch past its edges; side is u0, u1, v0, v1 or all
     from OCP.BRep import BRep_Tool  # surface
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # face
@@ -448,7 +635,7 @@ def extend_surface(shape, length: float, side: str = "all"):  # lengthen a singl
     u0, u1, v0, v1 = _s(BRepTools, "UVBounds")(face)  # parameter range
     base = _s(BRep_Tool, "Surface")(face)  # the surface as placed in space
     if abs(area(BRepBuilderAPI_MakeFace(Geom_RectangularTrimmedSurface(base, u0, u1, v0, v1), 1e-6).Face()) - area(face)) > 1e-3 * max(area(face), 1.0):  # the face is trimmed inside its patch
-        raise FeatureError("Extend works on untrimmed rectangular patches only; this surface has trimmed edges")  # clear error
+        return _extend_trimmed(face, base, length, side)  # trimmed face: extend the underlying surface and re-trim
     if base.DynamicType().Name() in ("Geom_BSplineSurface", "Geom_BezierSurface", "Geom_RectangularTrimmedSurface"):  # free-form: no natural continuation, ask the kernel
         bs = _s(GeomConvert, "SurfaceToBSplineSurface")(Geom_RectangularTrimmedSurface(base, u0, u1, v0, v1))  # as B-spline
         for key in (("u0", "u1", "v0", "v1") if side == "all" else (side,)):  # each side
@@ -484,30 +671,53 @@ def free_wires(shape) -> list:  # closed wires made of the free edges of a surfa
     return _unique(closed, TopAbs_WIRE, "Wire") if closed is not None and not closed.IsNull() else []  # wires
 
 
-def _fill_wire(wire, style: str = "auto"):  # a face closing a wire: flat when the wire is planar, else a G0 fit
+def _fill_wire(wire, style: str = "auto", continuity: str = "G0", neighbours: list | None = None):  # a face closing a wire: flat when the wire is planar (G0 only: a flat face cannot be tangent to curved neighbours), else a fitted patch
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # face
-    if style in ("auto", "planar"):  # try flat first
+    if style in ("auto", "planar") and not (continuity == "G1" and style == "auto"):  # try flat first
         mk = BRepBuilderAPI_MakeFace(wire, True)  # only a plane
         if mk.IsDone():  # planar wire
             return mk.Face()  # flat face
         if style == "planar":  # insisted
             raise FeatureError("The hole is not flat, so it cannot be filled with a planar face")  # clear error
-    return boundary_surface([wire], "fill")  # curved fit
+    return boundary_surface([wire], "fill", continuity, neighbours)  # curved fit
 
 
-def fill_holes(shape, style: str = "auto", tolerance: float = 0.01):  # close every hole (free boundary loop) of a surface body and knit the patches in
+def fill_holes(shape, style: str = "auto", tolerance: float = 0.01, continuity: str = "G0"):  # close every hole (free boundary loop) of a surface body and knit the patches in; with continuity G1 each patch is tangent to the faces of the body along the hole
     wires = free_wires(shape)  # holes
     if not wires:  # none
         raise FeatureError("The surface has no closed hole to fill")  # clear error
-    patches = [_fill_wire(w, style) for w in wires]  # one per hole
+    patches = [_fill_wire(w, style, continuity, _faces(shape)) for w in wires]  # one per hole
     return knit([shape] + patches, tolerance)[0]  # joined
 
 
-def pick_faces(shape, spec: str) -> list[int]:  # 0-based face indices from a rule ('top', 'bottom', 'largest', 'smallest') or a list of 1-based numbers like '1,3'
+def picked_faces_of(descs, body_name: str) -> list[dict]:  # the stored click descriptors that belong to one body (descriptors without a body name belong to the solid)
+    return [d for d in (descs or []) if d.get("body", SOLID) == body_name]  # those
+
+
+def faces_from_picks(state: SurfaceState, solid, descs, source: str, what: str):  # the clicked faces (stored descriptors with their body) as one trimming tool, matched again in the rebuilt bodies
+    from .picking import Topology  # numbering and matching
+    if not descs:  # nothing clicked
+        raise FeatureError(f"{what}: no faces are picked. Click the faces to trim with in the 3D view first")  # clear error
+    faces = []  # tool faces
+    for d in descs:  # each click
+        body_name = d.get("body", SOLID)  # which body it was on
+        if body_name == source:  # a body cannot trim itself
+            raise FeatureError(f"{what}: a picked face belongs to the body being trimmed ('{source}'); pick faces of another body")  # clear error
+        topo = Topology(_source(state, solid, body_name, what))  # that body now
+        faces.append(topo.face_shapes[topo.resolve(d)])  # the face
+    return _compound(faces)  # one tool
+
+
+def pick_faces(shape, spec: str, picked=None, body_name: str = SOLID) -> list[int]:  # 0-based face indices from clicked faces ('picked'), a rule ('top', 'bottom', 'largest', 'smallest') or a list of 1-based numbers like '1,3'
     from .picking import Topology  # numbering
     topo = Topology(shape)  # faces in order
     n = len(topo.faces)  # count
     spec = str(spec).strip().lower()  # clean
+    if spec == "picked":  # faces clicked in the 3D view, matched again by position, type and size
+        mine = picked_faces_of(picked, body_name)  # clicks on this body
+        if not mine:  # none
+            raise FeatureError(f"No clicked faces belong to '{body_name}'. Click faces of that body in the 3D view first")  # clear error
+        return topo.resolve_all(mine, "face")  # indices
     if spec in ("top", "bottom"):  # by height
         z = [f.centre[2] for f in topo.faces]  # heights
         return [z.index(max(z) if spec == "top" else min(z))]  # one
@@ -523,7 +733,7 @@ def pick_faces(shape, spec: str) -> list[int]:  # 0-based face indices from a ru
     return idx  # indices
 
 
-def delete_faces(shape, idx: list[int], fill: bool = False, tolerance: float = 0.01):  # remove faces from a body; with fill the hole is closed again with a flat or fitted patch (a solid comes back as a solid)
+def delete_faces(shape, idx: list[int], fill: bool = False, tolerance: float = 0.01, continuity: str = "G0"):  # remove faces from a body; with fill the hole is closed again with a flat or fitted patch (a solid comes back as a solid)
     from OCP.TopAbs import TopAbs_SOLID  # type
     from .picking import Topology  # numbering
     topo = Topology(shape)  # faces in order
@@ -533,7 +743,7 @@ def delete_faces(shape, idx: list[int], fill: bool = False, tolerance: float = 0
     was_solid = bool(_unique(shape, TopAbs_SOLID, "Solid"))  # input was a solid
     body = knit(keep, tolerance)[0]  # joined remainder
     if fill:  # close the holes
-        body = fill_holes(body, "auto", tolerance)  # patch them
+        body = fill_holes(body, "auto", tolerance, continuity)  # patch them
         if was_solid:  # back to a solid when closed
             try:  # may stay open
                 body = knit([body], tolerance, make_solid=True)[0]  # solid
@@ -635,7 +845,16 @@ def apply(ft, shape, tools: dict):  # apply one surface feature; returns the par
             wires = sketch_wires(sk, z0, closed_only=not p.get("sketch_b_name") or p.get("sketch_b_name") == "(none)")  # outline
             if p.get("sketch_b") and p.get("sketch_b_name") not in ("", "(none)", None):  # a second set of boundary curves
                 wires += sketch_wires(Sketch.from_dict(p["sketch_b"]), _z(p, "zb"))  # more
-            body = _place(boundary_surface(wires, p.get("style", "fill")), sk)  # surface
+            nb_name = p.get("neighbour", "(none)")  # body to be tangent to
+            cont = p.get("continuity", "G0")  # G0 or G1
+            if cont != "G0" and nb_name not in ("", "(none)", None):  # tangent fill: work in world coordinates, because the neighbour is there
+                nb = _faces(_source(state, shape, nb_name, name))  # its faces
+                body = boundary_surface([_place(w, sk) for w in wires], p.get("style", "fill"), cont, nb)  # fitted to the neighbour
+                REPORTS[name] = {"text": f"{name}: area {area(body):.4g} mm², {LAST_FILL.get('continuity', cont)} fill, {LAST_FILL.get('g1_edges', 0)} edge(s) tangent to '{nb_name}', {LAST_FILL.get('g0_edges', 0)} position only."}  # info
+            else:  # position only
+                if cont != "G0":  # asked for tangent but named no body
+                    raise FeatureError(f"{name}: G1 needs the body to be tangent to (Match tangent to)")  # clear error
+                body = _place(boundary_surface(wires, p.get("style", "fill")), sk)  # surface
     elif kind == "surf_offset":  # parallel copy
         body = offset_surface(_source(state, shape, p["source"], name), float(p["distance"]))  # offset
     elif kind == "surf_knit":  # sew bodies together
@@ -659,16 +878,19 @@ def apply(ft, shape, tools: dict):  # apply one surface feature; returns the par
             n = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[axis]  # normal
             at = float(p.get("at", 0.0))  # position
             body = trim_by_plane(src, tuple(a * at for a in n), n, "positive" if p.get("keep", "above") in ("above", "positive") else "negative")  # trimmed
+        elif by == "picked":  # faces clicked in the 3D view are the cutter
+            tool = faces_from_picks(state, shape, p.get("picked"), p["source"], name)  # clicked faces as one tool
+            body = trim_by_surface(src, tool, {"above": "positive", "below": "negative"}.get(p.get("keep", "above"), p.get("keep", "above")))  # trimmed
         else:  # by another body
             tool = _source(state, shape, p["tool"], name)  # cutter
             body = trim_by_surface(src, tool, {"above": "positive", "below": "negative"}.get(p.get("keep", "above"), p.get("keep", "above")))  # trimmed
     elif kind == "surf_extend":  # longer patch
         body = extend_surface(_source(state, shape, p["source"], name), float(p["length"]), p.get("side", "all"))  # extended
     elif kind == "surf_fill":  # close holes
-        body = fill_holes(_source(state, shape, p["source"], name), p.get("style", "auto"), float(p.get("tolerance", 0.01)))  # filled
+        body = fill_holes(_source(state, shape, p["source"], name), p.get("style", "auto"), float(p.get("tolerance", 0.01)), p.get("continuity", "G0"))  # filled
     elif kind == "surf_delete":  # remove faces
         src = _source(state, shape, p["source"], name)  # body
-        out = delete_faces(src, pick_faces(src, p.get("faces", "1")), p.get("fill", "yes") == "yes")  # result
+        out = delete_faces(src, pick_faces(src, "picked" if p.get("faces_from") == "picked" else p.get("faces", "1"), p.get("picked"), p["source"]), p.get("fill", "yes") == "yes", 0.01, p.get("continuity", "G0"))  # result
         if p["source"] == SOLID:  # the solid itself
             from OCP.TopAbs import TopAbs_SOLID  # type
             if _unique(out, TopAbs_SOLID, "Solid"):  # still a solid
