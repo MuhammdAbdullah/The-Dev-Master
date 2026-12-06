@@ -19,6 +19,7 @@ from ..engines import features as ftr  # feature-based solid modelling (OpenCASC
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
 from .cad_appearance import AppearanceMixin  # colours per part and component
+from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -38,9 +39,10 @@ RIBBON = {  # command tabs in the familiar order
                  ("Rib", "rib", "feat_rib", ""), ("Draft", "draft", "feat_draft", ""), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
                  ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", ""), ("Appearance", "appearance", "appearance_tool", "")],  # working tools
     "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
+               ("Arc", "arc", "tool_arc", ""), ("3-point arc", "arc", "tool_arc3", ""), ("Spline", "spline", "tool_spline", ""),  # arcs and fit-point spline
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
-               ("Relations", "constraint", None, "Horizontal, vertical, coincident, equal, tangent"), ("Arc", "arc", None, ""), ("Spline", "spline", None, ""),  # planned drawing tools
-               ("Trim", "trim", None, ""), ("Offset", "offset", None, ""), ("Mirror entities", "mirror", None, "")],  # planned editing tools
+               ("Relations", "constraint", "tool_relation", ""),  # horizontal, vertical, coincident, equal, parallel, perpendicular, tangent, fixed
+               ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", "")],  # editing tools
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "clearance_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
@@ -57,7 +59,7 @@ RIBBON = {  # command tabs in the familiar order
 }  # end of ribbon
 
 # Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
-RIBBON_GROUPS = {"Features": (4, 7, 11, 15), "Sketch": (4, 6, 9), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15), "Sketch": (7, 9, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
 
 RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
                 " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed
@@ -65,7 +67,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(SketchToolsMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -94,6 +96,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.sketch_view = SketchView()  # 2D sketch canvas
         self.sketch_view.changed.connect(self._sketch_changed)  # keep tree and file up to date
         self.sketch_view.selection_changed.connect(self._sketch_selected)  # fill the dimension field
+        self.sketch_view.message.connect(self._sketch_message)  # hints and errors from the sketch tools
         self.view_stack = QStackedWidget()  # 3D view or sketch
         self.view_stack.addWidget(self.view)  # page 0: 3D
         self.view_stack.addWidget(self.sketch_view)  # page 1: sketch
@@ -512,7 +515,8 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         if not ent:  # nothing
             self.ctx.report("Warning", "Select a sketch entity first", "cad")  # explain
             return  # stop
-        self.sketch_view.sketch.set_size(ent, self.dim_value.value(), self.dim_which.currentText())  # resize
+        if not self.apply_driving_dimension(ent, self.dim_value.value()):  # lines, circles and arcs become driving dimensions
+            self.sketch_view.sketch.set_size(ent, self.dim_value.value(), self.dim_which.currentText())  # rectangles are resized directly
         self.sketch_view.update()  # repaint
         self._sketch_changed()  # save and refresh
         self._sketch_selected()  # new label
@@ -523,7 +527,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
             self.sel_label.setText("Nothing selected.")  # say so
             return  # done
         self.sel_label.setText(ent.label())  # describe it
-        size = ent.length() if ent.kind == "line" else abs(ent.c) if ent.kind == "rect" else 2 * ent.c  # current size
+        size = ent.length() if ent.kind == "line" else abs(ent.c) if ent.kind in ("rect", "arc") else 2 * ent.c if ent.kind == "circle" else 0.0  # current size (arc: radius)
         self.dim_value.setValue(size)  # ready to edit
 
     def _sketch_changed(self) -> None:  # an entity was added, removed or resized
