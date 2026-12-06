@@ -200,6 +200,17 @@ def _sketch_of(p: dict) -> Sketch:  # sketch stored inside a feature
     return Sketch.from_dict(p["sketch"])  # rebuild
 
 
+def _place(tool, sketch: Sketch):  # move a tool built in sketch coordinates (z = along the normal) onto the sketch's plane
+    plane = sketch.placement()  # frame
+    if plane.is_top():  # world XY: nothing to do
+        return tool  # same
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    t = gp_Trsf()  # transform
+    t.SetTransformation(gp_Ax3(gp_Pnt(*plane.origin), gp_Dir(*plane.normal), gp_Dir(*plane.x)))  # world -> sketch frame
+    return BRepBuilderAPI_Transform(tool, t.Inverted(), True).Shape()  # sketch frame -> world
+
+
 # ---- tools: the solid each feature adds or removes ----------------------------------
 def _tool_extrude(p: dict):  # solid swept from the sketch
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
@@ -463,7 +474,8 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
 def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     p, kind = ft.p, ft.kind  # shorthand
     if kind in ("extrude", "revolve", "loft", "sweep", "rib"):  # add or remove material from sketches
-        tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid
+        tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid, in sketch coordinates
+        tool = _place(tool, _sketch_of(p))  # on the sketch's plane
         mode = p.get("mode", "add")  # add or cut
         if shape is None:  # first feature must add
             if mode != "add":  # nothing to cut from

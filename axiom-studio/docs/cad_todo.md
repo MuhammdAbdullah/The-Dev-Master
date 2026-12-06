@@ -13,13 +13,13 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## Part modelling
 
 - [~] **Parametric part from dimensions**: The RB-1 chassis with its parameters, plus a feature-history part built from sketches (saved in cad/part.json). Double-click a feature to edit its numbers; features follow their sketch; right-click to suppress, roll back or delete.
-- [~] **Extrude and extruded cut from your own sketch**: Exact OpenCASCADE solids: extrude and extruded cut merge with the part, circles are true circles. Sketches are on the Top plane (start height is adjustable); no mid-plane or two-direction extrude, no draft.
+- [~] **Extrude and extruded cut from your own sketch**: Exact OpenCASCADE solids: extrude and extruded cut merge with the part, circles are true circles. Sketches can be on any plane (start height is measured along the plane normal); no mid-plane or two-direction extrude, no draft.
 - [~] **Fillet and chamfer**: Any part: edges chosen by rule (vertical, top, bottom, top outline, bottom outline, all, horizontal) or clicked in the 3D view (Ctrl+click for several, choose picked in the dialog). Picks are stored as descriptors and matched again after a rebuild; a pick that moved a lot or became ambiguous gives an error, not a wrong edge. Also the chassis corner fillet and hole chamfer.
 - [~] **Hole tool (tapped, counterbore, countersink)**: Holes at any x, y on the top face or on a clicked flat face (x, y measured on that face from the world origin projected onto it): plain, blind, counterbore, countersink, plus the chassis board holes. Tapped (threaded) holes are planned; the position is typed, not clicked.
 - [~] **Linear and circular patterns, mirror**: Repeat an extrude, cut, revolve or hole: linear (x, y, z spacing), circular (about a vertical axis) and mirror (x, y or z plane). Patterns of faces and bodies are planned.
 - [~] **Revolve, sweep, loft**: Revolve and revolved cut (any angle, about the sketch x or y axis), loft between the first outline of two sketches (smooth or straight), sweep of a profile along a plan-view path of connected lines (rounded corners). No guide curves, no 3D paths, no cut versions of sweep and loft.
 - [~] **Shell, rib, draft**: Shell (open top, bottom or any clicked faces; it must come before pockets and blind holes, a kernel limit the message explains), rib (thin walls on sketch lines, standing from a chosen height) and draft (tilts all vertical flat walls from the bottom). Draft of chosen faces, parting-line drafts and curved ribs are planned.
-- [ ] **Reference planes, axes and points**: Default planes and origin are listed in the tree but cannot be picked yet.
+- [~] **Reference planes, axes and points**: Planes offset from a plane, at an angle to a plane, through three points, or on a face of the part chosen by rule (top, bottom, front, back, left, right); axes through two points or normal to a plane; points by x, y, z or on a plane. Sketches (and so extrude, cut, revolve, loft, rib) sit on Front, Top, Right or any of these planes and are checked against hand-calculated volumes. Planes from faces and three points are fixed, they do not follow later edits; axes and points are drawn but no feature uses them as input yet; sweep and holes ignore the plane; a plane cannot be made by clicking a face in the 3D view yet.
 - [x] **Materials and mass properties**: Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.
 - [~] **Equations and global variables**: Chassis parameters act as variables; no equations between them yet.
 - [~] **Configurations (variants of one part)**: Named variants that override top-level feature numbers (depth, diameter, size, ...) and suppress states; switch the active one and the part rebuilds (checked by volume of each variant). Saved in cad/configurations.json. Sketch dimensions, assembly components and drawings do not follow configurations yet; no design tables.
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 42 partly, 8 planned.
+Totals: 17 work, 43 partly, 7 planned.
