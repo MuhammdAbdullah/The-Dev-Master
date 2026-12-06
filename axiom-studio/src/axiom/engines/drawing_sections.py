@@ -100,23 +100,26 @@ def _area(face) -> float:
 
 
 def _rotate(shape, px: float, py: float, degrees: float):  # copy turned about the vertical axis through (px, py)
+    return _rotate_about(shape, (px, py, 0.0), "z", degrees)
+
+
+def _rotate_about(shape, point: tuple, axis: str, degrees: float):  # copy turned (right-hand rule) about the line through `point` along the x, y or z axis
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
     t = gp_Trsf()
-    t.SetRotation(gp_Ax1(gp_Pnt(px, py, 0), gp_Dir(0, 0, 1)), math.radians(degrees))
+    t.SetRotation(gp_Ax1(gp_Pnt(*point), gp_Dir(*[1.0 if k == axis else 0.0 for k in "xyz"])), math.radians(degrees))
     return BRepBuilderAPI_Transform(shape, t, True).Shape()
 
 
-def _u_to_world(axis: str, lo: float, hi: float) -> tuple[int, float, float]:  # screen u range -> (world axis index, world low, world high)
-    if axis == "z":
-        return 0, lo, hi  # u = x
-    if axis == "y":
-        return 0, -hi, -lo  # u = -x
-    return 1, lo, hi  # axis x: u = y
+def _range_to_world(axis: str, which: str, lo: float, hi: float) -> tuple[int, float, float]:  # a screen range (u or v) of a section view -> (world axis index, world low, world high)
+    normal, xdir = dvw.AXES[axis]
+    vec = xdir if which == "u" else _cross(normal, xdir)
+    idx = max(range(3), key=lambda i: abs(vec[i]))
+    return (idx, lo, hi) if vec[idx] > 0 else (idx, -hi, -lo)
 
 
 # ---- strip sections ------------------------------------------------------------------------------
-def strip_section(shape, axis: str, strips: list[dict], name: str = "") -> dvw.ViewData:  # a section view assembled from strips along the screen's u direction. Each strip: {"u": (lo, hi) (None = unbounded), "mode": "cut" (default) or "exterior", "at": plane position, "rotate": (px, py, degrees) or None}
+def strip_section(shape, axis: str, strips: list[dict], name: str = "") -> dvw.ViewData:  # a section view assembled from strips along the screen's u or v direction. Each strip: {"u": (lo, hi) or "v": (lo, hi) (None = unbounded), "mode": "cut" (default) or "exterior", "at": plane position, "rotate": (px, py, degrees) about the vertical axis, or ((x, y, z), "x"|"y"|"z", degrees) about any axis, or None}
     if axis not in dvw.AXES:
         raise FeatureError("Section plane must be x, y or z")
     normal, xdir = dvw.AXES[axis]
@@ -125,19 +128,22 @@ def strip_section(shape, axis: str, strips: list[dict], name: str = "") -> dvw.V
     out = dvw.ViewData(name or f"Section {axis}")
     area = 0.0
     for st in strips:
-        lo, hi = st.get("u") or (-BIG, BIG)
+        which = "v" if st.get("v") is not None else "u"
+        lo, hi = st.get(which) or (-BIG, BIG)
         lo = -BIG if lo is None else lo
         hi = BIG if hi is None else hi
-        src = _rotate(shape, *st["rotate"]) if st.get("rotate") else shape  # aligned: turn the inclined part into the plane
+        clo, chi = ((lo, -BIG), (hi, BIG)) if which == "u" else ((-BIG, lo), (BIG, hi))  # clip rectangle of the strip
+        rot = st.get("rotate")
+        src = (_rotate(shape, *rot) if len(rot) == 3 and not isinstance(rot[0], (tuple, list)) else _rotate_about(shape, *rot)) if rot else shape  # aligned: turn the inclined part into the plane
         if st.get("mode", "cut") == "exterior":  # outside view of the whole part
             vis, _h = lines_for(src, normal, xdir)
             for poly in vis:
-                out.visible.extend(clip_rect(poly, (lo, -BIG), (hi, BIG)))
+                out.visible.extend(clip_rect(poly, clo, chi))
             continue
         vd = dvw.section_view(src, axis, float(st["at"]))
         for poly in vd.visible:
-            out.visible.extend(clip_rect(poly, (lo, -BIG), (hi, BIG)))
-        wi, wlo, whi = _u_to_world(axis, max(lo, -1e6), min(hi, 1e6))  # slab of the cut face to keep
+            out.visible.extend(clip_rect(poly, clo, chi))
+        wi, wlo, whi = _range_to_world(axis, which, max(lo, -1e6), min(hi, 1e6))  # slab of the cut face to keep
         blo, bhi = [-1e4] * 3, [1e4] * 3
         blo[wi], bhi[wi] = wlo, whi
         face = _common(dvw._cut_face(src, axis, float(st["at"])), _box_solid(tuple(blo), tuple(bhi)))
@@ -163,10 +169,27 @@ def half_section(shape, axis: str, at: float, mid: float, side: str = "left", na
     return strip_section(shape, axis, [dict(cut, at=at), dict(ext, mode="exterior")], name or f"Half section {axis}")
 
 
-def aligned_section(shape, axis: str, at: float, pivot: tuple, angle: float, mid: float, name: str = "") -> dvw.ViewData:  # the plane bends at the pivot (world x, y); the part beyond `mid` (screen u) lies in a plane turned by `angle` degrees about the vertical axis, and is rotated back into the main plane
-    if axis not in ("x", "y"):
-        raise FeatureError("An aligned section needs a plane that contains the vertical axis (x or y)")
-    return strip_section(shape, axis, [{"u": (None, mid), "at": at}, {"u": (mid, None), "at": at, "rotate": (pivot[0], pivot[1], -angle)}], name or f"Aligned section {axis}")
+def aligned_section(shape, axis: str, at: float, pivot: tuple, angle: float, mid: float, name: str = "", rot_axis: str = "z") -> dvw.ViewData:  # the plane bends along an axis line; the part beyond `mid` lies in a plane turned by `angle` degrees about that line and is rotated back into the main plane. rot_axis is the x, y or z direction of the bend line and pivot a point on it ((x, y) for the vertical axis as before, or (x, y, z)); the line must lie in the cutting plane. `mid` is the bend position on the screen: u when the line runs along the screen's v direction, v when it runs along u
+    if axis not in dvw.AXES or rot_axis not in dvw.AXES:
+        raise FeatureError("Section plane and rotation axis must be x, y or z")
+    if axis == rot_axis:
+        raise FeatureError("The bend line must lie in the cutting plane, so it cannot run along the plane's normal")
+    if len(pivot) == 2:
+        if rot_axis != "z":
+            raise FeatureError("A pivot of two numbers is for a vertical bend line; give x, y, z for the others")
+        pt = (float(pivot[0]), float(pivot[1]), 0.0)
+        if axis == "z":
+            raise FeatureError("An aligned section on a horizontal plane needs a pivot with x, y, z")
+    else:
+        pt = tuple(float(c) for c in pivot)
+        if abs(pt["xyz".index(axis)] - at) > 1e-6:
+            raise FeatureError("The pivot must lie in the cutting plane")
+    normal, xdir = dvw.AXES[axis]
+    ydir = _cross(normal, xdir)
+    r = [1.0 if k == rot_axis else 0.0 for k in "xyz"]
+    along_v = abs(sum(a * b for a, b in zip(r, ydir))) > 0.5  # the bend line runs along screen v, so the strips are cut along u
+    key = "u" if along_v else "v"
+    return strip_section(shape, axis, [{key: (None, mid), "at": at}, {key: (mid, None), "at": at, "rotate": (pt, rot_axis, -angle)}], name or f"Aligned section {axis}")
 
 
 # ---- broken-out section --------------------------------------------------------------------------------
@@ -204,7 +227,52 @@ def broken_out(shape, normal, xdir, region: tuple, depth: float, base: dvw.ViewD
 
 
 # ---- break view ---------------------------------------------------------------------------------------
-def break_view(src: dvw.ViewData, axis: str, a: float, b: float, gap: float = 4.0) -> tuple[dvw.ViewData, "callable"]:  # remove the band a..b of the view along u or v and close it up to `gap`; returns the new view and the coordinate map old -> new (None inside the band)
+def loops_area(loops: list) -> float:  # area inside outline segments by the even-odd rule (exact for the polylines): trapezoids between the vertical lines through every vertex
+    segs = [(p, q) for poly in loops for p, q in zip(poly, poly[1:]) if abs(p[0] - q[0]) > 1e-12]
+    xs = sorted({round(c, 9) for poly in loops for p in poly for c in (p[0],)})
+    area = 0.0
+    for x0, x1 in zip(xs, xs[1:]):
+        if x1 - x0 < 1e-9:
+            continue
+        xm = (x0 + x1) / 2
+        ys0, ys1 = [], []
+        for (p, q) in segs:
+            if min(p[0], q[0]) <= xm <= max(p[0], q[0]):
+                f0, f1 = (x0 - p[0]) / (q[0] - p[0]), (x1 - p[0]) / (q[0] - p[0])
+                ys0.append((p[1] + (q[1] - p[1]) * (xm - p[0]) / (q[0] - p[0]), p[1] + (q[1] - p[1]) * f0, p[1] + (q[1] - p[1]) * f1))
+        ys0.sort()
+        for a_, b_ in zip(ys0[0::2], ys0[1::2]):
+            area += ((b_[1] - a_[1]) + (b_[2] - a_[2])) / 2 * (x1 - x0)
+    return area
+
+
+def _break_loops(loops: list, k: int, a: float, b: float, gap: float) -> list:  # outline segments of a cut face with the band a..b removed: the pieces on either side are kept (the far side moved up to the gap) and each cut edge is closed along the break line, so the hatch still has closed outlines
+    def cross_at(c: float) -> list[float]:  # other-coordinate values where the outline meets the line coordinate = c (half-open, so vertices count once), sorted
+        out = []
+        for poly in loops:
+            for p, q in zip(poly, poly[1:]):
+                lo, hi = (p[k], q[k]) if p[k] <= q[k] else (q[k], p[k])
+                if hi - lo < 1e-12 or not lo <= c < hi:
+                    continue
+                out.append(p[1 - k] + (q[1 - k] - p[1 - k]) * (c - p[k]) / (q[k] - p[k]))
+        return sorted(out)
+    lo_box = (-BIG, -BIG), ((a, BIG) if k == 0 else (BIG, a))
+    hi_box = ((b, -BIG), (BIG, BIG)) if k == 0 else ((-BIG, b), (BIG, BIG))
+    shift = (-(b - a) + gap, 0.0) if k == 0 else (0.0, -(b - a) + gap)
+    out = []
+    for poly in loops:
+        out.extend(clip_rect(poly, *lo_box))
+        for run in clip_rect(poly, *hi_box):
+            out.append([(p[0] + shift[0], p[1] + shift[1]) for p in run])
+    for c, shifted in ((a, False), (b, True)):  # closing edges on the break lines
+        cs = cross_at(c - 1e-9 if not shifted else c + 1e-9)
+        pos = a if not shifted else a + gap
+        for s0, s1 in zip(cs[0::2], cs[1::2]):
+            out.append([(pos, s0), (pos, s1)] if k == 0 else [(s0, pos), (s1, pos)])
+    return out
+
+
+def break_view(src: dvw.ViewData, axis: str, a: float, b: float, gap: float = 4.0) -> tuple[dvw.ViewData, "callable"]:  # remove the band a..b of the view along u or v and close it up to `gap`; returns the new view and the coordinate map old -> new (None inside the band). Section views break too: the cut face is cut at both ends of the band, closed along the break lines and its area follows
     if b <= a:
         raise FeatureError("A break needs a start smaller than its end")
     if axis not in ("u", "v"):
@@ -219,14 +287,15 @@ def break_view(src: dvw.ViewData, axis: str, a: float, b: float, gap: float = 4.
     def apply(polys: list) -> list:
         out = []
         for poly in polys:
-            big = (BIG, BIG)
             lo_run = clip_rect(poly, (-BIG, -BIG), (a, BIG) if k == 0 else (BIG, a))
             hi_run = clip_rect(poly, (b, -BIG) if k == 0 else (-BIG, b), (BIG, BIG))
             out.extend(lo_run)
             for run in hi_run:
                 out.append([((p[0] - (b - a) + gap, p[1]) if k == 0 else (p[0], p[1] - (b - a) + gap)) for p in run])
         return out
-    res = dvw.ViewData(src.name, apply(src.visible), apply(src.hidden), [], [], 0.0)
+    loops = _break_loops(src.loops, k, a, b, gap) if src.loops else []
+    regions = [dict(r, loops=_break_loops(r["loops"], k, a, b, gap)) for r in src.regions]
+    res = dvw.ViewData(src.name, apply(src.visible), apply(src.hidden), loops, [], loops_area(loops) if loops else 0.0, [], regions)
     return res, f
 
 

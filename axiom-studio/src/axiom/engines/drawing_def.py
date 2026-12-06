@@ -133,7 +133,7 @@ def _section_data(shape, spec: dict, name: str) -> dvw.ViewData:
     if style == "half":
         return sec.half_section(shape, axis, float(spec["at"]), float(spec["mid"]), spec.get("side", "left"), name)
     if style == "aligned":
-        return sec.aligned_section(shape, axis, float(spec["at"]), tuple(spec["pivot"]), float(spec["angle"]), float(spec["mid"]), name)
+        return sec.aligned_section(shape, axis, float(spec["at"]), tuple(spec["pivot"]), float(spec["angle"]), float(spec["mid"]), name, spec.get("rot_axis", "z"))
     raise FeatureError("Section style must be plain, offset, half or aligned")
 
 
@@ -544,6 +544,9 @@ def _draw_cut_line(sheet: Sheet, p: dict, pieces: dict, layout: dict, feat, by_n
                 for lo, hi, a in strips:
                     ya, yb = max(lo, ys), min(hi, ye)
                     pts3 += [(a, ya), (a, yb)]
+        elif style == "aligned" and (spec.get("rot_axis", "z") != "z" or len(spec["pivot"]) != 2):  # bend line other than vertical: only the main plane is drawn, the bend is not
+            at = float(spec["at"])
+            pts3 = [(xs, at), (xe, at)] if axis == "y" else [(at, ys), (at, ye)]
         elif style == "aligned":
             px, py = spec["pivot"]
             at, ang = float(spec["at"]), float(spec["angle"])
