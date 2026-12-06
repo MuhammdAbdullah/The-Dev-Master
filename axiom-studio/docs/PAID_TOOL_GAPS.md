@@ -145,9 +145,9 @@ Axiom's factory scene already runs a PLC on the same clock and talks Modbus, OPC
 | Parts: items | Boxes, pallets, raw material, lids and bases, product assembly | own | Partial (boxes only) |
 | Parts: heavy load | Roller conveyors, curves, chain transfer, turntable, roller stop | own | Missing |
 | Parts: light load | Belt conveyors, curves, gates, incline, scale, sorters, pusher, stop blade, aligners | own | Partial (belt conveyor, pusher) |
-| Parts: sensors | Diffuse, retroreflective, capacitive, inductive, light array, RFID, vision, encoder | own | Partial (photo-eye style sensors) |
+| Parts: sensors | Diffuse, retroreflective, capacitive, inductive, light array, RFID, vision, encoder | own | Partial (photo-eye, inductive, capacitive, distance, vision, encoder, scale; no RFID or light array) |
 | Parts: operators | E-stop, push buttons, selector, potentiometer, display, switchboard | own; Touchscreen workspace | Partial (buttons) |
-| Parts: stations | Machining centre, elevator, pick and place, 2-axis gantry, stacker crane, palletizer, tank | own; MoveIt 2 for arms | Partial (2-link arm) |
+| Parts: stations | Machining centre, elevator, pick and place, 2-axis gantry, stacker crane, palletizer, tank | own; MoveIt 2 for arms | Partial (2-link arm, linear axis, stopper) |
 | Parts: warning | Stack light, siren, warning light | own | Partial (stack light) |
 | Physics | Rigid-body physics, friction, tipping, item collisions | Jolt (MIT), Bullet (zlib), Project Chrono (BSD-3) | Missing (Fidelity Low today) |
 | Process | Tank level and flow (analogue) | own ODE model; Hopsan (Apache-2.0) | Missing |
@@ -163,6 +163,44 @@ Axiom's factory scene already runs a PLC on the same clock and talks Modbus, OPC
 | Drivers | Soft PLCs (CODESYS, Automgen, MHJ) | OpenPLC v3/v4 (GPL-3.0), Beremiz (GPL-2.0/LGPL) | Built (Axiom runtime, OpenPLC) |
 | SDK | SDK (Engine I/O) and Web API for custom controllers | own Python API + REST | Missing |
 | Export | Scene to 3D CAD | own STEP writer | Built (STEP) |
+
+### Factory 3D in depth
+
+The plan for a full Factory I/O-class 3D scene was thin, so it is set out here. Today the 3D view is a preview built from the 2D layout: `engines/factory_3d.py` (169 lines) turns 16 part types into grey boxes and faceted cylinders, and `factory_view3d.py` shows them in Axiom's simple mesh view with orbit, zoom and fit. All motion comes from a 2D kinematic model (`factory_sim.py`): boxes slide and queue but never tip, fall or stack, and sensors are ideal. Editing, physics and the parts library all need to move into real 3D.
+
+**Built today:** 16 part types (conveyor with motor ramp, emitter, bin, pusher, stopper, photo-eye, inductive, capacitive, distance, vision, scale, encoder, linear axis, 2-link arm, light tower, button); PLC on the same clock; live sensor and lamp colours in 3D; STEP export of the cell; Modbus, OPC UA, S7 and Hardware Link drivers.
+
+The ordered plan below starts with the items everything else depends on.
+
+**First item, in progress (build thread started 6 December 2026):** real physics and a game engine for full 3D, which covers items 1 and 5 below.
+
+| # | Item | What Factory I/O does | Open route (licence) | Axiom today |
+| --- | --- | --- | --- | --- |
+| 1 | Real 3D renderer | GPU scene with lighting, shadows, materials, smooth 60 fps with hundreds of parts | Godot 4.6 game engine (MIT) embedded in the Axiom window through LibGodot (supported on Windows since 4.6); Axiom stays the one app | Partial (flat-shaded mesh view) |
+| 2 | 3D-native scene model | Parts placed in x, y, z with rotation, heights and stacking levels | Extend `factory_sim.Scene` to 3D poses; keep the 2D view as a top-down projection | Missing (2D layout only) |
+| 3 | Edit in 3D | Drag parts from a catalogue, snap conveyor ends together, move and rotate gizmo, copy and paste, multi-select, undo | Own editor on Godot picking and gizmos | Partial (edit in 2D only) |
+| 4 | Camera modes | Orbit, fly, first-person walk, camera bookmarks, follow an item, hide or x-ray parts | Godot cameras | Partial (orbit, top, iso) |
+| 5 | Rigid-body physics | Boxes tip, fall, collide, stack on pallets; friction on belts and rollers; fixed step synced to the PLC scan | Jolt Physics (MIT), built into Godot and its default 3D engine since 4.6; fixed physics tick locked to the PLC clock | Missing |
+| 6 | Real part models | Detailed conveyors, rollers, stations with moving parts and textures | Models drawn in Axiom CAD, exported as glTF 2.0 (open), level of detail | Missing (stand-ins) |
+| 7 | Heavy-load parts | Roller conveyors, curves, chain transfer, turntable, roller stop, loading conveyor | Own parts on physics | Missing |
+| 8 | Light-load parts | Curved and inclined belts, belt gates, spur conveyors, pivot arm and pop-up wheel sorters, aligners, stop blades | Own parts on physics | Partial (straight belt, pusher, stopper) |
+| 9 | Items | Boxes of 3 sizes, pallets, stackable boxes, raw material, lids and bases that assemble into a product | Own items with mass and material | Partial (plastic and metal boxes) |
+| 10 | Sensors by raycast | Diffuse, retroreflective, light array (analogue width), capacitive, inductive, RFID read/write, vision (colour and ID), encoder; optional noise and delay | Physics raycasts and overlap tests | Partial (7 ideal sensors, no RFID or light array) |
+| 11 | Drives and actuators | Digital and analogue motors with speed ramps, servo positioning, cylinders with travel time, current readout | Own motor models; Fluid workspace cylinders; link to Motor test | Partial (constant speeds, ramp on conveyor) |
+| 12 | Stations | Machining centre, elevator, 2-axis and 3-axis pick and place, palletizer, stacker crane with rack, assembler | Own stations; URDF robots with MoveIt 2 (BSD-3) for arms | Partial (2-link arm, linear axis) |
+| 13 | Process parts | Tank with fill and drain valves, level sensor, flow meter | Own tank model; Hopsan (Apache-2.0) for fluid detail | Missing |
+| 14 | Operator and warning devices in 3D | E-stop, push buttons with lamps, selector, potentiometer, digital display, switchboard, stack light, siren, beacon | Own parts; Touchscreen HMI placed in the scene | Partial (button, light tower) |
+| 15 | Walkways and safety | Platforms, stairs, handrails, guard fences, safety door with switch | Own static parts | Missing |
+| 16 | Failure injection | Force or break a sensor, jam a conveyor, stick a cylinder, cut a wire, during a run | Own fault layer on every part | Missing |
+| 17 | Ready scenes | 21 scenes from A-to-B up to production line, each with its I/O list | Own scenes with task text and automatic checks for Learn mode | Partial (FC-1 only) |
+| 18 | Run controls | Pause, step, time scale (slow and fast), reset, item counters, record and replay | Own; deterministic step for tests | Partial (run, pause) |
+| 19 | I/O and tags | Tag list per scene, drag a tag to a driver point, forcing, analogue scaling | Shared signal model | Built |
+| 20 | Drivers | S7 (incl. PLCSIM), Logix, Micro800, MicroLogix, LOGO!, Modbus client/server, OPC DA/UA, Advantech USB I/O, CODESYS, MHJ | Snap7 (LGPL-3.0), pycomm3 (MIT), own Modbus, asyncua (LGPL-3.0), pyads (MIT), OpENer EtherNet/IP adapter (BSD-style), p-net PROFINET device (GPL-3.0) | Partial (S7, Modbus, OPC UA, AB client; no PLCSIM link, no USB I/O) |
+| 21 | SDK and web API | Control the scene from your own program | Own Python API and local REST server | Missing |
+| 22 | VR | Not offered by Factory I/O; offered by some paid digital-twin tools | Godot's built-in OpenXR support (MIT, Khronos OpenXR loader Apache-2.0) | Missing (later) |
+| 23 | Export | Screenshots | STEP (done), glTF 2.0 scene export, video capture | Partial (STEP) |
+
+Engine choice (user decision, 6 December 2026): full 3D and physics run on a game engine. Godot 4.6 fits best: MIT licence, Jolt physics built in, native glTF import, OpenXR for VR, and LibGodot lets Axiom host it inside its own window instead of opening another program. The 2D kinematic model stays as the fast fallback and for automated tests. Python talks to the Godot scene through a small GDExtension bridge, with the PLC clock as the master. Accuracy limits stay on screen: physics results are for logic testing and training, not for machine safety or cycle-time guarantees.
 
 ## EPLAN Electric P8 (electrical drawings and panel design)
 
@@ -392,6 +430,8 @@ Ordered by how often engineers, electricians and students use each feature in th
 * [ ] Measure distance, angle and area on screen in PCB, CAD, Electrical and Factory
 * [ ] Problems list that jumps to the faulty object; visible undo history list
 * [ ] Properties panel that edits many selected objects at once; zoom to selection, named views, unit switch (mm / inch / mil)
+
+- [ ] In progress: real physics and a game engine for full factory 3D (Godot 4.6 embedded in Axiom, Jolt physics locked to the PLC clock), then items 2 to 4 of the Factory 3D plan (3D scene model, editing in 3D, camera modes) — Factory I/O; everything else in the factory plan builds on these
 
 ### Tier 2: weekly use
 
