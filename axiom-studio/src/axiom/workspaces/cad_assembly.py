@@ -6,6 +6,8 @@ from PySide6.QtCore import Qt  # item roles
 from PySide6.QtWidgets import QMenu, QTreeWidgetItem  # widgets
 
 from ..engines import assembly as asm  # assembly engine
+from ..engines import assembly_structure as ast  # sub-assemblies
+from ..engines import assembly_view as av  # explode steps, bounding boxes
 from ..engines import cad  # CAD engine (STEP reading, STL writing)
 from ..engines import fasteners as fst  # fastener library
 from ..engines import features as ftr  # shapes and errors
@@ -35,7 +37,39 @@ class AssemblyMixin:  # methods added to the CAD workspace
                 out[f"STEP file: {f.name}"] = f"cad/{f.name}"  # imported or exported file
         return out  # sources
 
-    def _local_shape(self, source: str):  # the unplaced shape of a source
+    def _local_shape(self, source: str):  # the unplaced shape of a source (assemblies are built from their parts); kept until the file or part changes
+        if ast.is_sub(source):  # another assembly used as a component
+            return ast.build_local(source, self._leaf_shape, lambda r: self.ctx.project.path(r))  # compound, cycles refused
+        return self._leaf_shape(source)  # a part
+
+    def _source_signature(self, source: str):  # what makes a cached shape stale
+        if source.startswith("fastener:"):  # built from its key
+            return source  # key is the content
+        if source == "part":  # feature part
+            return id(self.part_shape)  # replaced object when rebuilt
+        if ast.is_sub(source):  # assembly file and everything below it
+            try:  # files may be missing
+                rels = [source[len(ast.SUB_PREFIX):]] + ast.dependencies(source[len(ast.SUB_PREFIX):], lambda r: self.ctx.project.path(r))  # all files
+                return tuple((r, self.ctx.project.path(r).stat().st_mtime_ns) for r in rels)  # their times
+            except (OSError, ftr.FeatureError):  # missing or cycle: do not cache
+                return None  # rebuild and let the error come
+        path = self.ctx.project.path("cad/chassis.step" if source == "chassis" else source)  # file
+        try:  # may be missing
+            return (str(path), path.stat().st_mtime_ns)  # file time
+        except OSError:  # missing
+            return None  # no cache
+
+    def _leaf_shape(self, source: str):  # a part, fastener or STEP file
+        sig = self._source_signature(source)  # identity of the content
+        hit = self._asm_shapes.get(source)  # cached
+        if sig is not None and hit is not None and hit[0] == sig:  # unchanged
+            return hit[1]  # reuse (no STEP re-read)
+        shape = self._read_shape(source)  # load
+        if sig is not None:  # cacheable
+            self._asm_shapes[source] = (sig, shape)  # keep
+        return shape  # shape
+
+    def _read_shape(self, source: str):  # load one leaf source
         if source.startswith("fastener:"):  # a library part
             return fst.from_source_key(source)  # built from its key
         if source == "part":  # feature part
@@ -124,7 +158,10 @@ class AssemblyMixin:  # methods added to the CAD workspace
     def remove_component(self, name: str) -> bool:  # take a component and its mates out
         comp = self.assembly.find(name)  # component
         self.assembly.components.remove(comp)  # gone
-        self.assembly.mates = [m for m in self.assembly.mates if name not in (m.a, m.b)]  # its mates too
+        gone = {name} | {c.name for c in self.assembly.components if c.mirror_of == name or c.group and any(p.seed == name and p.name == c.group for p in self.assembly.patterns)}  # its mirror images and pattern members go too
+        self.assembly.components = [c for c in self.assembly.components if c.name not in gone]  # drop them
+        self.assembly.patterns = [p for p in self.assembly.patterns if p.seed != name]  # patterns of it
+        self.assembly.mates = [m for m in self.assembly.mates if not ({m.a, m.b} & gone)]  # its mates too
         self._refresh_assembly(quiet=True)  # re-solve what is left
         self._after_assembly_change(f"Removed {name}")  # save and redraw
         return True  # done
@@ -167,8 +204,8 @@ class AssemblyMixin:  # methods added to the CAD workspace
     def _refresh_assembly(self, quiet: bool = False) -> bool:  # reload shapes, apply mates, place everything
         try:  # any failure is reported, not raised
             self._asm_local = {c.name: self._local_shape(c.source) for c in self.assembly.components}  # unplaced shapes
-            asm.solve(self.assembly, self._asm_local)  # mates move components
-            self._asm_placed = asm.placed_shapes(self.assembly, self._asm_local)  # placed shapes
+            self.assembly_report = asm.solve(self.assembly, self._asm_local)  # mates move components
+            self._asm_placed = self._asm_cache.placed(self.assembly, self._asm_local)  # only changed components are placed again
         except ftr.FeatureError as exc:  # missing file, bad mate
             if not quiet:  # tell the user
                 self.ctx.report("Error", f"CAD: Assembly: {exc}", "cad")  # Problems tab
@@ -185,13 +222,22 @@ class AssemblyMixin:  # methods added to the CAD workspace
     def _draw_assembly(self) -> bool:  # draw the components instead of the single part; False when there is no assembly
         if not self.assembly.components or not self._asm_placed:  # nothing to show
             return False  # draw as usual
+        self._asm_cache.begin_draw()  # new cost numbers
+        off = av.explode_offsets(self.assembly, self.explode_progress) if self.assembly.explode_steps and self.explode_progress > 0 else {}  # exploded view moves the meshes, not the shapes
         for i, c in enumerate(self.assembly.components):  # each component
             shape = self._asm_placed.get(c.name)  # placed shape
             if shape is None:  # not built
                 continue  # skip
-            cad.occt_write_stl(shape, self.ctx.project.path(f"cad/asm_{c.name}.stl"))  # STL kept for other tools
-            pm = self._tessellate_pick(c.name, shape)  # triangles know their face, polylines their edge
-            self.view.add_body(pm.triangles, self.colour_of(c.name, COLOURS[i % len(COLOURS)]), key=c.name, pick=pm)  # its own colour or the next in the cycle
+            mesh = self._asm_cache.mesh(c.name, shape, lambda sh, n=c.name: self._tessellate_pick(n, sh), c.lightweight, lambda m: len(m.triangles))  # cached mesh, or a box when lightweight
+            colour = self.colour_of(c.name, COLOURS[i % len(COLOURS)])  # its own colour or the next in the cycle
+            shift = off.get(c.name, (0.0, 0.0, 0.0))  # explode offset
+            if c.lightweight:  # box only
+                self._forget_body(c.name)  # not pickable
+                self.view.add_body(mesh, colour, shift, key=c.name)  # bounding box
+                continue  # next
+            if self._asm_cache.stats.per_component[c.name][2] == "built" or not self.ctx.project.path(f"cad/asm_{c.name}.stl").exists():  # file only when the mesh changed
+                cad.occt_write_stl(shape, self.ctx.project.path(f"cad/asm_{c.name}.stl"))  # STL kept for other tools
+            self.view.add_body(mesh.triangles, colour, shift, key=c.name, pick=mesh)  # triangles know their face, polylines their edge
         return True  # drawn
 
     def _add_assembly_rows(self, root) -> None:  # tree rows: components and mates
@@ -202,7 +248,12 @@ class AssemblyMixin:  # methods added to the CAD workspace
             item = QTreeWidgetItem(top, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "") + (" [hidden]" if c.name in self.hidden_bodies else "")])  # row
             item.setData(0, ROLE_COMPONENT, c.name)  # right-click target
         for m in self.assembly.mates:  # each mate
-            QTreeWidgetItem(top, [f"Mate {m.kind}: {m.b} to {m.a}" + (f" (gap {m.gap:g} mm)" if m.gap else "")])  # row
+            extra = (f" '{m.name}'" if m.name else "") + (f" = {m.value:g}" if m.kind in ("hinge", "slider", "angle", "distance") or m.value else "") + (f" [{m.lo if m.lo is not None else '-'}..{m.hi if m.hi is not None else '-'}]" if m.lo is not None or m.hi is not None else "") + (f" ratio {m.ratio:g} {m.link_a}->{m.link_b}" if m.link_a else "") + (" [suppressed]" if m.suppressed else "")  # joint details
+            QTreeWidgetItem(top, [f"Mate {m.kind}: {m.b} to {m.a}" + (f" (gap {m.gap:g} mm)" if m.gap else "") + extra])  # row
+        for st in self.assembly.explode_steps:  # explode steps
+            QTreeWidgetItem(top, [f"Explode step {st.name}: {', '.join(st.components)} by {st.distance:g} mm along ({st.direction[0]:g}, {st.direction[1]:g}, {st.direction[2]:g})"])  # row
+        for p in self.assembly.patterns:  # patterns
+            QTreeWidgetItem(top, [f"Pattern {p.name}: {p.kind} x{p.count} of {p.seed}"])  # row
         top.setExpanded(True)  # show them
 
     def _component_menu(self, name: str, pos_global) -> None:  # right-click on a component row

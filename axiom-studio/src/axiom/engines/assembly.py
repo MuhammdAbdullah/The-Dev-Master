@@ -10,7 +10,8 @@ from pathlib import Path  # files
 
 from .features import FeatureError, bbox, volume  # shared helpers
 
-LIMITS = "Position mates only (rest on, beside, centre): no angle or concentric constraints, no solver for loops of mates. Interference is a volume overlap of the exact solids; clearance is the smallest distance between them."  # honest limits
+LIMITS = ("Position mates (rest on, beside, centre) are applied in order. Geometric mates (coincident, concentric, parallel, perpendicular, angle, distance, lock, hinge, slider) are solved together by damped least squares from the current placement: the result is the solution nearest the start, not necessarily the only one, and a bad start can end in a conflict report. "
+          "Interference is a volume overlap of the exact solids; clearance is the smallest distance between them.")  # honest limits
 TOUCH_MM3 = 1e-3  # overlaps below this volume count as touching, not interfering
 
 MATE_KINDS = {  # user-facing name -> what it does (b moves, a stays)
@@ -33,6 +34,12 @@ class Component:  # one part in the assembly
     rx: float = 0.0  # rotation about x, degrees (applied first)
     ry: float = 0.0  # rotation about y, degrees
     rz: float = 0.0  # rotation about z, degrees (applied last)
+    fixed: bool = False  # held in place by the solver (when none is flagged, the first component is held)
+    mirror_of: str = ""  # name of the component this one mirrors ("" = ordinary component)
+    mirror_plane: str = ""  # "xy", "yz" or "xz" (world plane the copy is mirrored in)
+    mirror_offset: float = 0.0  # plane position along its normal, mm
+    group: str = ""  # name of the pattern that generated this component
+    lightweight: bool = False  # draw as a bounding box until resolved (large assemblies)
 
 
 @dataclass  # plain record
@@ -41,6 +48,18 @@ class Mate:  # one position relationship; solved in order, b moves
     a: str  # fixed component
     b: str  # component that moves
     gap: float = 0.0  # distance, mm
+    ref_a: dict | None = None  # geometry picked on a: {"kind":"face"|"edge","desc":pick descriptor} or {"kind":"datum",...} or {"kind":"rule","rule":...}
+    ref_b: dict | None = None  # geometry picked on b
+    value: float = 0.0  # distance mm, angle degrees, or the joint value of a hinge (degrees) or slider (mm)
+    flip: bool = False  # plane mates: faces face the same way instead of opposite
+    lo: float | None = None  # lower limit of a joint value
+    hi: float | None = None  # upper limit of a joint value
+    name: str = ""  # joints are addressed by name (gear and rack links use it)
+    ratio: float = 1.0  # gear and rack-pinion: driven value = ratio * driver value
+    link_a: str = ""  # gear and rack-pinion: driver joint name
+    link_b: str = ""  # gear and rack-pinion: driven joint name
+    state: dict | None = None  # reference data stored when the mate was first solved (lock pose, joint zero)
+    suppressed: bool = False  # kept in the list but not solved
 
 
 @dataclass  # plain record
@@ -60,9 +79,31 @@ class Clearance:  # smallest gap between two components
 
 
 @dataclass  # plain record
+class ExplodeStep:  # one move of an exploded view
+    name: str  # label
+    components: list[str]  # what moves
+    direction: tuple[float, float, float]  # any length, normalised when used
+    distance: float  # mm
+
+
+@dataclass  # plain record
+class Pattern:  # a linear or circular pattern of one component
+    name: str  # label
+    kind: str  # "linear" or "circular"
+    seed: str  # component that is repeated
+    count: int  # instances including the seed
+    vector: tuple[float, float, float] = (0.0, 0.0, 0.0)  # linear: spacing between instances, mm
+    centre: tuple[float, float, float] = (0.0, 0.0, 0.0)  # circular: a point on the axis
+    axis: tuple[float, float, float] = (0.0, 0.0, 1.0)  # circular: axis direction
+    angle: float = 360.0  # circular: total angle, degrees (360 = full circle, spaced evenly)
+
+
+@dataclass  # plain record
 class Assembly:  # components and mates
     components: list[Component] = field(default_factory=list)  # in insertion order; the first is fixed in place by the mates
     mates: list[Mate] = field(default_factory=list)  # solved in order
+    explode_steps: list[ExplodeStep] = field(default_factory=list)  # ordered explode steps
+    patterns: list[Pattern] = field(default_factory=list)  # component patterns
 
     def find(self, name: str) -> Component:  # component by name
         for c in self.components:  # each
@@ -93,32 +134,52 @@ def place(shape, c: Component):  # the shape rotated about x, y, z (in that orde
     return out  # placed shape
 
 
-def solve(asm: Assembly, local: dict) -> None:  # apply the mates in order by moving each mate's b; local maps component name -> its shape before placement
-    for m in asm.mates:  # each mate
-        if m.kind not in MATE_KINDS:  # unknown
-            raise FeatureError(f"Unknown mate '{m.kind}'")  # clear error
-        a, b = asm.find(m.a), asm.find(m.b)  # components
-        if a is b:  # nonsense
-            raise FeatureError("A mate needs two different components")  # clear error
-        ax0, ay0, az0, ax1, ay1, az1 = bbox(place(local[a.name], a))  # where a is
-        bx0, by0, bz0, bx1, by1, bz1 = bbox(place(local[b.name], b))  # where b is now
-        if m.kind == "rest_on":  # on top
-            b.z += (az1 + m.gap) - bz0  # bottom of b to top of a
-        elif m.kind == "under":  # underneath
-            b.z += (az0 - m.gap) - bz1  # top of b to bottom of a
-        elif m.kind == "beside_x":  # next to it along x
-            b.x += (ax1 + m.gap) - bx0  # start of b to end of a
-        elif m.kind == "beside_y":  # next to it along y
-            b.y += (ay1 + m.gap) - by0  # start of b to end of a
-        elif m.kind == "centre_xy":  # centred
-            b.x += (ax0 + ax1) / 2 - (bx0 + bx1) / 2  # centre x
-            b.y += (ay0 + ay1) / 2 - (by0 + by1) / 2  # centre y
-        elif m.kind == "flush_bottom":  # same bottom
-            b.z += az0 - bz0  # bottoms level
+def solve(asm: Assembly, local: dict):  # apply the mates in listed order; local maps component name -> its shape before placement. Returns a SolveReport (degrees of freedom, redundant mates)
+    from . import assembly_mates as am  # geometric solver
+    return am.solve_all(asm, local)  # position mates, then geometric mates, then patterns
+
+
+def solve_position_mate(asm: Assembly, m: Mate, local: dict) -> None:  # one legacy position mate: b moves, a stays
+    a, b = asm.find(m.a), asm.find(m.b)  # components
+    if a is b:  # nonsense
+        raise FeatureError("A mate needs two different components")  # clear error
+    ax0, ay0, az0, ax1, ay1, az1 = bbox(place(local[a.name], a))  # where a is
+    bx0, by0, bz0, bx1, by1, bz1 = bbox(place(local[b.name], b))  # where b is now
+    if m.kind == "rest_on":  # on top
+        b.z += (az1 + m.gap) - bz0  # bottom of b to top of a
+    elif m.kind == "under":  # underneath
+        b.z += (az0 - m.gap) - bz1  # top of b to bottom of a
+    elif m.kind == "beside_x":  # next to it along x
+        b.x += (ax1 + m.gap) - bx0  # start of b to end of a
+    elif m.kind == "beside_y":  # next to it along y
+        b.y += (ay1 + m.gap) - by0  # start of b to end of a
+    elif m.kind == "centre_xy":  # centred
+        b.x += (ax0 + ax1) / 2 - (bx0 + bx1) / 2  # centre x
+        b.y += (ay0 + ay1) / 2 - (by0 + by1) / 2  # centre y
+    elif m.kind == "flush_bottom":  # same bottom
+        b.z += az0 - bz0  # bottoms level
+
+
+def mirror_shape(shape, plane: str, offset: float):  # a mirror image of a solid in a world plane ("xy", "yz" or "xz") at a position along its normal
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    normals = {"xy": (0, 0, 1), "yz": (1, 0, 0), "xz": (0, 1, 0)}  # plane normals
+    if plane not in normals:  # unknown
+        raise FeatureError(f"Mirror plane must be xy, yz or xz, not '{plane}'")  # clear error
+    n = normals[plane]  # normal
+    t = gp_Trsf()  # transform
+    t.SetMirror(gp_Ax2(gp_Pnt(n[0] * offset, n[1] * offset, n[2] * offset), gp_Dir(*n)))  # reflect
+    return BRepBuilderAPI_Transform(shape, t, True).Shape()  # copy
 
 
 def placed_shapes(asm: Assembly, local: dict) -> dict:  # name -> shape in its place
-    return {c.name: place(local[c.name], c) for c in asm.components}  # placed
+    out = {c.name: place(local[c.name], c) for c in asm.components if not c.mirror_of}  # ordinary components
+    for c in asm.components:  # mirrored copies follow their seed
+        if c.mirror_of:  # a mirror image
+            if c.mirror_of not in out:  # seed missing
+                raise FeatureError(f"{c.name} mirrors '{c.mirror_of}', which is not an ordinary component of this assembly")  # clear error
+            out[c.name] = mirror_shape(out[c.mirror_of], c.mirror_plane, c.mirror_offset)  # reflect
+    return {c.name: out[c.name] for c in asm.components}  # keep the component order
 
 
 def interference(placed: dict) -> list[Overlap]:  # every pair whose solids overlap
@@ -149,11 +210,13 @@ def clearance(placed: dict, a: str, b: str) -> Clearance:  # smallest distance b
 
 def save_assembly(path: Path, asm: Assembly) -> None:  # write cad/assembly.json
     path.parent.mkdir(parents=True, exist_ok=True)  # folder
-    path.write_text(json.dumps({"components": [asdict(c) for c in asm.components], "mates": [asdict(m) for m in asm.mates]}, indent=2), encoding="utf-8")  # save
+    path.write_text(json.dumps({"components": [asdict(c) for c in asm.components], "mates": [asdict(m) for m in asm.mates], "explode_steps": [asdict(e) for e in asm.explode_steps], "patterns": [asdict(p) for p in asm.patterns]}, indent=2), encoding="utf-8")  # save
 
 
 def load_assembly(path: Path) -> Assembly:  # read cad/assembly.json
     if not path.exists():  # nothing saved
         return Assembly()  # empty
     data = json.loads(path.read_text(encoding="utf-8"))  # parse
-    return Assembly([Component(**c) for c in data.get("components", [])], [Mate(**m) for m in data.get("mates", [])])  # records
+    steps = [ExplodeStep(e["name"], list(e["components"]), tuple(e["direction"]), float(e["distance"])) for e in data.get("explode_steps", [])]  # explode steps
+    pats = [Pattern(**{**p, **{k: tuple(p[k]) for k in ("vector", "centre", "axis") if k in p}}) for p in data.get("patterns", [])]  # patterns (tuples again)
+    return Assembly([Component(**c) for c in data.get("components", [])], [Mate(**m) for m in data.get("mates", [])], steps, pats)  # records
