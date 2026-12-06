@@ -35,9 +35,10 @@ class Entity:  # one sketch entity
 @dataclass  # plain record
 class Sketch:  # entities on one plane
     name: str = "Sketch 1"  # shown in the feature tree
-    plane: str = "Top plane"  # sketch plane (only Top plane, XY, today)
+    plane: str = "Top plane"  # sketch plane name: Top plane (default), Front plane, Right plane or a user plane
     entities: list[Entity] = field(default_factory=list)  # what is drawn
     next_id: int = 1  # next entity number
+    plane_def: dict | None = None  # frame of a user plane (origin, x, normal); None for the default planes and for files saved before planes existed
 
     def add(self, kind: str, a: float, b: float, c: float, d: float = 0.0) -> Entity:  # add an entity
         ent = Entity(kind, a, b, c, d, self.next_id)  # new entity
@@ -76,11 +77,23 @@ class Sketch:  # entities on one plane
         return [p if polygon_area(p) > 0 else p[::-1] for p in out]  # all anticlockwise
 
     def to_dict(self) -> dict:  # for saving
-        return {"name": self.name, "plane": self.plane, "next_id": self.next_id, "entities": [asdict(e) for e in self.entities]}  # plain data
+        d = {"name": self.name, "plane": self.plane, "next_id": self.next_id, "entities": [asdict(e) for e in self.entities]}  # plain data
+        if self.plane_def:  # only user planes carry a frame
+            d["plane_def"] = self.plane_def  # keep it so features are self-contained
+        return d  # data
+
+    def placement(self):  # the RefPlane this sketch sits on (old files: Top)
+        from .refgeom import resolve_plane  # reference geometry
+        return resolve_plane(self.plane, self.plane_def)  # frame
+
+    def place_on(self, plane) -> None:  # put the sketch on a RefPlane (default or user)
+        from .refgeom import STANDARD  # default planes
+        self.plane = plane.name  # name
+        self.plane_def = None if STANDARD.get(plane.name) is not None and STANDARD[plane.name].to_dict() == plane.to_dict() else plane.to_dict()  # default planes need no frame
 
     @classmethod  # alternate constructor
     def from_dict(cls, data: dict) -> "Sketch":  # from saved data
-        return cls(data["name"], data.get("plane", "Top plane"), [Entity(**e) for e in data["entities"]], data.get("next_id", 1))  # rebuild
+        return cls(data["name"], data.get("plane", "Top plane"), [Entity(**e) for e in data["entities"]], data.get("next_id", 1), data.get("plane_def"))  # rebuild
 
 
 def _same(p: tuple[float, float], q: tuple[float, float]) -> bool:  # two points coincide
