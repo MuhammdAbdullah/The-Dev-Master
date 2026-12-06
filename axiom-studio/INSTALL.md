@@ -77,14 +77,16 @@ Tested on a real Windows machine (GitHub's Windows runner, no screen, so the win
 
 - The whole test suite: project model, undo, navigation, assistant change previews, KiCad import/export with real `kicad-cli` ERC, Arm GCC builds, and the headless UI tests of every workspace.
 - The packaged app starts, opens every workspace and finds its bundled engines (smoke test in the installer build).
+- The installer itself (silent mode): installs in about 11 minutes (11.2 GB), unpacks the Linux engines into WSL 2, and the installed engine check passes for KiCad, FreeCAD, CalculiX, Gmsh, Hopsan, ngspice, Arm GCC and GDB, OpenOCD, and (through WSL) ROS 2, Gazebo, MoveIt 2, OpenFOAM and check_urdf. The silent uninstall removes everything, including the WSL distro.
 
 Not yet tried on Windows:
 
 - Using the app on a real screen with mouse and keyboard (layout, fonts, high-DPI scaling).
 - The virtual STM32 board (QEMU) debug session: it works on Linux, but on the Windows test machine QEMU's debug port has not opened so far. Still being fixed.
 - Flashing and debugging a real board over USB (OpenOCD with an ST-Link), the serial monitor on a real COM port, and driving real motors.
-- ROS 2, Gazebo, MoveIt 2 and OpenFOAM in WSL 2: checked inside the Linux image on the Linux build runner, but GitHub's Windows runners cannot run WSL 2, so importing the distro and running these tools from Windows has not been tried yet.
-- Renode (not bundled). Elmer, SU2, openEMS and FastHenry2 start inside the Linux image, but have not been run from Windows.
+- Gazebo and RViz windows (the build machine has no screen), and the Linux engines on a PC where WSL is still off (the setup window's "Turn on WSL" path).
+- QEMU and sigrok-cli from the installer: on the build machine QEMU does not answer `--version` and sigrok-cli misses a DLL.
+- Renode (not bundled). Elmer, SU2, openEMS and FastHenry2 start inside the Linux image; the first installer that contains them is still to be built.
 - The AI assistant with a real API key.
 - Clicking through the installer by hand on a real PC with a screen. (The build does a silent install, an engine check of the installed copy and a silent uninstall on the Windows runner; see the release's ENGINE_CHECK_CI.txt.)
 

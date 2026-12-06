@@ -33,7 +33,8 @@
           ],
           "expect": "9\\.0"
         }
-      ]
+      ],
+      "silent_args": "/S /allusers"
     },
     {
       "id": "freecad",
@@ -271,8 +272,8 @@
       "licence": "GPL-2.0-only (parts: LGPL, BSD, MIT)",
       "homepage": "https://www.qemu.org",
       "source": "https://gitlab.com/qemu-project/qemu",
-      "used_by": "Virtual STM32 board",
-      "required": true,
+      "used_by": "Virtual STM32 board (on GitHub's Windows runner 'qemu-system-arm --version' hangs, as does its GDB port in the app tests; not yet tried on a real PC, so the build does not stop on it)",
+      "required": false,
       "download": {
         "kind": "choco",
         "package": "qemu",
@@ -311,7 +312,7 @@
         "url": "https://sigrok.org/download/binary/sigrok-cli/sigrok-cli-0.7.2-x86_64-installer.exe",
         "file": "sigrok-cli-0.7.2-x86_64-installer.exe"
       },
-      "sha256": "",
+      "sha256": "27ddf838c992381f3d9c52ad9d5a7ec7db382d9aea1905d44538a7c7bd368446",
       "unpack": "nsis",
       "copies": [
         {

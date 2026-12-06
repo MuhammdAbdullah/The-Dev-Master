@@ -22,6 +22,7 @@ Owned by the packaging thread. The build runs in `.github/workflows/axiom-releas
 | `download.kind` | `github` (release asset; `asset` may use `*`), `url` (plain download), `choco` (Chocolatey package, which checks its own checksum). |
 | `sha256` | Pinned checksum. GitHub assets are also checked against GitHub's own `digest`. A download with no known checksum stops the build unless `-AllowUnpinned` is given; it is then marked UNPINNED in the notices. |
 | `unpack` | `7z`, `zip` (both via 7-Zip), `nsis` (silent install with `/S /D=<staging folder>`), `none`. |
+| `silent_args` | Switches for an `nsis` installer before `/D=` (default `/S`; KiCad uses `/S /allusers`). |
 | `copies` | What to copy from the unpacked files: `from` `.` = everything, `*` = the single top folder, or a sub-folder; `to` = sub-folder of `engines\<id>`. |
 | `checks` | Self-check: run `exe` (relative to `engines\<id>`) with `args` and look for the regular expression `expect` in its output. `args: null` means "file must exist" (DLLs). |
 | `wsl.tools` | Linux programs that get a Windows wrapper `engines\wsl\bin\<tool>.cmd`. |
