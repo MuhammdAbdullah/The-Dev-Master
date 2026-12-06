@@ -57,7 +57,8 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.params = self._load_params()  # chassis parameters
         self.result: cad.CadResult | None = None  # last build
         self.board_offset_z = 0.0  # where the PCB sits
-        self.tool_buttons: dict[str, QToolButton] = {}  # ribbon buttons by label (tests and screenshots)
+        self.tool_buttons: dict[str, QToolButton] = {}  # ribbon buttons by label; the working one wins when a label repeats
+        self.all_tool_buttons: list[tuple[str, QToolButton]] = []  # every ribbon button in order (plugins enable planned ones)
         self.layout().insertWidget(0, self._build_ribbon())  # command ribbon across the top
         self._base_tree, self._base_inspector = self.tree, self.inspector  # the skeleton's own panels
         self._base_tree.hide()  # replaced by the feature tree panel
@@ -137,7 +138,10 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
             btn.setText(f"{shown}\nPlanned")  # tagged
             btn.setEnabled(False)  # greyed out
             btn.setToolTip(f"Planned: {note or label}. See the Roadmap pane on the right.")  # why
-        self.tool_buttons[label] = btn  # remember
+        old = self.tool_buttons.get(label)  # same label on another tab (Smart dimension, Section view, ...)
+        if old is None or (not old.isEnabled() and btn.isEnabled()):  # keep the working copy for command search
+            self.tool_buttons[label] = btn  # remember
+        self.all_tool_buttons.append((label, btn))  # every button, duplicates included
         return btn  # button
 
     def _build_left(self) -> QWidget:  # feature tree panel with tab icons and a filter

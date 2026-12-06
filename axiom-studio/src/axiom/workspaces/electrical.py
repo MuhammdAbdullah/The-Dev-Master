@@ -93,12 +93,30 @@ class Workspace(WorkspaceWidget):  # the Electrical drawing and panel workspace
         p3l.addWidget(self.iso_view, 1)  # add it
         p3l.addWidget(QLabel("3D preview uses device boxes. Export panel writes OBJ and, when FreeCAD is installed, a STEP for Mechanical CAD."))  # note
         self.tabs.addTab(p3, "Panel 3D")  # tab
+        io = QWidget()  # PLC I/O overview tab (EPLAN-style PLC overview)
+        iol = QVBoxLayout(io)  # its layout
+        iol.addWidget(QLabel("PLC I/O overview: each PLC point, its wire in this drawing and its address on the real hardware (edit in Hardware link)"))  # title
+        self.io_holder = iol  # filled the first time the tab opens
+        self.io_table = None  # created lazily so opening a drawing never starts the PLC session
+        self.tabs.addTab(io, "PLC I/O")  # tab
+        self.tabs.currentChanged.connect(self._io_tab)  # fill on open
         self._build_inspector()  # properties panel
         self.ctx.project.model.changed.connect(self._model_changed)  # follow renames from other workspaces
         self.tree.itemClicked.connect(self._tree_clicked)  # select from the tree
         self.refresh()  # draw everything
 
     # ---- inspector -------------------------------------------------------
+    def _io_tab(self, index: int) -> None:  # PLC I/O tab opened
+        if self.tabs.tabText(index) != "PLC I/O":  # another tab
+            return  # nothing
+        if self.io_table is None:  # first time
+            from .factory_cell import session_for  # shared PLC/factory session
+            from .hardware_link import IoMapTable  # mapping table
+            self.io_table = IoMapTable(session_for(self.ctx.project), editable=False)  # read-only here
+            self.io_holder.addWidget(self.io_table, 1)  # add
+        self.io_table.session.link.io_map = self.io_table.session.load_io_map() if not self.io_table.session.link.active else self.io_table.session.link.io_map  # latest drawing references
+        self.io_table.fill()  # rows
+
     def _build_inspector(self) -> None:  # properties form and quick add/connect forms
         form = QFormLayout()  # device properties
         self.f_tag, self.f_desc, self.f_part, self.f_plc = QLineEdit(), QLineEdit(), QLineEdit(), QLineEdit()  # editable fields
@@ -460,5 +478,3 @@ class Workspace(WorkspaceWidget):  # the Electrical drawing and panel workspace
                     self.refresh()  # redraw
                     break  # done
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Familiar preset (layout and keys only)
-        return {"Insert device": "Ctrl+Shift+D", "Number wires": "Ctrl+Shift+N", "Next page": "PgDown", "Previous page": "PgUp", "Check": "Ctrl+Shift+C"}  # common panel-CAD keys

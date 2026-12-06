@@ -1,30 +1,41 @@
-"""Factory scene workspace: parts palette, top-down scene with Edit/Run toggle, tag panel.
+"""Factory scene workspace: parts palette, top-down 2D scene and 3D view with Edit/Run toggle, tag panel.
 
 Layout follows Factory I/O conventions (layout only): parts palette as a picture grid on the
 left, the scene in the centre with an Edit / Run toggle at the top, and a tag panel for sensors
-and actuators on the right. Run drives the scene from the PLC simulator on one clock.
+and actuators on the right. Run drives the scene from the PLC simulator on one clock, paced to
+the wall clock (real time) or as fast as the PC can go. The 3D view and the 2D view draw the
+same scene object, so they always agree.
 """  # module purpose
 
 from __future__ import annotations  # allow modern type hints
 
 import math  # arm drawing
 from dataclasses import fields  # property editor
+from pathlib import Path  # file paths
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer  # geometry and timer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap  # drawing
-from PySide6.QtWidgets import (QButtonGroup, QFormLayout, QHBoxLayout, QLabel,  # widgets
+
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QHBoxLayout, QLabel, QSplitter,  # widgets
                                QLineEdit, QListWidget, QListWidgetItem,  # list
                                QPushButton, QRadioButton, QTableWidget,  # more
                                QTableWidgetItem, QWidget)  # more
 
+from ..engines import factory_3d as f3  # 3D model and STEP export
 from ..engines import factory_sim as fs  # scene model
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
 from .factory_cell import load_factory_cell, session_for  # shared session
+from .factory_view3d import FactoryView3D  # 3D view
 
 COLOURS = {"conveyor": "#4B5563", "emitter": "#38BDF8", "photo_eye": "#FACC15", "proximity": "#A78BFA",  # part colours
-           "pusher": "#F97316", "bin": "#334155", "light_tower": "#84CC16", "button": "#F87171", "robot_arm": "#22D3EE"}  # more
-PALETTE = [("conveyor", "Belt conveyor"), ("emitter", "Emitter"), ("photo_eye", "Photo-eye"), ("proximity", "Proximity sensor"),  # parts
-           ("pusher", "Pusher"), ("bin", "Bin"), ("robot_arm", "Pick-and-place arm"), ("light_tower", "Stack light"), ("button", "Push button")]  # more
+           "pusher": "#F97316", "bin": "#334155", "light_tower": "#84CC16", "button": "#F87171", "robot_arm": "#22D3EE",  # more
+           "capacitive": "#34D399", "distance": "#2DD4BF", "vision": "#E879F9", "scale": "#94A3B8", "encoder": "#F472B6",  # sensors
+           "stopper": "#EF4444", "linear_axis": "#60A5FA"}  # actuators
+PALETTE = [("conveyor", "Belt conveyor"), ("emitter", "Emitter"), ("photo_eye", "Photo-eye"), ("proximity", "Inductive sensor"),  # parts
+           ("capacitive", "Capacitive sensor"), ("distance", "Distance sensor"), ("vision", "Vision sensor"), ("scale", "Scale"),  # sensors
+           ("encoder", "Belt encoder"), ("stopper", "Stopper"), ("pusher", "Pusher"), ("linear_axis", "Servo axis + gripper"),  # actuators
+           ("bin", "Bin"), ("robot_arm", "SCARA arm"), ("light_tower", "Stack light"), ("button", "Push button")]  # more
+SPEEDS = [("Real time (1x)", 1.0), ("Half speed (0.5x)", 0.5), ("Double speed (2x)", 2.0), ("Fast (not paced)", 0.0)]  # clock choices
 
 
 def palette_icon(kind: str) -> QIcon:  # our own simple pictures (no vendor art)
@@ -35,7 +46,7 @@ def palette_icon(kind: str) -> QIcon:  # our own simple pictures (no vendor art)
     p.setPen(QPen(QColor(COLOURS[kind]), 3))  # outline
     if kind == "conveyor":  # belt
         p.drawRoundedRect(4, 16, 40, 16, 8, 8)  # belt
-    elif kind in ("photo_eye", "proximity", "button"):  # round devices
+    elif kind in ("photo_eye", "proximity", "button", "capacitive", "distance", "vision", "encoder"):  # round devices
         p.drawEllipse(14, 14, 20, 20)  # circle
     elif kind == "pusher":  # cylinder
         p.drawRect(6, 18, 22, 12)  # body
@@ -45,6 +56,12 @@ def palette_icon(kind: str) -> QIcon:  # our own simple pictures (no vendor art)
         p.drawLine(22, 20, 40, 14)  # forearm
     elif kind == "light_tower":  # stack light
         p.drawRect(18, 6, 12, 36)  # column
+    elif kind == "linear_axis":  # rail and carriage
+        p.drawLine(4, 16, 44, 16)  # rail
+        p.drawRect(18, 12, 12, 10)  # carriage
+        p.drawLine(24, 22, 24, 40)  # gripper
+    elif kind == "stopper":  # blade
+        p.drawRect(20, 8, 8, 32)  # blade
     else:  # bin, emitter
         p.drawRect(10, 10, 28, 28)  # square
     p.end()  # done
@@ -68,8 +85,16 @@ class SceneView(QWidget):  # top-down drawing of the cell
     def _xf(self) -> tuple[float, float, float]:  # scale and offset so every part fits
         xs, ys = [-1.0, 7.0], [-1.5, 1.5]  # default extents (m)
         for p in self.scene.parts.values():  # each part
-            xs += [p.x, p.x + getattr(p, "length", 0)]  # x extent
-            ys.append(p.y)  # y extent
+            if isinstance(p, fs.Conveyor) and p.axis == "y":  # belt along y
+                xs.append(p.x)  # x extent
+                ys += [p.y, p.y + p.length]  # y extent
+            elif isinstance(p, fs.LinearAxis):  # rail
+                ex, ey = (p.x + p.stroke, p.y) if p.axis == "x" else (p.x, p.y + p.stroke)  # rail end
+                xs += [p.x, ex]  # x extent
+                ys += [p.y, ey]  # y extent
+            else:  # everything else
+                xs += [p.x, p.x + getattr(p, "length", 0)]  # x extent
+                ys.append(p.y)  # y extent
         w, h = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1  # size with margin
         s = min(self.width() / w, self.height() / h)  # pixels per metre
         return s, min(xs) - 0.5, max(ys) + 0.5  # scale, left, top
@@ -94,9 +119,12 @@ class SceneView(QWidget):  # top-down drawing of the cell
             p.setPen(pen)  # set
             c = self.to_px(part.x, part.y)  # centre in pixels
             if isinstance(part, fs.Conveyor):  # belt rectangle
-                tl = self.to_px(part.x, part.y + part.width / 2)  # top left
-                p.fillRect(QRectF(tl.x(), tl.y(), part.length * s, part.width * s), QColor("#262B33"))  # belt
-                p.drawRect(QRectF(tl.x(), tl.y(), part.length * s, part.width * s))  # outline
+                x0, y0, lx, ly = f3._belt_rect(part)  # footprint
+                tl = self.to_px(x0, y0 + ly)  # top left
+                p.fillRect(QRectF(tl.x(), tl.y(), lx * s, ly * s), QColor("#262B33"))  # belt
+                p.drawRect(QRectF(tl.x(), tl.y(), lx * s, ly * s))  # outline
+                a0, a1 = self.to_px(*part.point(0.2)), self.to_px(*part.point(min(0.5, part.length)))  # direction arrow
+                p.drawLine(a0, a1)  # arrow shaft
             elif isinstance(part, fs.Bin):  # bin
                 tl = self.to_px(part.x - part.w / 2, part.y + part.h / 2)  # top left
                 p.drawRect(QRectF(tl.x(), tl.y(), part.w * s, part.h * s))  # outline
@@ -106,13 +134,28 @@ class SceneView(QWidget):  # top-down drawing of the cell
                 face = self.to_px(part.x, part.face_y())  # plate face
                 p.drawLine(QPointF(face.x() - part.plate * s / 2, face.y()), QPointF(face.x() + part.plate * s / 2, face.y()))  # plate
                 p.drawLine(c, face)  # rod
-            elif isinstance(part, fs.RobotArm):  # arm links
-                ang = part.joint_angles()  # IK
-                if ang:  # reachable
-                    e = self.to_px(part.x + part.link1 * math.cos(ang[0]), part.y + part.link1 * math.sin(ang[0]))  # elbow
-                    p.drawLine(c, e)  # upper arm
-                    p.drawLine(e, self.to_px(part.tool_x, part.tool_y))  # forearm
+            elif isinstance(part, fs.RobotArm):  # arm links from the joint angles (forward kinematics)
+                e = self.to_px(*part.elbow_point())  # elbow
+                p.drawLine(c, e)  # upper arm
+                p.drawLine(e, self.to_px(part.tool_x, part.tool_y))  # forearm
                 p.drawEllipse(c, 8, 8)  # base
+                p.setPen(QPen(QColor("#334155"), 1, Qt.DashLine))  # reach circle
+                r = (part.link1 + part.link2) * s  # outer reach in pixels
+                p.drawEllipse(c, r, r)  # work envelope
+                if part.phase == "fault":  # reach or limit error
+                    p.setPen(QColor("#EF4444"))  # red
+                    p.drawText(c + QPointF(9, 12), "FAULT")  # mark
+            elif isinstance(part, fs.LinearAxis):  # rail and carriage
+                ex, ey = (part.x + part.stroke, part.y) if part.axis == "x" else (part.x, part.y + part.stroke)  # rail end
+                p.drawLine(c, self.to_px(ex, ey))  # rail
+                cc = self.to_px(*part.carriage())  # carriage
+                p.drawRect(QRectF(cc.x() - 6, cc.y() - 6, 12, 12))  # carriage
+            elif isinstance(part, fs.Scale):  # plate outline
+                tl = self.to_px(part.x - part.w / 2, part.y + part.h / 2)  # top left
+                p.drawRect(QRectF(tl.x(), tl.y(), part.w * s, part.h * s))  # plate
+            elif isinstance(part, fs.Stopper):  # blade across the belt
+                p.setPen(QPen(QColor("#EF4444") if part.up else QColor("#7F1D1D"), 4))  # thick when up
+                p.drawLine(c + QPointF(0, -10), c + QPointF(0, 10))  # blade
             elif isinstance(part, fs.LightTower):  # three lamps
                 for k, (tag, lamp) in enumerate(((part.red_tag, "#EF4444"), (part.amber_tag, "#F59E0B"), (part.green_tag, "#22C55E"))):  # each lamp
                     on = bool(tags.get(tag, False))  # lit?
@@ -120,7 +163,7 @@ class SceneView(QWidget):  # top-down drawing of the cell
                     p.drawEllipse(c + QPointF(0, k * 14), 6, 6)  # lamp
                 p.setBrush(Qt.NoBrush)  # reset
             else:  # sensors, emitter, button
-                on = bool(tags.get(getattr(part, "tag", ""), False))  # output state
+                on = bool(tags.get(getattr(part, "tag", ""), False)) if getattr(part, "tag", "") else False  # output state (analog sensors: non-zero)
                 if isinstance(part, fs.Button):  # button pressed state
                     on = part.pressed  # pressed
                 p.setBrush(col if on else Qt.NoBrush)  # filled when active
@@ -140,8 +183,8 @@ class SceneView(QWidget):  # top-down drawing of the cell
         x, y = self.to_m(pos)  # metres
         best, dist = None, 0.35  # nearest within 35 cm
         for part in self.scene.parts.values():  # each part
-            px = part.x + (getattr(part, "length", 0) / 2 if isinstance(part, fs.Conveyor) else 0)  # centre x
-            d = math.hypot(px - x, part.y - y)  # distance
+            px, py = part.point(part.length / 2) if isinstance(part, fs.Conveyor) else (part.x, part.y)  # centre (belts: middle of the belt)
+            d = math.hypot(px - x, py - y)  # distance
             if d < dist:  # closer
                 best, dist = part.name, d  # remember
         return best  # name or None
@@ -162,8 +205,12 @@ class SceneView(QWidget):  # top-down drawing of the cell
         if self.drag and not self.ws.running:  # dragging
             x, y = self.to_m(ev.position())  # metres
             part = self.scene.parts[self.drag]  # part
-            part.x = round(x - (getattr(part, "length", 0) / 2 if isinstance(part, fs.Conveyor) else 0), 2)  # snap to cm
-            part.y = round(y, 2)  # snap to cm
+            if isinstance(part, fs.Conveyor):  # belts are held by their middle
+                cx, cy = part.point(part.length / 2)  # current middle
+                part.x, part.y = round(part.x + x - cx, 2), round(part.y + y - cy, 2)  # move by the drag, snap to cm
+            else:  # other parts by their position
+                part.x, part.y = round(x, 2), round(y, 2)  # snap to cm
+            self.ws.view3d.rebuild(self.scene, self.selected, reframe=False)  # 3D follows the drag
             self.ws.ctx.project.dirty = True  # unsaved
             self.update()  # redraw
 
@@ -195,6 +242,15 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         self.palette.itemDoubleClicked.connect(lambda it: self.add_part(it.data(Qt.UserRole)))  # add on double-click
         self.splitter.insertWidget(0, self.palette)  # left side
         bar = QHBoxLayout()  # top bar
+        self.paused = False  # Pause holds the scene and the PLC where they are
+        for attr, text, tip, slot in (("play_btn", "Play", "Play (run the scene)", self.play), ("pause_btn", "Pause", "Pause (hold everything where it is)", self.pause),  # transport buttons
+                                      ("stop_btn", "Stop", "Stop (back to Edit, scene and PLC stop)", self.stop)):  # stop
+            b = QPushButton(text)  # Factory I/O-style transport button
+            b.setToolTip(tip)  # words for the symbol
+            b.setAccessibleName(tip.split(" (")[0])  # screen readers
+            b.clicked.connect(slot)  # action
+            setattr(self, attr, b)  # keep
+            bar.addWidget(b)  # add
         self.mode = QButtonGroup(self)  # Edit / Run toggle
         self.edit_btn = QRadioButton("Edit")  # edit mode
         self.run_btn = QRadioButton("Run")  # run mode
@@ -203,14 +259,36 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
             self.mode.addButton(b)  # group
             bar.addWidget(b)  # add
         self.run_btn.toggled.connect(self.set_running)  # switch
-        for text, slot in (("Reset", self.reset), ("Load FC-1 template", self.load_fc1), ("Send to FreeCAD", self.send_to_freecad), ("Save", self.save)):  # actions
+        bar.addWidget(QLabel("View"))  # view label
+        self.view_pick = QComboBox()  # 2D, 3D or both
+        self.view_pick.addItems(["2D + 3D", "2D", "3D"])  # choices
+        self.view_pick.currentTextChanged.connect(self.set_view_mode)  # switch
+        bar.addWidget(self.view_pick)  # add
+        bar.addWidget(QLabel("Clock"))  # pacing label
+        self.speed = QComboBox()  # real-time pacing
+        for text, val in SPEEDS:  # each choice
+            self.speed.addItem(text, val)  # entry
+        self.speed.currentIndexChanged.connect(lambda _i: self.session.set_speed(self.speed.currentData()))  # change pacing
+        bar.addWidget(self.speed)  # add
+        bar.addStretch(1)  # gap
+        from .hardware_link import LinkBadge  # hardware link status (late import: same session module)
+        self.link_badge = LinkBadge(self.session)  # hardware status + always-visible Disconnect
+        bar.addWidget(self.link_badge)  # right end of the first row
+        self.canvas_layout.addLayout(bar)  # first row: run controls
+        bar = QHBoxLayout()  # second row: scene and file actions
+        for text, slot in (("Reset", self.reset), ("FC-1 template", self.load_fc1), ("Iso", lambda: self.view3d.set_view("Isometric", -35.0, 25.0)),  # actions
+                           ("Top", lambda: self.view3d.set_view("Top", 0.0, 89.0)), ("Export STEP", self.export_step), ("FreeCAD macro", self.send_to_freecad), ("Save", self.save)):  # more
             b = QPushButton(text)  # button
             b.clicked.connect(slot)  # action
             bar.addWidget(b)  # add
         bar.addStretch(1)  # push left
-        self.canvas_layout.addLayout(bar)  # top of the canvas
-        self.view = SceneView(self)  # scene drawing
-        self.canvas_layout.addWidget(self.view, 1)  # fill
+        self.canvas_layout.addLayout(bar)  # second row
+        self.views = QSplitter(Qt.Horizontal)  # 2D and 3D side by side
+        self.view = SceneView(self)  # 2D scene drawing
+        self.view3d = FactoryView3D()  # 3D view of the same scene
+        self.views.addWidget(self.view)  # left
+        self.views.addWidget(self.view3d)  # right
+        self.canvas_layout.addWidget(self.views, 1)  # fill
         self.note = QLabel("")  # unmapped tags and messages
         self.note.setWordWrap(True)  # wrap
         self.canvas_layout.addWidget(self.note)  # under the scene
@@ -225,23 +303,15 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         self.inspector_layout.addWidget(self.props_box)  # add
         self.timer = QTimer(self)  # simulation timer
         self.timer.setInterval(50)  # 20 frames a second
-        self.timer.timeout.connect(self.advance)  # step
+        self.timer.setTimerType(Qt.PreciseTimer)  # steadier frame timing
+        self.timer.timeout.connect(self._frame)  # redraw (and step in fast mode)
+        self.pace_timer = QTimer(self)  # real-time pacing, much finer than the redraw
+        self.pace_timer.setInterval(2)  # every 2 ms (Windows timers resolve about 1 ms at best)
+        self.pace_timer.setTimerType(Qt.PreciseTimer)  # precise
+        self.pace_timer.timeout.connect(self._pace)  # run due scans
         self.refresh()  # first fill
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Factory I/O style keys (layout only)
-        return {"F5": "Run", "F6": "Edit", "Delete": "Remove part"}  # shortcuts
 
-    def keyPressEvent(self, ev) -> None:  # workspace keys
-        if ev.key() == Qt.Key_F5:  # run
-            self.run_btn.setChecked(True)  # Run mode
-        elif ev.key() == Qt.Key_F6:  # edit
-            self.edit_btn.setChecked(True)  # Edit mode
-        elif ev.key() == Qt.Key_Delete and self.view.selected and not self.running:  # delete
-            self.session.scene.remove(self.view.selected)  # remove
-            self.view.selected = None  # nothing selected
-            self.refresh()  # redraw
-        else:  # other keys
-            super().keyPressEvent(ev)  # default
 
     def refresh(self) -> None:  # redraw everything from the session
         rows = self.session.scene.tag_list()  # tags
@@ -253,6 +323,8 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         sc = self.session.scene  # scene
         self.counts.setText("Bins: " + ", ".join(f"{b}: " + ", ".join(f"{k} {v}" for k, v in kinds.items()) for b, kinds in sc.collected.items()) if sc.collected else "Bins: empty")  # counters
         self.view.update()  # redraw
+        if self.view3d.isVisible() or not self.running:  # 3D view shown (or Edit mode, where it is cheap)
+            self.view3d.rebuild(sc, self.view.selected, reframe=not self.running)  # same scene in 3D
 
     def show_props(self, name: str | None) -> None:  # property editor for a part
         while self.props.rowCount():  # clear the form
@@ -262,7 +334,7 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         part = self.session.scene.parts[name]  # part
         self.props.addRow(QLabel(f"{part.name} ({part.kind})"))  # title
         for f in fields(part):  # each field
-            if f.name.startswith("_") or f.name in ("name", "pos", "phase", "t", "holding", "tool_x", "tool_y", "pressed"):  # run state
+            if f.name.startswith("_") or f.name == "name" or f.name in fs.RUN_STATE or f.name == "pressed":  # run state
                 continue  # skip
             edit = QLineEdit(str(getattr(part, f.name)))  # value
             edit.editingFinished.connect(lambda e=edit, fn=f.name, pt=part: self._set_prop(pt, fn, e.text()))  # store on enter
@@ -297,23 +369,70 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
                 self.edit_btn.setChecked(True)  # back to Edit
                 return  # stay in Edit
             un = self.session.cosim.unmapped  # tags without a PLC tag
-            self.note.setText(f"Running on the PLC simulator. Tags with no PLC tag of the same name: {', '.join(un) if un else 'none'}.")  # status
+            who = "real hardware (" + self.session.link.mode.upper() + ")" if self.session.link.active else "the PLC simulator"  # who drives the scene
+            self.note.setText(f"Running on {who}. Tags not linked: {', '.join(un) if un else 'none'}.")  # status
             self.running = True  # Run mode
             self.session.animating = True  # this view drives the clock
             self.timer.start()  # animate
+            self.pace_timer.start()  # real-time scans
         elif not on and self.running:  # stop
+            self.paused = False  # clear Pause
             self.timer.stop()  # stop animation
+            self.pace_timer.stop()  # no more scans
             self.session.animating = False  # clock released
             self.session.stop_cosim()  # PLC STOP
             self.running = False  # Edit mode
             self.note.setText("Edit mode.")  # status
         self.refresh()  # redraw
 
-    def advance(self, seconds: float = 0.05) -> None:  # one timer frame of simulated time
+    def play(self) -> None:  # ▶: start, or carry on after Pause
+        if self.running and self.paused:  # paused
+            self.paused = False  # carry on
+            self.session.set_speed(self.session.speed)  # fresh pacer from now (no catch-up burst)
+            self.timer.start()  # animate
+            self.pace_timer.start()  # scans
+            self.note.setText("Running again after Pause.")  # status
+        elif not self.running:  # in Edit
+            self.run_btn.setChecked(True)  # same as Run
+
+    def pause(self) -> None:  # ⏸: hold scene and PLC (HIL: the real PLC keeps scanning but gets no new sensor values)
+        if self.running and not self.paused:  # running
+            self.paused = True  # hold
+            self.timer.stop()  # no frames
+            self.pace_timer.stop()  # no scans
+            held = " The real PLC keeps running but sees frozen sensor values." if self.session.link.active and self.session.link.mode == "hil" else ""  # HIL note
+            self.note.setText("Paused." + held)  # status
+
+    def stop(self) -> None:  # ■: back to Edit
+        self.paused = False  # clear
+        self.edit_btn.setChecked(True)  # same as Edit
+
+    def set_view_mode(self, mode: str) -> None:  # 2D, 3D or both
+        self.view.setVisible(mode in ("2D", "2D + 3D"))  # 2D
+        self.view3d.setVisible(mode in ("3D", "2D + 3D"))  # 3D
+        self.refresh()  # draw
+
+    def _pace(self) -> None:  # fine timer: run the scans that are due by now (real-time mode)
+        if self.session.cosim is not None and self.session.pacer is not None:  # paced run
+            self.session.pacer.pump()  # due ticks only, no redraw
+
+    def _frame(self) -> None:  # redraw timer: status, faults and pictures (and the stepping itself in fast mode)
+        if self.session.cosim is None:  # not running
+            return  # nothing
+        self.session.advance(self.timer.interval() / 1000.0)  # due ticks (fast mode: half a second of simulated time)
+        pace = self.session.pacer.stats.summary() if self.session.pacer is not None else "Fast mode: not paced to the wall clock."  # timing line
+        who = "real hardware (" + self.session.link.mode.upper() + ")" if self.session.link.active else "the PLC simulator"  # who drives the scene
+        self.note.setText(f"Running on {who}. {pace} 3D: {f3.LIMITS_3D}")  # status with the stated limits
+        self._after_step()  # faults and redraw
+
+    def advance(self, seconds: float = 0.05) -> None:  # run a fixed amount of simulated time (tests, single-step)
         cs = self.session.cosim  # co-simulation
         if cs is None:  # not running
             return  # nothing
         cs.run(seconds)  # PLC scans and scene steps
+        self._after_step()  # faults and redraw
+
+    def _after_step(self) -> None:  # common end of a step
         if self.session.runtime.state == "fault":  # PLC fault
             self.note.setText(f"PLC fault: {self.session.runtime.fault}")  # show it
             self.edit_btn.setChecked(True)  # stop
@@ -326,6 +445,12 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
     def save(self) -> None:  # save PLC and scene files
         self.session.save()  # write
         self.ctx.log("Saved the factory scene and PLC program")  # console
+
+    def export_step(self) -> Path:  # the cell layout as STEP (open it in FreeCAD or the CAD workspace)
+        path = self.ctx.project.path("cad/factory_cell.step")  # file
+        f3.export_step(self.session.scene, path)  # write
+        self.ctx.log(f"Exported the cell layout as STEP to {path} ({len(f3.bodies(self.session.scene, False))} solids; {f3.LIMITS_3D})")  # console
+        return path  # where
 
     def send_to_freecad(self) -> None:  # write a FreeCAD macro that builds the cell
         path = self.ctx.project.path("cad/factory_cell.FCMacro")  # file

@@ -27,5 +27,17 @@ a = Analysis(
 pyz = PYZ(a.pure)
 # The windowed executable
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Axiom Studio", console=False)
-# One folder with the exe and its libraries
-coll = COLLECT(exe, a.binaries, a.datas, name="Axiom Studio")
+
+# Second program in the same folder: engine setup and self-check (packaging/axiom_setup.py), run by the installer and the Start menu
+s = Analysis(
+    ["axiom_setup.py"],  # entry script
+    pathex=["."],  # engine_check.py sits next to it
+    hiddenimports=["engine_check"],  # imported after a sys.path change, so name it
+    excludes=["tkinter"],  # not used
+)
+# Its Python modules
+spyz = PYZ(s.pure)
+# The windowed setup executable (the installer reads its exit code and report file, so no console is needed)
+sexe = EXE(spyz, s.scripts, [], exclude_binaries=True, name="Axiom Engine Setup", console=False)
+# One folder with both programs and their shared libraries
+coll = COLLECT(exe, a.binaries, a.datas, sexe, s.binaries, s.datas, name="Axiom Studio")

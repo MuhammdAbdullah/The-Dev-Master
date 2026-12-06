@@ -1,0 +1,274 @@
+# Builds the ONE Windows installer of Axiom Studio with every engine inside, tests it on a real Windows runner, and publishes it as a GitHub pre-release
+name: Axiom Studio installer
+# When to build
+on:
+  # Pushes to the main build branch publish "axiom-studio-latest"
+  push:
+    # Only this branch (feature branches build through their pull request)
+    branches: [axiom-studio]
+    # Only when the app or this workflow changes
+    paths: ["axiom-studio/**", ".github/workflows/axiom-release.yml"]
+  # Pull requests that change the packaging publish "axiom-studio-packaging-preview"
+  pull_request:
+    # Into the main build branch
+    branches: [axiom-studio]
+    # Only packaging changes (other PRs do not need a 1-2 hour installer build)
+    paths: ["axiom-studio/packaging/**", ".github/workflows/axiom-release.yml"]
+  # Manual run from the Actions tab
+  workflow_dispatch:
+# Only the newest build of a branch matters: cancel older runs (each run takes one to two hours)
+concurrency:
+  # One group per branch
+  group: axiom-release-${{ github.head_ref || github.ref }}
+  # Stop the older run
+  cancel-in-progress: true
+# Releases are written by both jobs
+permissions:
+  # Create and update releases
+  contents: write
+# Jobs
+jobs:
+  # Linux engines for WSL 2 (ROS 2, Gazebo, MoveIt 2, OpenFOAM, openEMS): built only when packaging/wsl changes, then kept as a release used as build input
+  wsl-rootfs:
+    # Docker needs Linux
+    runs-on: ubuntu-24.04
+    # Building ROS 2 desktop and exporting it takes a while
+    timeout-minutes: 120
+    # The release tag that holds the root file system
+    outputs:
+      # Tag name for the Windows job
+      tag: ${{ steps.key.outputs.tag }}
+    # Steps
+    steps:
+      # Only the app folder (the repository is very large)
+      - uses: actions/checkout@v4
+        # Checkout options
+        with:
+          # Sparse checkout of the app only
+          sparse-checkout: axiom-studio
+      # Tag from the hash of the WSL recipe, so the same recipe is built once
+      - name: Recipe hash
+        # Step id for outputs
+        id: key
+        # Hash every file in packaging/wsl
+        run: |
+          key=$(cat axiom-studio/packaging/wsl/* | sha256sum | cut -c1-12)
+          echo "tag=axiom-wsl-rootfs-$key" >> "$GITHUB_OUTPUT"
+          if gh release view "axiom-wsl-rootfs-$key" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+        # gh needs the job token
+        env:
+          # Read releases
+          GH_TOKEN: ${{ github.token }}
+      # Make room on the runner for the ROS 2 image
+      - name: Free disk space
+        # Only when building
+        if: steps.key.outputs.exists != 'true'
+        # Remove big preinstalled SDKs that this job does not use
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      # Build the Ubuntu 24.04 image with the engines (apt checks every package signature)
+      - name: Docker build
+        # Only when building
+        if: steps.key.outputs.exists != 'true'
+        # Build from packaging/wsl/Dockerfile
+        run: docker build -t axiom-wsl axiom-studio/packaging/wsl
+      # Every engine must start inside the image, through the same launcher Windows uses
+      - name: Self-test inside the image
+        # Only when building
+        if: steps.key.outputs.exists != 'true'
+        # Runs /opt/axiom/selftest.sh
+        run: docker run --rm axiom-wsl /opt/axiom/selftest.sh
+      # Export, compress, split into parts under GitHub's 2 GB limit, and write checksums
+      - name: Export root file system
+        # Only when building
+        if: steps.key.outputs.exists != 'true'
+        # docker export gives exactly the tar that "wsl --import" wants
+        run: |
+          mkdir out
+          cid=$(docker create axiom-wsl)
+          docker cp "$cid:/opt/axiom/WSL_PACKAGES.txt" out/WSL_PACKAGES.txt
+          docker export "$cid" | pigz -6 > rootfs.tar.gz
+          size=$(pigz -dc rootfs.tar.gz | wc -c)
+          sum=$(sha256sum rootfs.tar.gz | cut -d' ' -f1)
+          printf '{"sha256": "%s", "uncompressed_bytes": %s, "compressed_bytes": %s, "created": "%s", "commit": "%s"}\n' "$sum" "$size" "$(stat -c %s rootfs.tar.gz)" "$(date -u +%Y-%m-%dT%H:%MZ)" "$GITHUB_SHA" > out/rootfs-info.json
+          split -b 1900M -d -a 2 rootfs.tar.gz out/axiom-wsl.tar.gz.part
+          rm rootfs.tar.gz
+          (cd out && sha256sum axiom-wsl.tar.gz.part* > SHA256SUMS)
+          cat out/rootfs-info.json; ls -l out
+      # Keep it as a release that later builds reuse (not meant for people: the installer contains it)
+      - name: Publish build input
+        # Only when building
+        if: steps.key.outputs.exists != 'true'
+        # gh uses the job token
+        env:
+          # Write access from the job permissions
+          GH_TOKEN: ${{ github.token }}
+        # Create the release with every part
+        run: >-
+          gh release create "${{ steps.key.outputs.tag }}" out/* --repo "$GITHUB_REPOSITORY" --target "${{ github.event.pull_request.head.sha || github.sha }}" --prerelease --title "Build input: Axiom Linux engines for WSL 2 (${{ steps.key.outputs.tag }})" --notes "Not an installer. Ubuntu 24.04 root file system with ROS 2 Jazzy, Gazebo Harmonic, MoveIt 2 and OpenFOAM, built from axiom-studio/packaging/wsl. The Axiom Studio installer contains it."
+
+  # The Windows installer
+  package:
+    # Needs the Linux engines first
+    needs: wsl-rootfs
+    # Windows runner
+    runs-on: windows-latest
+    # Downloads, compression and the install test take a while
+    timeout-minutes: 340
+    # Steps
+    steps:
+      # Only the app folder
+      - uses: actions/checkout@v4
+        # Checkout options
+        with:
+          # Sparse checkout of the app only
+          sparse-checkout: axiom-studio
+      # Python 3.12
+      - uses: actions/setup-python@v5
+        # Python version
+        with:
+          # Version used by the app
+          python-version: "3.12"
+      # Put the big folders on the drive with the most free space (junctions keep the paths the scripts expect)
+      - name: Pick the big drive
+        # PowerShell
+        shell: pwsh
+        # Find the drive with the most free space, make engines, dist and the temp folder live there
+        run: |
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[int]($_.Free/1GB)}}
+          $d = (Get-PSDrive -PSProvider FileSystem | Where-Object Free | Sort-Object Free -Descending | Select-Object -First 1).Root
+          $big = Join-Path $d "axb"
+          New-Item -ItemType Directory -Force "$big\engines", "$big\dist", "$big\tmp", "$big\wsl" | Out-Null
+          New-Item -ItemType Junction -Path axiom-studio\engines -Target "$big\engines" | Out-Null
+          New-Item -ItemType Junction -Path axiom-studio\dist -Target "$big\dist" | Out-Null
+          "TEMP=$big\tmp" >> $env:GITHUB_ENV
+          "TMP=$big\tmp" >> $env:GITHUB_ENV
+          "AXB=$big" >> $env:GITHUB_ENV
+      # App, its optional Python engines, PyInstaller, test tools and Inno Setup
+      - name: Install build tools
+        # Inside the app folder
+        working-directory: axiom-studio
+        # pip and Chocolatey
+        run: |
+          python -m pip install . pyinstaller cadquery-ocp gmsh python-snap7 asyncua pytest pytest-qt
+          choco install -y --no-progress innosetup
+      # Download the Linux engines built by the first job
+      - name: Download Linux engines
+        # gh uses the job token
+        env:
+          # Read releases
+          GH_TOKEN: ${{ github.token }}
+        # All parts, the checksum list, the package list and the info file
+        run: gh release download "${{ needs.wsl-rootfs.outputs.tag }}" --repo "${{ github.repository }}" --dir "$env:AXB\wsl"
+      # Download, verify and unpack every engine into axiom-studio\engines
+      - name: Bundle engines
+        # Inside the packaging folder
+        working-directory: axiom-studio/packaging
+        # Token for GitHub API lookups (release digests, latest versions)
+        env:
+          # Read-only use
+          GH_TOKEN: ${{ github.token }}
+        # Unpinned downloads (no published checksum) are allowed but recorded as UNPINNED in the notices
+        run: ./bundle_engines.ps1 -WslRootfsDir "$env:AXB\wsl" -AllowUnpinned
+      # Packaging tests (manifest, notices, self-check, setup window)
+      - name: Packaging tests
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Headless Qt
+        env:
+          # No screen on the runner
+          QT_QPA_PLATFORM: offscreen
+        # Run them
+        run: python -m pytest -q -rs packaging/tests
+      # Start every bundled Windows engine on this real Windows machine (WSL 2 cannot run on hosted runners)
+      - name: Engine self-check (bundled engines)
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Check the engines folder; fails if a required engine does not start
+        run: |
+          $env:AXIOM_ENGINES_DIR = (Resolve-Path engines).Path
+          python packaging/axiom_setup.py --self-check "$env:AXB\engine-check.json" --no-wsl
+          $code = $LASTEXITCODE
+          Copy-Item "$env:AXB\engine-check.txt" engines\ENGINE_CHECK_CI.txt
+          exit $code
+      # Freeze the app and the setup program into one folder
+      - name: PyInstaller
+        # Inside the packaging folder
+        working-directory: axiom-studio/packaging
+        # Build into ../dist
+        run: pyinstaller --noconfirm --distpath ../dist --workpath "$env:AXB\build" axiom-studio.spec
+      # Start the packaged app headless, open every workspace and list the engines it finds
+      - name: Smoke test the packaged app
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Engines found through AXIOM_ENGINES_DIR (no copy of the many GB)
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:AXIOM_ENGINES_DIR = (Resolve-Path engines).Path
+          Start-Process -Wait -FilePath "dist\Axiom Studio\Axiom Studio.exe" -ArgumentList "--smoke-test", "$env:AXB\smoke.txt"
+          Get-Content "$env:AXB\smoke.txt"
+          if (-not (Select-String -Quiet "SMOKE TEST OK" "$env:AXB\smoke.txt")) { exit 1 }
+      # Licence notices for every engine and Python package
+      - name: Third-party notices
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Written into the engines folder so the installer ships it
+        run: python packaging/make_notices.py engines engines\THIRD_PARTY_NOTICES.txt
+      # Make the installer (split into parts under 2 GB)
+      - name: Inno Setup
+        # Inside the packaging folder
+        working-directory: axiom-studio/packaging
+        # Version 0.1.<run number>
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "/DAppVer=0.1.${{ github.run_number }}" installer.iss'
+      # Real install test: silent install, check the installed engines, silent uninstall, make sure nothing is left
+      - name: Install, check and uninstall
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Each step must succeed
+        run: |
+          $setup = (Get-ChildItem dist\installer\*.exe | Select-Object -First 1).FullName
+          $dir = "$env:AXB\installed\Axiom Studio"
+          $t = Measure-Command { $p = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$dir`"", "/LOG=`"$env:AXB\install.log`"" }
+          "install exit $($p.ExitCode) in $([int]$t.TotalMinutes) min"
+          if ($p.ExitCode) { Get-Content -Tail 40 "$env:AXB\install.log"; exit 1 }
+          $bytes = (Get-ChildItem -Recurse -File $dir | Measure-Object Length -Sum).Sum
+          "INSTALLED SIZE: {0:N1} GB" -f ($bytes / 1GB) | Tee-Object "$env:AXB\sizes.txt"
+          $c = Start-Process -Wait -PassThru -FilePath "$dir\Axiom Engine Setup.exe" -ArgumentList "--self-check", "$env:AXB\installed-check.json", "--no-wsl"
+          Get-Content "$env:AXB\installed-check.txt"
+          if ($c.ExitCode) { "installed engine check failed"; exit 1 }
+          Get-Content "$env:LOCALAPPDATA\Axiom Studio\engine-check.txt" -ErrorAction SilentlyContinue
+          Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/PURGE"
+          for ($i = 0; $i -lt 120 -and (Test-Path $dir); $i++) { Start-Sleep 5 }
+          if (Test-Path $dir) { "UNINSTALL LEFT FILES:"; Get-ChildItem -Recurse $dir | Select-Object -First 20 FullName; exit 1 }
+          $key = Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object { $_.PSChildName -like "*6F1C2B7E*" }
+          if ($key) { "uninstall registry entry still there"; exit 1 }
+          "uninstall removed everything"
+      # Show the sizes in the log
+      - name: Sizes
+        # Inside the app folder
+        working-directory: axiom-studio
+        # Installer parts and installed size
+        run: |
+          Get-ChildItem dist\installer | Format-Table Name, @{n='MB';e={[int]($_.Length/1MB)}}
+          "INSTALLER TOTAL: {0:N1} GB" -f ((Get-ChildItem dist\installer | Measure-Object Length -Sum).Sum / 1GB) | Tee-Object -Append "$env:AXB\sizes.txt"
+      # Publish: axiom-studio push or manual run -> "axiom-studio-latest", packaging pull request -> "axiom-studio-packaging-preview"
+      - name: Publish release
+        # The main branch, or a pull request from this repository (fork PRs have no write token)
+        if: github.ref == 'refs/heads/axiom-studio' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        # gh uses the job token
+        env:
+          # Write access from the job permissions
+          GH_TOKEN: ${{ github.token }}
+        # Replace the old release of that name with this build
+        working-directory: axiom-studio
+        # Upload every installer part plus notices and reports
+        run: |
+          $tag = if ("${{ github.ref }}" -eq "refs/heads/axiom-studio") { "axiom-studio-latest" } else { "axiom-studio-packaging-preview" }
+          $title = if ($tag -eq "axiom-studio-latest") { "Axiom Studio (latest build)" } else { "Axiom Studio (packaging preview)" }
+          $sizes = (Get-Content "$env:AXB\sizes.txt") -join "; "
+          $notes = "Automatic build of ${{ github.head_ref || github.ref_name }} at ${{ github.event.pull_request.head.sha || github.sha }}. ONE installer with every engine inside. Download ALL files below (the .exe and every .bin) into one folder, then run the .exe. $sizes. Early build: see axiom-studio/INSTALL.md and docs/progress.md for what is tested on Windows."
+          Copy-Item engines\THIRD_PARTY_NOTICES.txt dist\installer\
+          Copy-Item engines\ENGINE_CHECK_CI.txt dist\installer\
+          gh release delete $tag --cleanup-tag -y --repo ${{ github.repository }}; $global:LASTEXITCODE = 0
+          gh release create $tag (Get-ChildItem dist\installer\*).FullName --repo ${{ github.repository }} --target ${{ github.event.pull_request.head.sha || github.sha }} --prerelease --title $title --notes $notes

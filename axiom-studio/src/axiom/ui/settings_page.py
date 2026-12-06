@@ -2,6 +2,12 @@
 
 from __future__ import annotations  # allow modern type hints
 
+import json  # engine check report
+import os  # LOCALAPPDATA
+import subprocess  # start the setup tool
+import sys  # where the app runs from
+from pathlib import Path  # paths
+
 from PySide6.QtCore import Signal as QtSignal  # Qt signal type
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,  # widgets
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel,  # more widgets
@@ -11,12 +17,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,  # widgets
 from ..core.settings import mask_key  # safe key display
 from ..engines.discovery import discover_engines  # which engines are installed
 from .context import AppContext  # shared state
+from .shortcuts_ui import ShortcutEditor  # keyboard shortcut editor
 
 
 class SettingsPage(QWidget):  # the Settings screen
     """Edits AppContext.settings; emits applied() after saving."""  # class purpose
 
     applied = QtSignal()  # tells the main window to re-theme and refresh
+    shortcuts_changed = QtSignal()  # a key was changed in the shortcut editor
 
     def __init__(self, ctx: AppContext) -> None:  # build the screen
         super().__init__()  # Qt widget setup
@@ -40,6 +48,9 @@ class SettingsPage(QWidget):  # the Settings screen
         self.theme.addItems(["dark", "light"])  # choices
         self.theme.setCurrentText(s.theme)  # current value
         f.addRow("Theme", self.theme)  # row
+        self.workspace_themes = QCheckBox("Familiar colours per workspace (PCB dark, CAD light grey, PLC light...); off uses the theme above everywhere")  # per-workspace themes
+        self.workspace_themes.setChecked(getattr(s, "workspace_themes", True))  # current value
+        f.addRow("Workspace themes", self.workspace_themes)  # row
         self.mode = QComboBox()  # user mode picker
         self.mode.addItems(["pro", "field", "learn"])  # engineer, electrician, student
         self.mode.setCurrentText(s.mode)  # current value
@@ -108,13 +119,43 @@ class SettingsPage(QWidget):  # the Settings screen
         f = QFormLayout(eng)  # rows
         for info in discover_engines(s.engine_paths):  # each known engine
             f.addRow(info.title, QLabel(info.path or "not found"))  # name and path
+        self.check_label = QLabel(self.last_check_text())  # last report from the setup tool
+        self.check_label.setWordWrap(True)  # long lines wrap
+        f.addRow("Last engine check", self.check_label)  # row
+        self.setup_button = QPushButton("Check engines / Set up engines")  # starts Axiom Engine Setup
+        self.setup_button.setToolTip("Runs Axiom Engine Setup.exe from the install folder")  # explain
+        self.setup_button.setEnabled(setup_tool_path() is not None)  # only when installed
+        self.setup_button.clicked.connect(self.run_engine_setup)  # start it
+        f.addRow("", self.setup_button)  # row
         layout.addWidget(eng)  # add group
+
+        self.shortcut_editor = ShortcutEditor(ctx.shortcuts, self.shortcuts_changed.emit)  # per-workspace keys, clash check, cheat sheet
+        layout.addWidget(self.shortcut_editor)  # add group
 
         save = QPushButton("Save settings")  # main action
         save.setObjectName("Primary")  # primary style
         save.clicked.connect(self.save)  # wire it
         layout.addWidget(save)  # add it
         layout.addStretch(1)  # push everything up
+
+    def last_check_text(self) -> str:  # one line from engine-check.json
+        report = engine_check_report()  # parsed report or None
+        if report is None:  # never run
+            return "No check yet"  # say so
+        items = report.get("results", []) if isinstance(report, dict) else []  # one entry per engine check
+        if not isinstance(items, list):  # unknown shape
+            return "Report found (unreadable format)"  # say so
+        ok = sum(1 for e in items if isinstance(e, dict) and e.get("status") == "ok")  # working engines
+        return f"{ok} of {len(items)} engines passed"  # summary
+
+    def run_engine_setup(self) -> bool:  # start the setup tool without waiting
+        tool = setup_tool_path()  # where it is
+        if tool is None:  # running from source
+            self.ctx.log("Axiom Engine Setup is only in the installed app")  # explain
+            return False  # nothing started
+        subprocess.Popen([str(tool)], cwd=str(tool.parent))  # start it, the app keeps running
+        self.ctx.log(f"Started {tool.name}")  # console note
+        return True  # started
 
     def save_key(self) -> None:  # store the typed key
         key = self.key_input.text().strip()  # typed text
@@ -132,6 +173,7 @@ class SettingsPage(QWidget):  # the Settings screen
     def save(self) -> None:  # copy fields into settings and write them
         s = self.ctx.settings  # short name
         s.theme = self.theme.currentText()  # theme
+        s.workspace_themes = self.workspace_themes.isChecked()  # per-workspace themes
         s.mode = self.mode.currentText()  # mode
         s.layout_preset = self.preset.currentText()  # preset
         s.reduce_motion = self.reduce_motion.isChecked()  # motion
@@ -141,6 +183,25 @@ class SettingsPage(QWidget):  # the Settings screen
         s.ai_monthly_limit_usd = self.limit.value()  # limit
         s.ram_limit_gb = self.ram.value()  # RAM cap
         s.solver_ram_gb = min(self.solver_ram.value(), self.ram.value())  # solver share cannot exceed the cap
+        s.shortcut_overrides = self.ctx.shortcuts.overrides()  # changed keys only
         s.save()  # write settings.json (no key inside)
         self.ctx.log("Settings saved")  # console note
         self.applied.emit()  # tell the main window
+
+
+def setup_tool_path() -> Path | None:  # Axiom Engine Setup.exe next to the installed app
+    if not getattr(sys, "frozen", False):  # running from source
+        return None  # no setup tool
+    tool = Path(sys.executable).parent / "Axiom Engine Setup.exe"  # beside Axiom Studio.exe
+    return tool if tool.exists() else None  # only if present
+
+
+def engine_check_report() -> dict | list | None:  # %LOCALAPPDATA%\Axiom Studio\engine-check.json
+    base = os.environ.get("LOCALAPPDATA")  # Windows per-user data
+    if not base:  # not Windows
+        return None  # no report
+    path = Path(base) / "Axiom Studio" / "engine-check.json"  # report file
+    try:  # it may be missing or half written
+        return json.loads(path.read_text(encoding="utf-8"))  # parsed
+    except (OSError, ValueError):  # missing or bad
+        return None  # no report

@@ -52,9 +52,39 @@ class BoardView(QGraphicsView):  # 2D board drawing: outline and footprints
         if reference in self.items_by_ref:  # selected one exists
             self.centerOn(self.items_by_ref[reference])  # keep it centred
 
-    def wheelEvent(self, event) -> None:  # zoom with the mouse wheel
-        factor = 1.2 if event.angleDelta().y() > 0 else 1 / 1.2  # in or out
-        self.scale(factor, factor)  # zoom
+    def wheelEvent(self, event) -> None:  # familiar PCB-tool wheel: scroll, Shift+wheel sideways, Ctrl+wheel zoom at the cursor
+        if event.modifiers() & Qt.ControlModifier:  # Ctrl held: zoom
+            factor = 1.2 if event.angleDelta().y() > 0 else 1 / 1.2  # in or out
+            self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)  # zoom where the pointer is
+            self.scale(factor, factor)  # zoom
+        elif event.modifiers() & Qt.ShiftModifier:  # Shift held: scroll left/right
+            bar = self.horizontalScrollBar()  # horizontal bar
+            bar.setValue(bar.value() - event.angleDelta().y())  # move it
+        else:  # plain wheel: scroll up/down
+            super().wheelEvent(event)  # Qt scrolls vertically
+
+    def mousePressEvent(self, event) -> None:  # right-drag pans, like the familiar PCB tool
+        if event.button() == Qt.RightButton:  # right button
+            self._pan_from = event.position()  # start of the pan
+            event.accept()  # handled
+        else:  # other buttons
+            super().mousePressEvent(event)  # default (left-drag also pans)
+
+    def mouseMoveEvent(self, event) -> None:  # move while right-dragging
+        start = getattr(self, "_pan_from", None)  # pan start, if panning
+        if start is not None:  # panning
+            d = event.position() - start  # movement
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - int(d.x()))  # move sideways
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - int(d.y()))  # move up/down
+            self._pan_from = event.position()  # new start
+        else:  # not panning
+            super().mouseMoveEvent(event)  # default
+
+    def mouseReleaseEvent(self, event) -> None:  # end the pan
+        if event.button() == Qt.RightButton:  # right button
+            self._pan_from = None  # stop panning
+        else:  # other buttons
+            super().mouseReleaseEvent(event)  # default
 
 
 class Workspace(WorkspaceWidget):  # Circuit and PCB
@@ -79,6 +109,7 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
         self.tabs.addTab(self.sch_table, "Schematic")  # tab
         self.tabs.addTab(self.board, "PCB")  # tab
         self.tabs.addTab(self.pin_table, "Pin map")  # tab
+        self.tabs.currentChanged.connect(lambda _i: self.shortcut_context_changed.emit())  # schematic and board have their own keys
         self.canvas_layout.addWidget(self.tabs, 1)  # fill the canvas
         self.status = QLabel("Engine: KiCad. Files stay in KiCad format; nothing is locked in.")  # honest status line
         self.status.setWordWrap(True)  # wrap
@@ -92,8 +123,9 @@ class Workspace(WorkspaceWidget):  # Circuit and PCB
         self.refresh()  # first fill
         self._load_saved_files()  # show files the project already knows
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Altium/OrCAD-style keys (layout conventions only)
-        return {"P": "place part", "W": "wire", "Space": "rotate", "X": "flip X", "Y": "flip Y", "Tab": "properties while placing", "*": "next layer", "2": "2D", "3": "3D"}  # proposals, checked against the real tools before fixing
+
+    def shortcut_context(self) -> str:  # schematic keys on the Schematic tab, board keys on the PCB tab
+        return {"Schematic": "schematic", "PCB": "board"}.get(self.tabs.tabText(self.tabs.currentIndex()), "editor")  # live context
 
     # ---- views ---------------------------------------------------------------
     def refresh(self) -> None:  # rebuild tree, tables and pin map from the model

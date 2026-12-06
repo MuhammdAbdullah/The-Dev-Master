@@ -14,11 +14,13 @@ from typing import Any  # generic values
 
 from ..core.model import Link, Part, Signal  # shared model records
 from ..engines import factory_sim as fs  # factory scene
+from ..engines import hw_link  # hardware link (HIL, Monitor)
 from ..engines import modbus  # Modbus
 from ..engines.plc_project import PLC_FILE, PlcProject, PouSource, Tag, Task  # PLC project
-from ..engines.plc_runtime import PlcRuntime  # simulator
+from ..engines.plc_runtime import PlcRuntime, RealTimePacer  # simulator and real-time pacing
 
 SCENE_FILE = "factory/scene.axiom.json"  # where the scene lives in the project folder
+LINK_FILE = "factory/hw_link.json"  # hardware link connection settings
 
 # name, type, address, comment, initial  (inputs %I, outputs %Q, HMI set points %M)
 FC1_TAGS = [  # the FC-1 tag table
@@ -34,6 +36,9 @@ FC1_TAGS = [  # the FC-1 tag table
     ("Arm_Busy", "BOOL", "%IX1.1", "Robot arm moving", ""),  # arm busy
     ("Arm_Done", "BOOL", "%IX1.2", "Robot arm finished a cycle", ""),  # arm done
     ("MOTOR_RPM", "INT", "%IW0", "Conveyor motor speed from the driver (Modbus RTU)", ""),  # feedback
+    ("CV1_Count", "INT", "%IW1", "Belt encoder on CV1, 100 pulses per metre (wraps at 32767)", ""),  # encoder
+    ("Vision_Code", "INT", "%IW2", "Vision sensor at the infeed: 0 none, 1 plastic, 2 metal", ""),  # vision
+    ("Box_Grams", "INT", "%IW3", "Scale under the end stop: grams on the plate", ""),  # scale
     ("MOTOR_EN", "BOOL", "%QX0.0", "Conveyor motor enable to driver X2 (24 V)", ""),  # enable
     ("Feeder_On", "BOOL", "%QX0.1", "Box feeder enable", ""),  # feeder
     ("PU_Extend", "BOOL", "%QX0.2", "Pusher valve solenoid", ""),  # valve
@@ -123,6 +128,9 @@ def build_fc1_scene() -> fs.Scene:  # the FC-1 cell layout (metres; placeholder 
     s.add(fs.Pusher("PU1", 3.0, 0.35, stroke=0.9, plate=0.3, direction=-1, speed=0.6, extend_tag="PU_Extend", extended_tag="PU_Ext", retracted_tag="PU_Ret"))  # pusher
     s.add(fs.Bin("Reject", 3.0, -0.75, w=0.6, h=1.0))  # reject bin beside the belt
     s.add(fs.PhotoEye("PE_End", 4.9, 0.0, tag="PE_End"))  # end eye
+    s.add(fs.Encoder("ENC1", 0.1, -0.3, conveyor="CV1", ppm=100.0, tag="CV1_Count"))  # belt encoder
+    s.add(fs.VisionSensor("CAM1", 1.4, 0.0, tag="Vision_Code"))  # vision sensor at the infeed
+    s.add(fs.Scale("SC1", 4.85, 0.0, w=0.3, h=0.5, tag="Box_Grams"))  # scale under the end stop
     s.add(fs.RobotArm("Arm", 5.4, 0.6, pick_x=4.9, pick_y=0.0, place_x=6.2, place_y=0.6, start_tag="Arm_Start", busy_tag="Arm_Busy", done_tag="Arm_Done"))  # arm
     s.add(fs.Bin("Out", 6.2, 0.6, w=0.6, h=0.6))  # good parts bin
     s.add(fs.LightTower("Stack", 0.0, 1.0, red_tag="Lamp_Red", amber_tag="Lamp_Amber", green_tag="Lamp_Green"))  # stack light
@@ -131,6 +139,60 @@ def build_fc1_scene() -> fs.Scene:  # the FC-1 cell layout (metres; placeholder 
     s.add(fs.Button("EStop", -0.6, 0.6, tag="EStop", normally_closed=True, latching=True))  # e-stop
     s.reset()  # initial state
     return s  # finished
+
+
+# ---- FC-1 control wiring: every PLC point wired to its field device (feeds the I/O mapping table) ----
+
+FC1_FIELD = {  # tag -> (device kind, device tag, field terminal, description)
+    "Start_PB": ("pushbutton_no", "-S1", "14", "Start push button"),  # start
+    "Stop_PB": ("pushbutton_nc", "-S2", "12", "Stop push button"),  # stop
+    "EStop": ("estop", "-S0", "12", "Emergency stop (simulated logic only, not a safety function)"),  # e-stop
+    "PE_In": ("sensor_pnp", "-B1", "4", "Photo-eye infeed"),  # sensor
+    "PX_Metal": ("sensor_pnp", "-B2", "4", "Inductive sensor metal"),  # sensor
+    "PE_Push": ("sensor_pnp", "-B3", "4", "Photo-eye pusher"),  # sensor
+    "PE_End": ("sensor_pnp", "-B4", "4", "Photo-eye end stop"),  # sensor
+    "PU_Ext": ("sensor_pnp", "-B5", "4", "Reed switch pusher out"),  # reed
+    "PU_Ret": ("sensor_pnp", "-B6", "4", "Reed switch pusher in"),  # reed
+    "Arm_Busy": ("generic", "-A2", "1", "Robot controller: busy"),  # robot
+    "Arm_Done": ("generic", "-A2", "2", "Robot controller: done"),  # robot
+    "MOTOR_EN": ("generic", "-A3", "1", "Conveyor driver X2 enable"),  # driver
+    "Feeder_On": ("contactor_coil", "-K2", "A1", "Feeder contactor"),  # feeder
+    "PU_Extend": ("solenoid", "-Y1", "1", "Pusher valve solenoid"),  # valve
+    "Arm_Start": ("generic", "-A2", "1", "Robot controller: start"),  # robot
+    "Lamp_Green": ("lamp", "-P1", "X1", "Stack light green"),  # lamp
+    "Lamp_Amber": ("lamp", "-P2", "X1", "Stack light amber"),  # lamp
+    "Lamp_Red": ("lamp", "-P3", "X1", "Stack light red"),  # lamp
+}  # end field devices
+
+
+def build_fc1_wiring():  # control page: PLC points -A1 wired to the field devices, wire signal = PLC tag
+    from ..engines.wiring import Wiring  # electrical model
+    w = Wiring("FC-1 test cell")  # wiring
+    w.pages = ["Power", "Control", "PLC inputs", "PLC outputs"]  # pages like an EPLAN project
+    made: dict[tuple[str, str], object] = {}  # (tag, kind) -> device, so -A2 robot signals share one device per kind
+    row = {"in": 0, "out": 0}  # rows per page
+    for name, typ, addr, comment, _ in FC1_TAGS:  # each addressed bit
+        if typ != "BOOL" or not addr or name not in FC1_FIELD:  # bits with a field device only
+            continue  # skip
+        kind, dtag, term, desc = FC1_FIELD[name]  # field device
+        out = addr.startswith("%Q")  # output point?
+        page = 4 if out else 3  # page
+        side = "out" if out else "in"  # counter
+        y = 80 + row[side] * 60  # row position
+        row[side] += 1  # next row
+        point = w.add_device("-A1", "plc_output" if out else "plc_input", plc_address=addr, description=comment, page=page, x=120, y=y)  # PLC point
+        key = (dtag, kind + side)  # one field device per tag and side
+        dev = made.get(key)  # existing
+        if dev is None:  # new device
+            terms = ["1", "2"] if kind == "generic" else None  # robot and driver connectors
+            dev = w.add_device(dtag, kind, description=desc, page=page, x=420, y=y, **({"terminals": terms} if terms else {}))  # field device
+            made[key] = dev  # remember
+        if out:  # PLC output drives the field device
+            w.connect(point, "Q", dev, term, signal=name, colour="BU")  # wire (24 V DC control: dark blue)
+        else:  # field device feeds the PLC input
+            w.connect(dev, term, point, "I", signal=name, colour="BU")  # wire
+    w.number_wires()  # wire numbers
+    return w  # wiring
 
 
 # ---- motor driver model (stands in for the custom driver PCB firmware) -------
@@ -202,6 +264,9 @@ def load_factory_cell(project: Any) -> None:  # add FC-1 to an Axiom project (on
         project.undo.end_macro()  # close the undo step
     plc.save(project.path(PLC_FILE))  # PLC file
     save_scene(scene, project.path(SCENE_FILE))  # scene file
+    from ..engines.wiring import WIRING_FILE, save_project_wiring  # electrical model
+    if not project.path(WIRING_FILE).exists():  # never overwrite a drawing the user already has
+        save_project_wiring(project, build_fc1_wiring())  # control wiring for the I/O mapping
     m.files["plc_project"] = PLC_FILE  # register the file role
     m.files["factory_scene"] = SCENE_FILE  # register the file role
     sess = _SESSIONS.get(project)  # live session, if any
@@ -242,6 +307,9 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.opcua = None  # OPC UA server
         self.listeners: list = []  # callables() when files reload
         self.animating = False  # True while the factory view drives the simulated clock
+        self.pacer: RealTimePacer | None = None  # wall-clock pacing of the co-simulation (None = not paced)
+        self.speed = 1.0  # 1.0 real time, 0.5 slower, 2.0 faster, 0 = as fast as possible
+        self.link = hw_link.HardwareLink()  # hardware link (simulation only until connected)
         self.reload()  # read files
 
     def reload(self) -> None:  # read the PLC and scene files
@@ -251,6 +319,12 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.scene = load_scene(scene_path) if scene_path.exists() else fs.Scene()  # scene
         self.runtime = PlcRuntime(self.plc)  # fresh simulator
         self.cosim = None  # not running
+        ep_path = self.project.path(LINK_FILE)  # saved connection settings
+        if ep_path.exists() and not self.link.active:  # load them (never while connected)
+            import json  # JSON
+            known = set(hw_link.Endpoint.__dataclass_fields__)  # accepted keys
+            self.link.endpoint = hw_link.Endpoint(**{k: v for k, v in json.loads(ep_path.read_text(encoding="utf-8")).items() if k in known})  # settings
+        self.link.io_map = self.load_io_map()  # mapping for the hardware link
         for fn in list(self.listeners):  # tell workspaces
             fn()  # refresh
 
@@ -260,7 +334,40 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.project.model.files["plc_project"] = PLC_FILE  # register
         self.project.model.files["factory_scene"] = SCENE_FILE  # register
 
-    def start_cosim(self) -> Any:  # compile, start the PLC and link it to the scene
+    # ---- hardware link -----------------------------------------------------
+    def wiring_refs(self) -> dict[str, str]:  # signal -> electrical drawing reference
+        from ..engines.wiring import WIRING_FILE, Wiring  # electrical model
+        path = self.project.path(WIRING_FILE)  # wiring file
+        return hw_link.wiring_references(Wiring.load(path)) if path.exists() else {}  # references or none
+
+    def default_io_map(self, proto: str | None = None) -> hw_link.IoMap:  # mapping built from the scene, the PLC tags and the drawing
+        plc_tags = {t.name: (t.address, t.type) for t in self.plc.tags}  # PLC side
+        return hw_link.build_io_map(proto or self.link.endpoint.protocol, self.scene.tag_list(), plc_tags, self.wiring_refs())  # rows
+
+    def load_io_map(self) -> hw_link.IoMap:  # saved mapping, or a fresh default
+        path = self.project.path(hw_link.IO_MAP_FILE)  # file
+        if path.exists():  # saved
+            m = hw_link.IoMap.load(path)  # read
+            refs = self.wiring_refs()  # drawing may have changed
+            for p in m.points:  # refresh the drawing column
+                p.wiring = refs.get(p.tag, p.wiring)  # current reference
+            return m  # mapping
+        return self.default_io_map()  # default
+
+    def save_io_map(self) -> Path:  # write the mapping and the connection settings (no passwords exist in them)
+        import json  # JSON
+        from dataclasses import asdict  # record -> dict
+        ep = self.project.path(LINK_FILE)  # settings file
+        ep.parent.mkdir(parents=True, exist_ok=True)  # folder
+        ep.write_text(json.dumps(asdict(self.link.endpoint), indent=2), encoding="utf-8")  # settings
+        return self.link.io_map.save(self.project.path(hw_link.IO_MAP_FILE))  # mapping file
+
+    def start_cosim(self) -> Any:  # compile, start the PLC and link it to the scene (or let real hardware drive it)
+        if self.link.mode in ("hil", "monitor") and self.link.active:  # real hardware in charge
+            self.scene.reset()  # fresh scene
+            self.cosim = hw_link.LinkCoSim(self.scene, self.link)  # scene driven by the link
+            self.pacer = RealTimePacer(self.cosim.tick, self.cosim.tick_ms, 1.0)  # real hardware runs in real time only
+            return _LinkStart()  # nothing to compile here
         result = self.runtime.start()  # compile and RUN
         if not result.ok:  # errors
             return result  # caller shows them
@@ -268,11 +375,39 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.driver = MotorDriverModel()  # driver on RS-485
         extra = [self.driver, self._comms_tick]  # per-tick extras
         self.cosim = fs.CoSim(self.scene, self.runtime, extra)  # link
+        self.pacer = RealTimePacer(self.cosim.tick, self.runtime.base_ms, self.speed or 1.0) if self.speed else None  # real-time pacing
         return result  # success
 
+    def disconnect_hardware(self) -> None:  # Disconnect button (any workspace) and STOP ALL
+        was = self.link.active  # linked?
+        self.link.disconnect()  # safe values, close
+        if was and isinstance(self.cosim, hw_link.LinkCoSim):  # the scene was driven by hardware
+            self.stop_cosim()  # stop it
+
+    def advance(self, wall_s: float) -> int:  # move the co-simulation on: paced to the wall clock, or wall_s of simulated time when not paced
+        if self.cosim is None:  # not running
+            return 0  # nothing
+        if self.pacer is not None:  # real-time mode
+            return self.pacer.pump()  # every tick due by now
+        before = self.runtime.scans  # scans so far
+        self.cosim.run(max(wall_s, 0.5))  # fast mode: at least half a simulated second per frame
+        if isinstance(self.cosim, hw_link.LinkCoSim):  # no PLC scans counted here
+            return 0  # ticks are scene steps
+        return self.runtime.scans - before  # scans run
+
+    def set_speed(self, speed: float) -> None:  # change the pacing while running (0 = fast)
+        self.speed = speed  # remember
+        if isinstance(self.cosim, hw_link.LinkCoSim):  # real hardware: always real time
+            return  # unchanged
+        if self.cosim is not None:  # running: new pacer from now
+            self.pacer = RealTimePacer(self.cosim.tick, self.runtime.base_ms, speed) if speed else None  # restart pacing
+
     def stop_cosim(self) -> None:  # stop everything
+        if isinstance(self.cosim, hw_link.LinkCoSim):  # hardware drove the scene
+            self.link.values.clear()  # forget live values
         self.runtime.stop()  # PLC to STOP
         self.cosim = None  # unlink
+        self.pacer = None  # no pacing
 
     def _comms_tick(self, cosim: fs.CoSim, dt: float) -> None:  # keep comms servers in step with the PLC
         if self.modbus_bridge is not None:  # HMI link on
@@ -298,7 +433,13 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         if self.opcua is not None:  # OPC UA
             self.opcua.stop()  # stop
             self.opcua = None  # forget
+        self.link.disconnect()  # hardware link (safe values first)
         self.stop_cosim()  # PLC
+
+
+class _LinkStart:  # start_cosim result when real hardware drives the scene
+    ok = True  # nothing to compile
+    problems: list = []  # no problems
 
 
 _SESSIONS: "weakref.WeakKeyDictionary[Any, CellSession]" = weakref.WeakKeyDictionary()  # project -> session

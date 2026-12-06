@@ -91,3 +91,12 @@ def test_api_key_memory_fallback():  # key store without a keychain
     assert mask_key(store.get("anthropic")) == "sk-ant-…mnop"  # only ends shown
     store.clear("anthropic")  # delete it
     assert store.get("anthropic") is None  # gone
+
+
+def test_discovery_finds_bundled_cmd_wrappers(tmp_path, monkeypatch):  # engines\wsl\bin\ros2.cmd (ROS 2 in WSL 2) is found like an .exe
+    from axiom.engines import discovery  # engine finder
+    (tmp_path / "wsl" / "bin").mkdir(parents=True)  # bundled WSL wrapper folder
+    (tmp_path / "wsl" / "bin" / "ros2.cmd").write_text("@echo off\n")  # wrapper
+    (tmp_path / "wsl" / "bin" / "ros2-extra.cmd").write_text("@echo off\n")  # similar name that must not match
+    monkeypatch.setenv("AXIOM_ENGINES_DIR", str(tmp_path))  # point discovery at it
+    assert discovery.find_engine("ros2") == str(tmp_path / "wsl" / "bin" / "ros2.cmd")  # exact wrapper found
