@@ -13,6 +13,12 @@ BASE = "Default"  # the unmodified part
 LIMITS = "A configuration changes top-level number parameters of features (depth, diameter, count, ...) and suppress states. Values inside a feature's frozen sketch (sketch dimensions) are not overridable. A variant that no longer builds is reported and the previous shape is kept."  # honest limits
 
 
+def step_file(name: str) -> str:  # project file holding the exported STEP of one configuration (used by drawings): cad/part_<name>.step
+    import hashlib  # short digest keeps names that differ only in punctuation apart
+    import re  # file-safe name
+    return f"cad/part_{re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_') or 'cfg'}_{hashlib.md5(name.encode()).hexdigest()[:6]}.step"  # path inside the project
+
+
 @dataclass  # plain record
 class Configuration:  # one variant
     name: str  # shown in the list

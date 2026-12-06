@@ -10,7 +10,7 @@ from pathlib import Path  # files
 
 from .features import FeatureError, bbox, volume  # shared helpers
 
-LIMITS = "Position mates only (rest on, beside, centre): no angle or concentric constraints, no solver for loops of mates. Interference is a volume overlap of the exact solids; clearance is the smallest distance between them."  # honest limits
+LIMITS = "A component of the feature part can use any configuration of that part (its own, or the assembly's); STEP files, the chassis and fasteners have no configurations. Position mates only (rest on, beside, centre): no angle or concentric constraints, no solver for loops of mates. Interference is a volume overlap of the exact solids; clearance is the smallest distance between them."  # honest limits
 TOUCH_MM3 = 1e-3  # overlaps below this volume count as touching, not interfering
 
 MATE_KINDS = {  # user-facing name -> what it does (b moves, a stays)
@@ -33,6 +33,7 @@ class Component:  # one part in the assembly
     rx: float = 0.0  # rotation about x, degrees (applied first)
     ry: float = 0.0  # rotation about y, degrees
     rz: float = 0.0  # rotation about z, degrees (applied last)
+    config: str = ""  # configuration of the feature part this component uses; "" follows the assembly's configuration
 
 
 @dataclass  # plain record
@@ -63,12 +64,16 @@ class Clearance:  # smallest gap between two components
 class Assembly:  # components and mates
     components: list[Component] = field(default_factory=list)  # in insertion order; the first is fixed in place by the mates
     mates: list[Mate] = field(default_factory=list)  # solved in order
+    config: str = ""  # configuration used by every component without its own; "" = the configuration active in the part
 
     def find(self, name: str) -> Component:  # component by name
         for c in self.components:  # each
             if c.name == name:  # match
                 return c  # found
         raise FeatureError(f"Component '{name}' not found")  # clear error
+
+    def effective_config(self, c: Component) -> str:  # configuration a component is built in ("" = the part's active configuration)
+        return c.config or self.config  # its own, else the assembly's
 
     def unique_name(self, base: str) -> str:  # "Plate-1", "Plate-2", ...
         used, n = {c.name for c in self.components}, 1  # taken names
@@ -149,11 +154,14 @@ def clearance(placed: dict, a: str, b: str) -> Clearance:  # smallest distance b
 
 def save_assembly(path: Path, asm: Assembly) -> None:  # write cad/assembly.json
     path.parent.mkdir(parents=True, exist_ok=True)  # folder
-    path.write_text(json.dumps({"components": [asdict(c) for c in asm.components], "mates": [asdict(m) for m in asm.mates]}, indent=2), encoding="utf-8")  # save
+    data = {"components": [asdict(c) for c in asm.components], "mates": [asdict(m) for m in asm.mates]}  # plain data
+    if asm.config:  # only when used
+        data["config"] = asm.config  # global configuration
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")  # save
 
 
 def load_assembly(path: Path) -> Assembly:  # read cad/assembly.json
     if not path.exists():  # nothing saved
         return Assembly()  # empty
     data = json.loads(path.read_text(encoding="utf-8"))  # parse
-    return Assembly([Component(**c) for c in data.get("components", [])], [Mate(**m) for m in data.get("mates", [])])  # records
+    return Assembly([Component(**c) for c in data.get("components", [])], [Mate(**m) for m in data.get("mates", [])], str(data.get("config", "")))  # records

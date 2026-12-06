@@ -302,6 +302,46 @@ class EquationsMixin:  # mixed into the CAD Workspace
         new.links = [ln for ln in new.links if (ln.feature, ln.param) != (feature, param)]  # without it
         return self.set_equations(new)  # apply
 
+    def evaluate_fx(self, expr: str, kind: str = "mm") -> tuple[float, str]:  # (value, error text) of an expression typed in an fx box, with the active configuration's variables; kind "mm" needs a length
+        try:  # evaluate
+            quant = self.equations.quantities(self._variable_overrides())  # variables
+            val, dim = eq.evaluate_q(expr, {k: q[0] for k, q in quant.items()}, {k: q[1] for k, q in quant.items()}, self.equations.table_map())  # number and unit
+        except eq.EquationError as exc:  # explain
+            return 0.0, str(exc)  # message
+        if dim not in (None, eq.NONE_DIM) and dim != (eq.LENGTH if kind == "mm" else eq.ANGLE):  # wrong kind of quantity
+            return 0.0, f"expected a {'length' if kind == 'mm' else 'angle'} but this is a {eq.dim_name(dim)}"  # message
+        return val, ""  # fine
+
+    def link_sketch_dimension(self, ent, expr: str, which: str = "width") -> bool:  # make the picked entity's size follow an expression in every feature that uses the open sketch
+        sketch = self.sketch_view.sketch  # open sketch
+        if ent.kind in ("line", "circle", "arc"):  # a driving dimension
+            kind = "length" if ent.kind == "line" else "diameter" if ent.kind == "circle" else "radius"  # which one
+            idx = next((i for i, r in enumerate(sketch.relations) if r["kind"] == kind and r["ents"] == [ent.id]), None)  # its position
+            if idx is None:  # not found
+                return False  # nothing to link
+            suffix = f"r{idx}"  # path inside the sketch
+        else:  # a rectangle side
+            suffix = f"e{ent.id}.{'c' if which == 'width' else 'd'}"  # entity number path
+        users = [(f.name, key) for f in self.features for key in ("sketch", "sketch_b") if f.p.get(key + "_name") == sketch.name]  # features that use it
+        if not users:  # nothing would follow
+            self.ctx.report("Warning", f"Dimension fx: no feature uses sketch '{sketch.name}' yet, so the value was applied once and not linked. Extrude it first, then set the fx expression.", "cad")  # explain
+            return False  # not linked
+        new = self.equations.copy()  # copy
+        mine = {(n, f"{key}.{suffix}") for n, key in users}  # targets
+        new.links = [ln for ln in new.links if (ln.feature, ln.param) not in mine] + [eq.Link(n, p, expr) for n, p in sorted(mine)]  # replace
+        return self.set_equations(new)  # apply (rebuilds)
+
+    def _variable_overrides(self) -> dict | None:  # variable values of the active configuration (for dialogs that show evaluated expressions)
+        c = self.configset.find(self.configset.active)  # variant
+        return c.variables if c else None  # overrides
+
+    def set_feature_links(self, feature: str, links: dict, managed: set) -> bool:  # links of one feature: those in `links` are set, other parameters in `managed` lose their link
+        new = self.equations.copy()  # copy
+        new.links = [ln for ln in new.links if not (ln.feature == feature and (ln.param in managed or ln.param in links))] + [eq.Link(feature, p, e) for p, e in links.items()]  # replace
+        if [(ln.feature, ln.param, ln.expr) for ln in new.links] == [(ln.feature, ln.param, ln.expr) for ln in self.equations.links]:  # nothing changed
+            return True  # fine
+        return self.set_equations(new)  # apply (rebuilds)
+
     def add_suppress_rule(self, feature: str, expr: str) -> bool:  # suppress a feature while a condition on the variables is true
         new = self.equations.copy()  # copy
         new.suppress_when = [r for r in new.suppress_when if r.feature != feature] + [eq.SuppressRule(feature, expr)]  # one rule per feature

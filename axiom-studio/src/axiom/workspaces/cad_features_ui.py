@@ -4,7 +4,9 @@ from __future__ import annotations  # allow modern type hints
 
 from dataclasses import dataclass  # records
 
-from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
+from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget  # widgets
+
+from ..engines import equations as eq  # variables and expressions behind the fx buttons
 
 from ..engines.assembly import MATE_KINDS  # assembly mate names
 from ..engines.fasteners import KINDS as FASTENER_KINDS, SIZES as FASTENER_SIZES  # fastener library choices
@@ -124,9 +126,13 @@ class SectionDialog(QDialog):  # asks for the section plane
 
 
 class FeatureDialog(QDialog):  # asks for one feature's parameters
-    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None, extra: dict | None = None, picks: dict | None = None):  # build the form (initial = values being edited; extra = more named choice lists, for assembly dialogs; picks = {"edge": n, "face": n} currently selected in the 3D view)
+    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None, extra: dict | None = None, picks: dict | None = None,
+                 eqs: eq.EquationSet | None = None, overrides: dict | None = None, links: dict | None = None):  # build the form (initial = values being edited; extra = more named choice lists, for assembly dialogs; picks = {"edge": n, "face": n} currently selected in the 3D view; eqs = the part's variables, which switches on the fx buttons next to the numbers; overrides = the active configuration's variable values; links = {parameter: expression} already linked)
         super().__init__(parent)  # base
         self.tool = tool  # which tool
+        self.eqs, self.overrides = eqs, overrides  # variables for the fx buttons
+        self.fx: dict[str, dict] = {}  # key -> parts of the fields that can be linked
+        self.fx_errors: dict[str, str] = {}  # key -> message of expressions that do not evaluate
         extra = extra or {}  # named lists
         title, _mode, fields = ASSEMBLY_SPECS.get(tool) or SPECS[tool]  # spec
         self.setWindowTitle(title)  # heading
@@ -164,17 +170,112 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
                 else:  # number
                     w.setValue(initial[f.key])  # set it
             self.widgets[f.key] = w  # keep it
-            form.addRow(f.label, w)  # row
+            if eqs is not None and tool in SPECS and f.kind in ("mm", "deg", "int"):  # a number that can follow a variable
+                form.addRow(f.label, self._fx_row(f, w, (links or {}).get(f.key)))  # spin box with its fx button
+            else:  # plain row
+                form.addRow(f.label, w)  # row
         col.addLayout(form)  # add
         if any(f.choices in (("@sketch",), ("@source",)) for f in fields) and not (sketches or sources or extra):  # nothing to pick from
             col.addWidget(QLabel("Nothing to pick yet: draw a sketch first (Sketch tab), or add a feature to repeat."))  # hint
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)  # OK and Cancel
         buttons.accepted.connect(self.accept)  # OK
         buttons.rejected.connect(self.reject)  # Cancel
+        self.buttons = buttons  # for the fx checks
         col.addWidget(buttons)  # add
+        for key in self.fx:  # show the first evaluation of linked fields
+            self._fx_update(key)  # evaluate
 
-    def values(self) -> dict:  # what the user entered
+    # ---- fx: link a number to a variable or expression ---------------------------------------
+    def _fx_row(self, f: Field, spin, expr: str | None) -> QWidget:  # [number | expression] [= value] [fx]
+        row = QWidget()  # container
+        lay = QHBoxLayout(row)  # side by side
+        lay.setContentsMargins(0, 0, 0, 0)  # tight
+        edit = QLineEdit()  # expression
+        edit.setPlaceholderText("variable or expression, for example width / 2")  # hint
+        edit.setObjectName(f"fxedit_{f.key}")  # for tests
+        result = QLabel("")  # evaluated value or the error
+        result.setObjectName(f"fxval_{f.key}")  # for tests
+        button = QPushButton("fx")  # toggle
+        button.setCheckable(True)  # on = linked
+        button.setFixedWidth(34)  # small
+        button.setObjectName(f"fxbtn_{f.key}")  # for tests
+        button.setToolTip("Link this number to a variable or an expression (width, width / 2, 2 in + 5). The part then follows the variables.")  # help
+        lay.addWidget(spin, 1)  # number
+        lay.addWidget(edit, 1)  # expression
+        lay.addWidget(result)  # value
+        lay.addWidget(button)  # toggle
+        self.fx[f.key] = {"button": button, "edit": edit, "result": result, "spin": spin, "field": f, "value": None}  # keep
+        button.toggled.connect(lambda on, k=f.key: self._fx_toggle(k, on))  # follow
+        edit.textChanged.connect(lambda _t, k=f.key: self._fx_update(k))  # live evaluation
+        edit.setText(expr or "")  # starting expression
+        button.setChecked(bool(expr))  # linked already?
+        self._fx_toggle(f.key, bool(expr))  # show the right widgets
+        return row  # widget
+
+    def _fx_toggle(self, key: str, on: bool) -> None:  # switch between a typed number and an expression
+        d = self.fx[key]  # parts
+        if not on and d["value"] is not None:  # leaving fx: the typed number becomes the last evaluated value
+            d["spin"].setValue(d["value"])  # keep it
+        d["spin"].setVisible(not on)  # number
+        d["edit"].setVisible(on)  # expression
+        d["result"].setVisible(on)  # value
+        if on and not d["edit"].text().strip():  # start from the typed number
+            d["edit"].setText(f"{d['spin'].value():g}")  # as text
+        self._fx_update(key)  # evaluate
+
+    def set_expression(self, key: str, expr: str) -> None:  # link a field to an expression (what typing in the box does)
+        d = self.fx[key]  # parts
+        d["button"].setChecked(True)  # on
+        d["edit"].setText(expr)  # expression
+
+    def _fx_eval(self, key: str) -> tuple[float | None, str]:  # (value, error message) of a linked field
+        d = self.fx[key]  # parts
+        f = d["field"]  # field
+        text = d["edit"].text().strip()  # expression
+        if not text:  # nothing typed
+            return None, "type a variable or expression"  # message
+        try:  # evaluate
+            quant = self.eqs.quantities(self.overrides)  # variables
+            val, dim = eq.evaluate_q(text, {k: q[0] for k, q in quant.items()}, {k: q[1] for k, q in quant.items()}, self.eqs.table_map())  # number and unit
+        except eq.EquationError as exc:  # explain
+            return None, str(exc)  # message
+        want = {"mm": eq.LENGTH, "deg": eq.ANGLE, "int": eq.NONE_DIM}[f.kind]  # what the field takes
+        if dim not in (None, want) and not (dim == eq.NONE_DIM and f.kind != "int"):  # wrong kind of quantity
+            return None, f"{f.label} needs a {eq.dim_name(want)} but this is a {eq.dim_name(dim)}"  # message
+        if f.kind == "int" and abs(val - round(val)) > 1e-9:  # a count
+            return None, f"{f.label} must be a whole number (got {val:g})"  # message
+        if not f.low <= val <= f.high:  # outside the allowed range
+            return None, f"{val:g} is outside the allowed range {f.low:g} to {f.high:g}"  # message
+        return val, ""  # fine
+
+    def _fx_update(self, key: str) -> None:  # show the evaluated value (or the error) and update OK
+        d = self.fx[key]  # parts
+        if d["button"].isChecked():  # linked
+            val, err = self._fx_eval(key)  # evaluate
+            d["value"] = val  # keep
+            unit = " mm" if d["field"].kind == "mm" else "°" if d["field"].kind == "deg" else ""  # unit
+            d["result"].setText(f"= {val:g}{unit}" if val is not None else "")  # shown value
+            d["edit"].setToolTip(err)  # explain
+            d["edit"].setStyleSheet("background:#FDECEA;" if err else "")  # red when wrong
+            if err:  # keep it
+                self.fx_errors[key] = err  # remember
+            else:  # clear
+                self.fx_errors.pop(key, None)  # fine
+        else:  # a typed number
+            d["value"] = None  # not linked
+            self.fx_errors.pop(key, None)  # nothing to check
+        if hasattr(self, "buttons"):  # built
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(not self.fx_errors)  # cannot accept a broken expression
+
+    def fx_links(self) -> dict[str, str]:  # {parameter: expression} of the linked fields
+        return {k: d["edit"].text().strip() for k, d in self.fx.items() if d["button"].isChecked() and d["edit"].text().strip()}  # linked fields
+
+    def values(self) -> dict:  # what the user entered (a linked field gives its evaluated value)
         out = {}  # result
         for key, w in self.widgets.items():  # each input
-            out[key] = w.currentText() if isinstance(w, QComboBox) else w.value()  # text or number
+            d = self.fx.get(key)  # linked?
+            if d is not None and d["value"] is not None:  # an expression that evaluates
+                out[key] = int(round(d["value"])) if d["field"].kind == "int" else float(d["value"])  # its value
+            else:  # typed
+                out[key] = w.currentText() if isinstance(w, QComboBox) else w.value()  # text or number
         return out  # values

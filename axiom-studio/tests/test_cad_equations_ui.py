@@ -122,3 +122,63 @@ def test_picks_stored_by_the_workspace_carry_names(page):  # a pick made in the 
     quarter = 1 - math.pi / 4
     assert vol(page) == pytest.approx(100 * 30 * 10 - HOLE - quarter * 4 * 10, rel=1e-6)
     assert page.build_errors == []
+
+
+def test_fx_button_links_a_depth_field_to_an_expression_and_a_variable_change_rebuilds(page, monkeypatch):  # typing width/2 in the depth field of the extrude
+    from axiom.workspaces import cad_features_ui as fui
+    assert page.set_variable("width", "40")
+    shown = {}
+
+    def fake_exec(self):  # the user presses fx on Depth and types width/2
+        assert "fxbtn_depth" in {w.objectName() for w in self.findChildren(type(self.fx["depth"]["button"]))}  # the button exists next to the number
+        self.set_expression("depth", "width/2")
+        shown["label"] = self.fx["depth"]["result"].text()
+        shown["values"] = self.values()
+        return True
+    monkeypatch.setattr(fui.FeatureDialog, "exec", fake_exec)
+    assert page.edit_feature(0)
+    assert shown["label"] == "= 20 mm" and shown["values"]["depth"] == pytest.approx(20.0)  # the dialog shows the evaluated value
+    assert [(ln.feature, ln.param, ln.expr) for ln in page.equations.links] == [(page.features[0].name, "depth", "width/2")]  # the link exists
+    assert vol(page) == pytest.approx(40 * 30 * 20 - math.pi * 2.0 ** 2 * 20.0, rel=1e-6)  # 40 x 30 x 20 minus the 4 mm hole through 20 mm
+    assert page.set_variable("width", "60")  # change the variable
+    assert vol(page) == pytest.approx(40 * 30 * 30 - math.pi * 2.0 ** 2 * 30.0, rel=1e-6)  # depth is now 30
+    # editing again and switching fx off removes the link and keeps the typed number
+    monkeypatch.setattr(fui.FeatureDialog, "exec", lambda self: self.fx["depth"]["button"].setChecked(False) or True)
+    assert page.edit_feature(0)
+    assert page.equations.links == [] and vol(page) == pytest.approx(40 * 30 * 30 - math.pi * 2.0 ** 2 * 30.0, rel=1e-6)
+
+
+def test_fx_field_refuses_wrong_units_and_unknown_names(page, monkeypatch):  # an angle in a depth field, an unknown variable
+    from axiom.workspaces import cad_features_ui as fui
+    dlg = fui.FeatureDialog("extrude", ["Sketch 1"], [], page, eqs=page.equations)
+    dlg.set_expression("depth", "30 deg")
+    assert "needs a length" in dlg.fx_errors["depth"] and not dlg.buttons.button(fui.QDialogButtonBox.Ok).isEnabled()
+    dlg.set_expression("depth", "nope * 2")
+    assert "'nope' is not defined" in dlg.fx_errors["depth"]
+    dlg.set_expression("depth", "2 in")
+    assert dlg.fx_errors == {} and dlg.values()["depth"] == pytest.approx(50.8) and dlg.buttons.button(fui.QDialogButtonBox.Ok).isEnabled()  # 2 in = 50.8 mm
+
+
+def test_sketch_dimension_fx_links_the_size_to_a_variable(page):  # circle diameter = width / 4, boss on top of the plate
+    page.tool_buttons["Sketch"].click()  # new sketch
+    v = page.sketch_view
+    v.set_tool("circle")
+    v.click_mm(0, 0)
+    circ = v.click_mm(5, 0)  # radius 5
+    assert circ is not None and circ.kind == "circle"
+    name = v.sketch.name
+    assert page.add_feature("extrude", {"sketch": name, "depth": 5.0, "z0": 10.0})  # boss 5 mm tall on the 10 mm plate
+    boss = page.features[-1].name
+    assert page.set_variable("width", "40")
+    page.dim_fx.setText("width/4")  # diameter = 10
+    v.selected = circ
+    page.apply_dimension()
+    plate = 40 * 30 * 10 - HOLE
+    assert vol(page) == pytest.approx(plate + math.pi * 5.0 ** 2 * 5.0, rel=1e-6)  # r = 5, 5 mm tall
+    links = [(ln.feature, ln.param, ln.expr) for ln in page.equations.links]
+    assert len(links) == 1 and links[0][0] == boss and links[0][1].startswith("sketch.r") and links[0][2] == "width/4"
+    assert page.set_variable("width", "80")  # diameter 20, radius 10
+    assert vol(page) == pytest.approx(plate + math.pi * 10.0 ** 2 * 5.0, rel=1e-6)
+    page.dim_fx.setText("2 deg")  # a wrong unit is refused and nothing changes
+    page.apply_dimension()
+    assert any("Dimension fx" in m for _l, m in page.reports) and vol(page) == pytest.approx(plate + math.pi * 10.0 ** 2 * 5.0, rel=1e-6)

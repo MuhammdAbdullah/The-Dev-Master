@@ -184,7 +184,13 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         return drawing_bom.bom_sheet(self.ctx.project.model.name, "assembly", drawing_bom.assembly_bom(comps))  # sheet
 
     def _cad_part_shape(self):  # the CAD workspace's feature part as an OpenCASCADE shape, or None
-        path = self.ctx.project.path("cad/part.step")  # exported by Mechanical CAD
+        path = self.ctx.project.path("cad/part.step")  # exported by Mechanical CAD (the active configuration)
+        spec = self._drawing_config()  # configuration the drawing was set to show
+        if spec:  # a fixed one
+            from ..engines import configurations as cfgs  # file name rule
+            fixed = self.ctx.project.path(cfgs.step_file(spec))  # its own export
+            if fixed.exists():  # written by Mechanical CAD
+                path = fixed  # use it
         if not path.exists():  # not built
             return None  # nothing
         try:  # needs the OpenCASCADE wheel
@@ -193,6 +199,14 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         except Exception as exc:  # no OCP or unreadable file
             self.ctx.report("Warning", f"CAD part drawing skipped: {exc}", self.spec.id)  # explain
             return None  # no sheet
+
+    def _drawing_config(self) -> str:  # configuration named in cad/drawing.json ("" = follow the part)
+        path = self.ctx.project.path("cad/drawing.json")  # file
+        try:  # tolerate a bad file
+            import json  # parse
+            return str(json.loads(path.read_text(encoding="utf-8")).get("config", "")) if path.exists() else ""  # name
+        except (OSError, ValueError, AttributeError):  # unreadable
+            return ""  # follow
 
     def _drawing_spec(self) -> dict | None:  # options saved in cad/drawing.json, or None for the plain three views
         path = self.ctx.project.path("cad/drawing.json")  # file

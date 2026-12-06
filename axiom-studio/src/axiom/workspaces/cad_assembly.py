@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt  # item roles
 from PySide6.QtWidgets import QMenu, QTreeWidgetItem  # widgets
 
 from ..engines import assembly as asm  # assembly engine
+from ..engines import configurations as cfgs  # variants of the part
 from ..engines import cad  # CAD engine (STEP reading, STL writing)
 from ..engines import fasteners as fst  # fastener library
 from ..engines import features as ftr  # shapes and errors
@@ -35,10 +36,22 @@ class AssemblyMixin:  # methods added to the CAD workspace
                 out[f"STEP file: {f.name}"] = f"cad/{f.name}"  # imported or exported file
         return out  # sources
 
-    def _local_shape(self, source: str):  # the unplaced shape of a source
+    def _local_shape(self, source: str, config: str = "", cache: dict | None = None):  # the unplaced shape of a source; config = configuration of the feature part ("" or the active one uses the shape already built)
         if source.startswith("fastener:"):  # a library part
             return fst.from_source_key(source)  # built from its key
         if source == "part":  # feature part
+            if config and config != self.configset.active:  # another configuration of the part
+                if config not in self.configset.names():  # deleted or misspelt
+                    raise ftr.FeatureError(f"Configuration '{config}' of the part no longer exists")  # clear error
+                if cache is not None and config in cache:  # built already in this refresh
+                    return cache[config]  # shared
+                try:  # build that variant of the part without touching the active shape
+                    shape = ftr.build(self._effective_list(self.features, self.configset.find(config)))  # variant
+                except ftr.FeatureError as exc:  # explain which one
+                    raise ftr.FeatureError(f"Configuration '{config}' does not build: {exc}") from None  # clear error
+                if cache is not None:  # keep
+                    cache[config] = shape  # shared
+                return shape  # variant shape
             if self.part_shape is None:  # gone
                 raise ftr.FeatureError("The feature part is empty")  # clear error
             return self.part_shape  # shape
@@ -121,6 +134,59 @@ class AssemblyMixin:  # methods added to the CAD workspace
         self._after_assembly_change(f"Moved {name}")  # save and redraw
         return True  # done
 
+    # ---- configurations of components --------------------------------------------------
+    def _check_config_name(self, config: str) -> bool:  # "" (follow) or the name of a configuration of the part
+        if config and config not in self.configset.names():  # unknown
+            self.ctx.report("Warning", f"Assembly: '{config}' is not a configuration of the part (known: {', '.join(self.configset.names())}).", "cad")  # explain
+            return False  # refused
+        return True  # fine
+
+    def set_component_configuration(self, name: str, config: str) -> bool:  # one component uses a configuration of the feature part ("" = follow the assembly)
+        comp = self.assembly.find(name)  # component
+        if comp.source != "part":  # only the feature part has configurations
+            self.ctx.report("Warning", f"Assembly: {name} is not the feature part, so it has no configurations.", "cad")  # explain
+            return False  # refused
+        if not self._check_config_name(config):  # bad name
+            return False  # refused
+        old, comp.config = comp.config, config  # try
+        if not self._refresh_assembly():  # does not build
+            comp.config = old  # put back
+            self._refresh_assembly(quiet=True)  # restore
+            return False  # failed
+        self._after_assembly_change(f"{name} uses configuration {config or '(assembly default)'}")  # save and redraw
+        return True  # done
+
+    def set_assembly_configuration(self, config: str, reset_components: bool = True) -> bool:  # global switch: every part component uses this configuration ("" = the part's active one); reset_components also clears the components' own choices
+        if not self._check_config_name(config):  # bad name
+            return False  # refused
+        old = (self.assembly.config, [c.config for c in self.assembly.components])  # for undo
+        self.assembly.config = config  # switch
+        if reset_components:  # everyone follows
+            for c in self.assembly.components:  # each
+                c.config = ""  # follow
+        if not self._refresh_assembly():  # does not build
+            self.assembly.config = old[0]  # put back
+            for c, v in zip(self.assembly.components, old[1]):  # each
+                c.config = v  # restore
+            self._refresh_assembly(quiet=True)  # restore
+            return False  # failed
+        self._after_assembly_change(f"assembly configuration {config or '(active part configuration)'}")  # save and redraw
+        return True  # done
+
+    def forget_assembly_configuration(self, config: str) -> None:  # a configuration was deleted: components that used it follow the assembly again
+        changed = False  # anything to save
+        if self.assembly.config == config:  # global
+            self.assembly.config, changed = "", True  # back
+        for c in self.assembly.components:  # each
+            if c.config == config:  # used it
+                c.config, changed = "", True  # follow
+        if changed:  # save and rebuild
+            self._refresh_assembly(quiet=True)  # shapes
+            self._after_assembly_change(f"configuration {config} was deleted; its components follow the assembly again")  # save
+
+    def component_volume(self, name: str) -> float:  # exact volume of one placed component
+        return ftr.volume(self._asm_placed[name])  # volume
+
     def remove_component(self, name: str) -> bool:  # take a component and its mates out
         comp = self.assembly.find(name)  # component
         self.assembly.components.remove(comp)  # gone
@@ -166,7 +232,8 @@ class AssemblyMixin:  # methods added to the CAD workspace
 
     def _refresh_assembly(self, quiet: bool = False) -> bool:  # reload shapes, apply mates, place everything
         try:  # any failure is reported, not raised
-            self._asm_local = {c.name: self._local_shape(c.source) for c in self.assembly.components}  # unplaced shapes
+            cache: dict = {}  # configurations built in this refresh
+            self._asm_local = {c.name: self._local_shape(c.source, self.assembly.effective_config(c), cache) for c in self.assembly.components}  # unplaced shapes
             asm.solve(self.assembly, self._asm_local)  # mates move components
             self._asm_placed = asm.placed_shapes(self.assembly, self._asm_local)  # placed shapes
         except ftr.FeatureError as exc:  # missing file, bad mate
@@ -199,7 +266,7 @@ class AssemblyMixin:  # methods added to the CAD workspace
             return  # nothing
         top = QTreeWidgetItem(root, [f"Assembly ({len(self.assembly.components)} components, {len(self.assembly.mates)} mates)"])  # heading
         for c in self.assembly.components:  # each component
-            item = QTreeWidgetItem(top, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "") + (" [hidden]" if c.name in self.hidden_bodies else "")])  # row
+            item = QTreeWidgetItem(top, [f"{c.name} at ({c.x:g}, {c.y:g}, {c.z:g})" + (f", turned ({c.rx:g}, {c.ry:g}, {c.rz:g})°" if c.rx or c.ry or c.rz else "") + (" [hidden]" if c.name in self.hidden_bodies else "") + (f" [configuration: {self.assembly.effective_config(c)}]" if c.source == "part" and self.assembly.effective_config(c) else "")])  # row
             item.setData(0, ROLE_COMPONENT, c.name)  # right-click target
         for m in self.assembly.mates:  # each mate
             QTreeWidgetItem(top, [f"Mate {m.kind}: {m.b} to {m.a}" + (f" (gap {m.gap:g} mm)" if m.gap else "")])  # row
@@ -210,9 +277,18 @@ class AssemblyMixin:  # methods added to the CAD workspace
         menu.addAction("Move...", lambda: self.edit_component(name))  # position dialog
         menu.addAction("Appearance...", lambda: self.appearance_tool(f"Component: {name}"))  # colour
         menu.addAction("Show" if name in self.hidden_bodies else "Hide", (lambda: self.show_body(name)) if name in self.hidden_bodies else (lambda: self.hide_body(name)))  # display only
+        if self.assembly.find(name).source == "part" and len(self.configset.names()) > 1:  # the part has variants
+            menu.addAction("Configuration...", lambda: self.pick_component_configuration(name))  # which variant
         menu.addAction("Remove", lambda: self.remove_component(name))  # take out
         menu.popup(pos_global)  # show it
         self._last_tree_menu = menu  # keep for tests
+
+    def pick_component_configuration(self, name: str) -> bool:  # menu: choose the configuration of one component
+        from PySide6.QtWidgets import QInputDialog  # simple choice
+        names = ["(follow the assembly)"] + self.configset.names()  # choices
+        cur = self.assembly.find(name).config  # now
+        choice, ok = QInputDialog.getItem(self, "Component configuration", f"Configuration of {name}", names, names.index(cur) if cur in names else 0, False)  # ask
+        return bool(ok) and self.set_component_configuration(name, "" if choice == names[0] else choice)  # apply
 
     def edit_component(self, name: str) -> bool:  # position dialog for one component
         c = self.assembly.find(name)  # component
