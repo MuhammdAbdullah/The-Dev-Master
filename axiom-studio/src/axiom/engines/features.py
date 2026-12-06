@@ -117,28 +117,30 @@ def _mirror(shape, plane: str, at: float):  # mirrored copy across x=at, y=at or
 
 
 # ---- sketch to faces ----------------------------------------------------------------
-def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for every closed outline; circles stay exact
+def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for the sketch: closed loops nested inside another loop are holes (even-odd: an island inside a hole is material again); circles stay exact
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeWire  # builders
     from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt  # geometry
-    faces = []  # result
+    from .sketch import CIRCLE_SEGMENTS, nest_polygons, polygon_area  # signed area and nesting
+    from .sketch_geom import edge_loops, loop_polygon  # chains of edges
+    items = []  # (polygon for nesting, exact wire)
     for e in sketch.entities:  # circles first: exact
         if e.kind == "circle":  # circle
             edge = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1)), e.c)).Edge()  # circle edge
-            faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # disc
-    from .sketch import polygon_area  # signed area
-    from .sketch_geom import edge_loops, loop_polygon  # chains of edges
+            poly = [(e.a + e.c * math.cos(2 * math.pi * k / CIRCLE_SEGMENTS), e.b + e.c * math.sin(2 * math.pi * k / CIRCLE_SEGMENTS)) for k in range(CIRCLE_SEGMENTS)]  # anticlockwise like the edge
+            items.append((poly, BRepBuilderAPI_MakeWire(edge).Wire()))  # wire
     polys = []  # polygons from rectangles and line loops
     for e in sketch.entities:  # rectangles
         if e.kind == "rect":  # rectangle
             x0, x1 = sorted((e.a, e.a + e.c))  # x range
             y0, y1 = sorted((e.b, e.b + e.d))  # y range
             polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # corners
-    loops = [lp for lp in edge_loops(sketch.entities) if any(e.kind != "line" for e, _f in lp)]  # chains with arcs or splines: exact curves
-    polys += [loop_polygon(lp) for lp in edge_loops(sketch.entities) if all(e.kind == "line" for e, _f in lp)]  # pure line loops
-    for lp in loops:  # build a wire from true arcs and splines
+    chains = edge_loops(sketch.entities)  # closed chains
+    curved = [lp for lp in chains if any(e.kind != "line" for e, _f in lp)]  # chains with arcs or splines: exact curves
+    polys += [loop_polygon(lp) for lp in chains if all(e.kind == "line" for e, _f in lp)]  # pure line loops
+    for lp in curved:  # build a wire from true arcs and splines
         wire = _loop_wire(lp, z)  # wire
         if wire is not None:  # usable
-            faces.append(BRepBuilderAPI_MakeFace(wire, True).Face())  # face
+            items.append((loop_polygon(lp), wire))  # keep
     for poly in polys:  # each polygon
         if abs(polygon_area(poly)) < EPS:  # degenerate
             continue  # skip
@@ -146,9 +148,23 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
         for x, y in poly:  # corners
             mp.Add(gp_Pnt(x, y, z))  # point
         mp.Close()  # close it
-        faces.append(BRepBuilderAPI_MakeFace(mp.Wire(), True).Face())  # face
-    if not faces:  # nothing closed
+        items.append((poly, mp.Wire()))  # keep
+    items = [it for it in items if abs(polygon_area(it[0])) >= EPS]  # drop degenerate loops
+    if not items:  # nothing closed
         raise FeatureError("The sketch has no closed outline. Draw a rectangle, a circle or lines, arcs and splines that end where they started.")  # clear error
+    depth, parent = nest_polygons([it[0] for it in items])  # even-odd nesting
+    def oriented(i: int, ccw: bool):  # the wire turned so it runs anticlockwise (outline) or clockwise (hole) seen from +z
+        poly, wire = items[i]  # its parts
+        return wire if (polygon_area(poly) > 0) == ccw else _cast("Wire", wire.Reversed())  # flip when needed
+    faces = []  # result
+    for i in range(len(items)):  # each material loop (even depth)
+        if depth[i] % 2:  # a hole: belongs to its parent
+            continue  # skip
+        mk = BRepBuilderAPI_MakeFace(oriented(i, True), True)  # outline
+        for j in range(len(items)):  # its direct holes
+            if parent[j] == i and depth[j] % 2 == 1:  # nested one level down
+                mk.Add(oriented(j, False))  # hole
+        faces.append(mk.Face())  # face
     return faces  # faces
 
 
@@ -245,21 +261,40 @@ def _outer_wire(face):  # the outline of a face
     return _s(BRepTools, "OuterWire")(face)  # outer wire
 
 
-def _tool_loft(p: dict):  # solid blended from the first outline of one sketch (at z0) to the first outline of another (at z0 + height)
+def _inner_wires(face) -> list:  # the hole outlines of a face, left to right
+    from OCP.TopAbs import TopAbs_WIRE  # kind
+    outer = _outer_wire(face)  # keep the outline out
+    wires = [w for w in _unique(face, TopAbs_WIRE, "Wire") if not w.IsSame(outer)]  # the others
+    return sorted(wires, key=lambda w: bbox(w)[0] + bbox(w)[3])  # stable order
+
+
+def _loft_between(wa, wb, straight: bool):  # solid blended from wire wa to wire wb
     from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections  # lofting
+    loft = BRepOffsetAPI_ThruSections(True, straight)  # solid, ruled when straight
+    loft.AddWire(wa)  # bottom
+    loft.AddWire(wb)  # top
+    loft.Build()  # run
+    if not loft.IsDone():  # failed
+        raise FeatureError("The two profiles cannot be blended (try outlines with the same number of corners)")  # clear error
+    return loft.Shape()  # solid
+
+
+def _tool_loft(p: dict):  # solid blended from the first outline of one sketch (at z0) to the first outline of another (at z0 + height); holes in both (same number) are blended too and taken out
     height = float(p["height"])  # distance between the two profiles
     if height <= 0:  # nonsense
         raise FeatureError("Loft height must be greater than zero")  # clear error
     z0 = float(p.get("z0", 0.0))  # start height
     fa = sketch_faces(_sketch_of(p), z0)[0]  # first profile
     fb = sketch_faces(Sketch.from_dict(p["sketch_b"]), z0 + height)[0]  # second profile
-    loft = BRepOffsetAPI_ThruSections(True, p.get("style", "smooth") == "straight")  # solid, ruled when straight
-    loft.AddWire(_outer_wire(fa))  # bottom
-    loft.AddWire(_outer_wire(fb))  # top
-    loft.Build()  # run
-    if not loft.IsDone():  # failed
-        raise FeatureError("The two profiles cannot be blended (try outlines with the same number of corners)")  # clear error
-    return loft.Shape()  # solid
+    straight = p.get("style", "smooth") == "straight"  # ruled
+    tool = _loft_between(_outer_wire(fa), _outer_wire(fb), straight)  # outside of the loft
+    ha, hb = _inner_wires(fa), _inner_wires(fb)  # holes
+    if ha or hb:  # holes must pair up
+        if len(ha) != len(hb):  # cannot blend
+            raise FeatureError(f"The two loft profiles have different numbers of holes ({len(ha)} and {len(hb)})")  # clear error
+        for wa, wb in zip(ha, hb):  # each hole
+            tool = _cut(tool, _loft_between(wa, wb, straight))  # take its blend out
+    return tool  # solid
 
 
 def _open_chain(sketch: Sketch) -> list[tuple[float, float]]:  # the sketch's lines joined into one open path (end points snap together)
@@ -312,13 +347,18 @@ def _tool_sweep(p: dict):  # solid made by moving the profile along a plan-view 
     place = place.Inverted()  # profile system -> world: u along the left normal, v up, normal along the path
     solids = []  # one per profile outline
     for face in sketch_faces(_sketch_of(p), 0.0):  # each outline
-        shell = BRepOffsetAPI_MakePipeShell(mp.Wire())  # sweep along the path
-        shell.SetTransitionMode(BRepBuilderAPI_RoundCorner)  # corners are rounded, not mitred
-        shell.Add(BRepBuilderAPI_Transform(_outer_wire(face), place, True).Shape())  # profile at the start
-        shell.Build()  # run
-        if not shell.IsDone() or not shell.MakeSolid():  # failed
-            raise FeatureError("The profile cannot be swept along this path (check that it is a closed outline and the path has no tight turns)")  # clear error
-        solids.append(shell.Shape())  # keep it
+        def sweep_wire(w):  # one profile outline swept along the path
+            shell = BRepOffsetAPI_MakePipeShell(mp.Wire())  # sweep along the path
+            shell.SetTransitionMode(BRepBuilderAPI_RoundCorner)  # corners are rounded, not mitred
+            shell.Add(BRepBuilderAPI_Transform(w, place, True).Shape())  # profile at the start
+            shell.Build()  # run
+            if not shell.IsDone() or not shell.MakeSolid():  # failed
+                raise FeatureError("The profile cannot be swept along this path (check that it is a closed outline and the path has no tight turns)")  # clear error
+            return shell.Shape()  # solid
+        solid = sweep_wire(_outer_wire(face))  # outside
+        for hw in _inner_wires(face):  # holes in the profile
+            solid = _cut(solid, sweep_wire(hw))  # take them out
+        solids.append(solid)  # keep it
     return _union(solids)  # one tool
 
 
