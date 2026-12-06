@@ -14,7 +14,7 @@ from pathlib import Path  # files
 
 CIRCLE_SEGMENTS = 64  # circles become 64-sided polygons in the mesh (area error about 0.16 %)
 SNAP_MM = _geom.SNAP_MM  # end points closer than this are treated as the same point
-LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, arcs and splines meshed as chords (exact in the OpenCASCADE features), relations solved by Axiom's own small solver (lines, circles, arcs, ellipses, rectangles, splines; no conics), ellipses meshed as 96-gons."  # honest limits
+LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, arcs and splines meshed as chords (exact in the OpenCASCADE features), relations solved by Axiom's own small solver (lines, circles, arcs, ellipses, rectangles including turned ones, splines; conics are fit splines), ellipses meshed as 96-gons."  # honest limits
 
 
 @dataclass  # plain record
@@ -184,6 +184,55 @@ class Sketch:  # entities on one plane
         elif value <= 0:  # nonsense
             raise ValueError("A dimension must be greater than zero")  # clear error
         return self.add_relation(kind, ent, *more, pts=pts, value=float(value))  # relation with a value
+
+    # ---- editing the list of relations (what the constraint panel uses) ----------------------
+    def relation_rows(self) -> list[dict]:  # one row per relation: index, plain-language text, kind, whether it is a dimension, its value, suppressed
+        from . import sketch_solver as _solver  # solver
+        rows = []  # result
+        for i, r in enumerate(self.relations):  # each relation
+            try:  # entities may be gone in odd files
+                text = _solver.describe(self, r)  # sentence
+            except Exception:  # unreadable
+                text = r["kind"]  # fall back
+            rows.append({"index": i, "text": text, "kind": r["kind"], "dimension": "value" in r, "value": r.get("value"), "suppressed": bool(r.get("suppressed")), "ents": list(r["ents"])})  # row
+        return rows  # list
+
+    def delete_relation(self, index: int) -> None:  # remove one relation or dimension (the drawing stays where it is)
+        del self.relations[index]  # drop
+
+    def set_relation_suppressed(self, index: int, suppressed: bool):  # switch one relation off or on; switching on is refused (and undone) when it conflicts with the others
+        rel = self.relations[index]  # the relation
+        before = bool(rel.get("suppressed"))  # state before
+        if suppressed:  # off: always possible
+            rel["suppressed"] = True  # mark
+            return self.solve()  # re-analyse
+        rel.pop("suppressed", None)  # on
+        try:  # solve with it
+            res = self.solve()  # run
+        except ValueError:  # unusable
+            rel["suppressed"] = before  # back
+            raise  # report
+        if not res.ok:  # conflict
+            rel["suppressed"] = True  # back off
+            raise ValueError(res.message)  # report
+        return res  # result
+
+    def set_dimension_value(self, index: int, value: float):  # change the number of a driving dimension and re-solve; refused (and undone) when it cannot hold
+        rel = self.relations[index]  # the dimension
+        if "value" not in rel:  # not a dimension
+            raise ValueError("That relation has no value")  # clear error
+        old = rel["value"]  # keep
+        rel["value"] = float(value)  # new value
+        try:  # solve
+            res = self.solve()  # run
+        except ValueError:  # unusable
+            rel["value"] = old  # back
+            raise  # report
+        if not res.ok:  # conflict
+            rel["value"] = old  # back
+            self.solve()  # drawing as it was
+            raise ValueError(res.message)  # report
+        return res  # result
 
     def solve(self):  # re-solve all relations (for example after editing a dimension value); also analyses the degrees of freedom
         from . import sketch_solver as _solver  # solver

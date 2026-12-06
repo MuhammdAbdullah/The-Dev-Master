@@ -2,8 +2,9 @@
 
 from __future__ import annotations  # allow modern type hints
 
+from PySide6.QtCore import Qt  # item flags
 from PySide6.QtGui import QCursor  # menu position
-from PySide6.QtWidgets import QInputDialog, QMenu  # relation picker, number of polygon sides
+from PySide6.QtWidgets import QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton  # relation picker, prompts, constraint list
 
 from ..engines import sketch_solver as solver  # relation names
 
@@ -111,3 +112,191 @@ class SketchToolsMixin:  # mixed into the CAD workspace
             self.ctx.report("Warning", str(exc), "cad")  # explain
         self.sketch_view.refresh_analysis()  # colours and degrees of freedom
         return True  # handled
+
+    # ---- more shapes: turned rectangles, conics, text -------------------------------------------------
+    def tool_rect_center(self) -> None:  # centre rectangle
+        self._sketch_tool("rect_center", "Centre rectangle: click the centre, the middle of one side (this sets the angle and half width), then a point giving the half height.")  # start
+
+    def tool_rect3(self) -> None:  # 3-point rectangle
+        self._sketch_tool("rect3", "3-point rectangle: click both ends of the first side, then a point on the far side.")  # start
+
+    def tool_parabola(self) -> None:  # parabola by vertex and focus
+        self._sketch_tool("parabola", "Parabola: click the vertex, the focus, then a point giving the half width. It becomes a fit spline (tolerance 0.005 mm, reported).")  # start
+
+    def tool_parabola3(self) -> None:  # parabola through three points
+        self._sketch_tool("parabola3", "Parabola through 3 points: its axis is square to the line from the first to the last point.")  # start
+
+    def tool_hyperbola(self) -> None:  # hyperbola branch
+        self._sketch_tool("hyperbola", "Hyperbola: click the centre, the vertex, the focus (farther out on the same axis), then a point giving the half height. Fit spline, tolerance 0.005 mm.")  # start
+
+    def tool_text(self) -> None:  # sketch text
+        text, ok = QInputDialog.getText(self, "Sketch text", "Text")  # string
+        if not ok or not text.strip():  # cancelled
+            return  # stop
+        size, ok = QInputDialog.getDouble(self, "Sketch text", "Size (em height, mm)", 10.0, 0.5, 500.0, 2)  # size
+        if ok:  # confirmed
+            self._ensure_sketch()  # sketch open
+            self.sketch_view.pending_text = {"text": text, "size": size, "font": "Arial"}  # what to place
+            self._sketch_tool("text", f"Text '{text}', {size:g} mm: click where its baseline should start. The outline of the installed font is stored in the sketch; extrude or cut it like any outline.")  # start
+
+    # ---- move, copy, rotate, scale, patterns, convert -----------------------------------------------------
+    def _selection_or_warn(self) -> list:  # the selected entities, or a warning
+        self._ensure_sketch()  # sketch open
+        sel = self.sketch_view.selection()  # picked
+        if not sel:  # nothing
+            self.ctx.report("Warning", "Select entities first (Select tool; shift-click adds more, Ctrl+A selects all)", "cad")  # explain
+        return sel  # list
+
+    def _sketch_apply(self, label: str, action) -> None:  # run a sketch edit, report errors, refresh the canvas
+        try:  # edits raise ValueError with a plain message
+            action()  # do it
+        except ValueError as exc:  # refused
+            self.ctx.report("Warning", f"{label}: {exc}", "cad")  # explain
+            return  # stop
+        self.sketch_view.refresh_analysis()  # colours and history
+        self.sketch_view.changed.emit()  # save and update features
+        self.sketch_view.update()  # repaint
+        if self.sketch_view.sketch.last_note:  # the tool had something to say
+            self.ctx.log(f"{label}: {self.sketch_view.sketch.last_note}")  # tell
+
+    def _ask_numbers(self, title: str, fields: list) -> list | None:  # ask for several numbers one after the other; None when cancelled
+        out = []  # answers
+        for label, default, lo, hi, dec in fields:  # each field
+            v, ok = QInputDialog.getDouble(self, title, label, default, lo, hi, dec)  # ask
+            if not ok:  # cancelled
+                return None  # stop
+            out.append(v)  # keep
+        return out  # numbers
+
+    def tool_sketch_move(self) -> None:  # move the selection
+        sel = self._selection_or_warn()  # picked
+        v = self._ask_numbers("Move", [("Distance along x (mm)", 0.0, -10000, 10000, 3), ("Distance along y (mm)", 0.0, -10000, 10000, 3)]) if sel else None  # numbers
+        if v:  # confirmed
+            self._sketch_apply("Move", lambda: self.sketch_view.sketch.move_entities(sel, v[0], v[1]))  # relations to other entities pull it back
+
+    def tool_sketch_copy(self) -> None:  # copy the selection
+        sel = self._selection_or_warn()  # picked
+        v = self._ask_numbers("Copy", [("Distance along x (mm)", 10.0, -10000, 10000, 3), ("Distance along y (mm)", 0.0, -10000, 10000, 3)]) if sel else None  # numbers
+        if v:  # confirmed
+            self._sketch_apply("Copy", lambda: self.sketch_view.sketch.copy_entities(sel, v[0], v[1]))  # copy
+
+    def tool_sketch_rotate(self) -> None:  # rotate the selection about the origin
+        sel = self._selection_or_warn()  # picked
+        v = self._ask_numbers("Rotate", [("Angle (degrees, anticlockwise, about the sketch origin)", 90.0, -360, 360, 3)]) if sel else None  # numbers
+        if v:  # confirmed
+            self._sketch_apply("Rotate", lambda: self.sketch_view.sketch.rotate_entities(sel, v[0]))  # rotate
+
+    def tool_sketch_scale(self) -> None:  # scale the selection about the origin
+        sel = self._selection_or_warn()  # picked
+        v = self._ask_numbers("Scale", [("Factor (about the sketch origin)", 2.0, 0.001, 1000, 4)]) if sel else None  # numbers
+        if v:  # confirmed
+            self._sketch_apply("Scale", lambda: self.sketch_view.sketch.scale_entities(sel, v[0]))  # scale
+
+    def tool_sketch_linear_pattern(self) -> None:  # linear pattern of the selection
+        sel = self._selection_or_warn()  # picked
+        v = self._ask_numbers("Linear sketch pattern", [("Number of places (original included)", 3, 2, 200, 0), ("Spacing along x (mm)", 10.0, -10000, 10000, 3), ("Spacing along y (mm)", 0.0, -10000, 10000, 3)]) if sel else None  # numbers
+        if v:  # confirmed
+            self._sketch_apply("Linear pattern", lambda: self.sketch_view.sketch.linear_pattern(sel, int(v[0]), v[1], v[2]))  # copies
+
+    def tool_sketch_circular_pattern(self) -> None:  # circular pattern of the selection about the origin
+        sel = self._selection_or_warn()  # picked
+        v = self._ask_numbers("Circular sketch pattern", [("Number of places (original included)", 6, 2, 200, 0), ("Total angle (360 = full circle, evenly spaced)", 360.0, -360, 360, 2)]) if sel else None  # numbers
+        if v:  # confirmed
+            self._sketch_apply("Circular pattern", lambda: self.sketch_view.sketch.circular_pattern(sel, int(v[0]), (0.0, 0.0), v[1]))  # copies about the origin
+
+    def tool_sketch_convert(self) -> None:  # project edges of the part onto the sketch plane
+        self._ensure_sketch()  # sketch open
+        if getattr(self, "part_shape", None) is None:  # no body yet
+            self.ctx.report("Warning", "Convert entities needs a part: build a body first (sketch, then Extrude)", "cad")  # explain
+            return  # stop
+        picks = self.picked_descriptors("edge") or None  # picked edges, else every edge
+        self._sketch_apply("Convert entities", lambda: self.sketch_view.sketch.convert_edges(self.part_shape, picks))  # project
+
+    def tool_sketch_undo(self) -> None:  # undo inside the sketch
+        self._ensure_sketch()  # sketch open
+        self.sketch_view.undo()  # step back
+
+    def tool_sketch_redo(self) -> None:  # redo inside the sketch
+        self._ensure_sketch()  # sketch open
+        self.sketch_view.redo()  # step forward
+
+    # ---- constraint list: every relation and dimension, with delete, suppress and edit ---------------------------
+    def _sketch_constraint_panel(self, col) -> None:  # build the list in the sketch properties page
+        col.addWidget(QLabel("Relations and dimensions (tick = in force)"))  # heading
+        self.relation_list = QListWidget()  # one row per relation
+        self.relation_list.setMaximumHeight(170)  # keep the page usable
+        self.relation_list.itemChanged.connect(self._relation_item_changed)  # tick box = suppress
+        self.relation_list.itemSelectionChanged.connect(self._relation_selected)  # highlight its entities
+        col.addWidget(self.relation_list)  # add
+        row = QHBoxLayout()  # buttons
+        for text, slot in (("Delete", self.delete_selected_relation), ("Edit value", self.edit_selected_relation), ("Undo", self.tool_sketch_undo), ("Redo", self.tool_sketch_redo)):  # each
+            b = QPushButton(text)  # button
+            b.clicked.connect(slot)  # wire
+            row.addWidget(b)  # add
+        col.addLayout(row)  # add
+
+    def _refresh_relation_list(self) -> None:  # fill the list from the sketch
+        lst = getattr(self, "relation_list", None)  # the widget
+        if lst is None:  # not built
+            return  # nothing
+        lst.blockSignals(True)  # filling must not count as editing
+        lst.clear()  # empty it
+        try:  # odd files
+            rows = self.sketch_view.sketch.relation_rows()  # rows
+        except Exception:  # unreadable
+            rows = []  # none
+        for r in rows:  # each relation
+            it = QListWidgetItem(r["text"])  # row
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)  # tick box
+            it.setCheckState(Qt.Unchecked if r["suppressed"] else Qt.Checked)  # state
+            it.setData(Qt.UserRole, r["index"])  # which relation
+            lst.addItem(it)  # add
+        lst.blockSignals(False)  # done
+
+    def _relation_index(self):  # index of the selected row's relation, or None
+        it = self.relation_list.currentItem()  # row
+        return None if it is None else it.data(Qt.UserRole)  # index
+
+    def _relation_item_changed(self, item) -> None:  # tick box toggled: suppress or restore
+        idx = item.data(Qt.UserRole)  # which
+        want_off = item.checkState() == Qt.Unchecked  # suppressed?
+        try:  # may be refused when it conflicts
+            self.sketch_view.sketch.set_relation_suppressed(idx, want_off)  # change
+            self.sketch_view.refresh_analysis()  # colours and history
+            self.sketch_view.changed.emit()  # save
+        except ValueError as exc:  # conflict
+            self.ctx.report("Warning", str(exc), "cad")  # explain
+        self._refresh_relation_list()  # show the true state
+
+    def _relation_selected(self) -> None:  # selecting a row selects the entities it uses
+        idx = self._relation_index()  # which
+        if idx is None:  # none
+            return  # nothing
+        try:  # entity may be gone
+            ents = [self.sketch_view.sketch.by_id(i) for i in self.sketch_view.sketch.relations[idx]["ents"]]  # entities
+        except (KeyError, IndexError):  # stale row
+            return  # nothing
+        self.sketch_view.selected, self.sketch_view.multi = ents[0], ents[1:]  # highlight
+        self.sketch_view.update()  # repaint
+
+    def delete_selected_relation(self) -> None:  # remove the relation of the selected row
+        idx = self._relation_index()  # which
+        if idx is None:  # none
+            return  # nothing
+        self.sketch_view.sketch.delete_relation(idx)  # drop
+        self.sketch_view.refresh_analysis()  # colours and history
+        self.sketch_view.changed.emit()  # save
+        self._refresh_relation_list()  # show
+
+    def edit_selected_relation(self) -> None:  # change the number of the selected dimension
+        idx = self._relation_index()  # which
+        if idx is None:  # none
+            return  # nothing
+        rel = self.sketch_view.sketch.relations[idx]  # the relation
+        if "value" not in rel:  # a plain relation has no number
+            self.ctx.report("Warning", "Only dimensions have a value to edit", "cad")  # explain
+            return  # stop
+        val, ok = QInputDialog.getDouble(self, "Dimension", f"New value ({rel['kind']})", float(rel["value"]), -100000, 100000, 4)  # ask
+        if ok:  # confirmed
+            self._sketch_apply("Dimension", lambda: self.sketch_view.sketch.set_dimension_value(idx, val))  # change and solve
+            self._refresh_relation_list()  # show

@@ -1,5 +1,6 @@
 """Constraint solver for Axiom sketches (our own, pure Python; FreeCAD's planegcs is not used).
 
+A relation with "suppressed": true is kept in the list but ignored (Sketch.set_relation_suppressed).
 Relations: horizontal, vertical, coincident, equal, parallel, perpendicular, tangent, fixed, midpoint, concentric, collinear, symmetric, pointon.
 Driving dimensions: length (line or one side of a rectangle), radius, diameter, distance (point to point), hdist and vdist (horizontal and vertical distance), angle (between two lines), major and minor (ellipse).
 Works on lines, circles, arcs, ellipses, rectangles (axis-aligned; a relation names one side or one corner) and fit-point splines (end points, fit points, tangent at the ends).
@@ -690,8 +691,18 @@ def _find_conflicts(p: _Problem, tol: float, max_iter: int) -> list[int]:  # one
     return core  # one minimal conflicting set
 
 
-def solve(sketch, rels: list[dict] | None = None, tol: float = 1e-8, max_iter: int = 200, fixed_ref: dict | None = None) -> SolveResult:  # move the entities until every relation holds, then analyse
-    rels = sketch.relations if rels is None else rels  # constraints
+def solve(sketch, rels: list[dict] | None = None, tol: float = 1e-8, max_iter: int = 200, fixed_ref: dict | None = None) -> SolveResult:  # move the entities until every relation holds (suppressed ones are ignored), then analyse
+    allrels = sketch.relations if rels is None else rels  # constraints as given
+    active = [i for i, r in enumerate(allrels) if not r.get("suppressed")]  # indexes of the relations in force
+    if len(active) == len(allrels):  # nothing suppressed: the common case
+        return _solve_active(sketch, allrels, tol, max_iter, fixed_ref)  # as is
+    res = _solve_active(sketch, [allrels[i] for i in active], tol, max_iter, fixed_ref)  # without the suppressed ones
+    res.conflicts = [active[i] for i in res.conflicts]  # indexes in the full list
+    res.redundant = [active[i] for i in res.redundant]  # indexes in the full list
+    return res  # result
+
+
+def _solve_active(sketch, rels: list[dict], tol: float, max_iter: int, fixed_ref: dict | None) -> SolveResult:  # the solver proper
     _check(sketch, rels)  # validate
     by_id = {e.id: e for e in sketch.entities}  # lookup
     state: dict[int, str] = {e.id: "under" for e in sketch.entities}  # per entity

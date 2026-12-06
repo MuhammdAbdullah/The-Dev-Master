@@ -568,10 +568,10 @@ def test_conic_works_in_a_profile_and_in_the_exact_kernel() -> None:
 
 # ---- gap 1: text -----------------------------------------------------------------------------------------
 @pytest.fixture(scope="module")
-def _qt_app():
+def _qt_app(qapp):  # pytest-qt's application, so that window tests in the same session do not meet a second QGuiApplication
     import os
-    from PySide6.QtGui import QFontDatabase, QGuiApplication
-    app = QGuiApplication.instance() or QGuiApplication([])
+    from PySide6.QtGui import QFontDatabase
+    app = qapp
     for path in ("C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):  # the offscreen platform has no system fonts: load one from a file when the machine has it
         if os.path.exists(path):
             QFontDatabase.addApplicationFont(path)
@@ -645,3 +645,224 @@ def test_text_cut_in_the_exact_kernel_has_counters(_qt_app) -> None:
     BRepGProp.SurfaceProperties_s(faces[0], props)
     outer, inners = text_groups(o)[0]
     assert abs(props.Mass() - (polygon_area(outer) + polygon_area(inners[0]))) < 1e-6 * polygon_area(outer)  # the face is the ring, not the disc
+
+
+# ---- gap 7: undo/redo in the canvas and the relation list ----------------------------------------------------
+from test_ui import window  # noqa: E402,F401  shared fixture
+
+
+def test_canvas_undo_redo_covers_every_kind_of_change(window) -> None:
+    window.open_workspace("cad")
+    page = window.pages["cad"]
+    page.tool_buttons["Sketch"].click()
+    v = page.sketch_view
+    v.set_tool("rect")
+    v.click_mm(0, 0)
+    rect = v.click_mm(10, 6)
+    assert rect is not None and len(v.sketch.entities) == 1
+    v.set_tool("circle")
+    v.click_mm(30, 0)
+    v.click_mm(33, 0)
+    assert len(v.sketch.entities) == 2
+    assert v.undo() and len(v.sketch.entities) == 1  # the circle is gone
+    assert v.undo() and len(v.sketch.entities) == 0  # then the rectangle
+    assert not v.undo()  # nothing more
+    assert v.redo() and len(v.sketch.entities) == 1 and v.redo() and len(v.sketch.entities) == 2
+    assert not v.redo()
+    # a dimension (changes the geometry and the relations) is one step
+    v.selected = v.sketch.entities[0]
+    page.dim_value.setValue(20)
+    page.apply_dimension()
+    assert abs(v.sketch.entities[0].c) == pytest.approx(20, abs=1e-6)
+    assert v.undo()
+    assert abs(v.sketch.entities[0].c) == pytest.approx(10, abs=1e-6) and not v.sketch.relations
+    assert v.redo() and abs(v.sketch.entities[0].c) == pytest.approx(20, abs=1e-6) and len(v.sketch.relations) == 1
+    # a new change after an undo clears the redo chain
+    v.undo()
+    v.set_tool("line")
+    v.click_mm(0, 20)
+    v.click_mm(5, 25)
+    v.finish_chain()
+    assert not v.can_redo()
+    # Delete is undoable too
+    v.selected = v.sketch.entities[-1]
+    n = len(v.sketch.entities)
+    v.delete_selected()
+    assert len(v.sketch.entities) == n - 1 and v.undo() and len(v.sketch.entities) == n
+
+
+def test_canvas_drag_is_one_undo_step_and_keys_work(window) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent
+    window.open_workspace("cad")
+    page = window.pages["cad"]
+    page.tool_buttons["Sketch"].click()
+    v = page.sketch_view
+    ln = v.sketch.add("line", 0, 0, 10, 0)
+    v.refresh_analysis()
+    steps = len(v._undo)
+    v.set_tool("select")
+    v.begin_drag(5, 0)
+    for k in range(1, 6):
+        v.drag_to(5 + k, 2 * k)
+    v.end_drag()
+    assert len(v._undo) == steps + 1  # the whole drag is one step
+    assert ln.a == pytest.approx(5.0, abs=1e-6)  # moved by (5, 10)
+    v.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Z, Qt.ControlModifier))
+    assert v.sketch.entities[0].a == pytest.approx(0.0, abs=1e-9)  # Ctrl+Z restored the line
+    v.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Y, Qt.ControlModifier))
+    assert v.sketch.entities[0].a == pytest.approx(5.0, abs=1e-6)  # Ctrl+Y again
+
+
+def test_relation_rows_suppress_delete_and_edit_value() -> None:
+    s = Sketch()
+    a = s.add("line", 0, 0, 10, 0.5)
+    s.add_relation("horizontal", a)
+    s.add_dimension("length", a, 12.0)
+    rows = s.relation_rows()
+    assert [r["kind"] for r in rows] == ["horizontal", "length"] and rows[1]["dimension"] and rows[1]["value"] == 12.0
+    assert "length 12 mm" in rows[1]["text"]
+    s.set_relation_suppressed(0, True)  # horizontal off: the line may tilt again
+    assert s.relation_rows()[0]["suppressed"]
+    s.add_dimension("vdist", a, 3.0, a, pts=("start", "end"))  # a vertical offset of 3 mm is now allowed
+    assert abs(a.d - a.b - 3.0) < 1e-6 and abs(a.length() - 12.0) < 1e-6
+    with pytest.raises(ValueError):  # switching the level relation back on conflicts with the vertical offset: refused, stays off
+        s.set_relation_suppressed(0, False)
+    assert s.relation_rows()[0]["suppressed"]
+    s.set_dimension_value(1, 20.0)  # edit the length
+    assert abs(a.length() - 20.0) < 1e-6 and abs(a.d - a.b - 3.0) < 1e-6
+    s.delete_relation(2)  # remove the vertical offset
+    s.set_relation_suppressed(0, False)  # now the level relation can come back
+    assert abs(a.d - a.b) < 1e-6 and abs(a.length() - 20.0) < 1e-6
+    assert s.solve().ok
+    # suppressed relations are ignored and conflict indexes refer to the full list
+    t = Sketch()
+    b = t.add("line", 0, 0, 10, 0)
+    t.add_dimension("length", b, 10.0)
+    t.set_relation_suppressed(0, True)
+    t.add_dimension("length", b, 12.0)  # no conflict while the first is suppressed
+    with pytest.raises(ValueError) as err:
+        t.set_relation_suppressed(0, False)
+    assert "length 10" in str(err.value) and "length 12" in str(err.value)
+
+
+def test_relation_list_panel_in_the_sketch_page(window) -> None:
+    from PySide6.QtCore import Qt
+    window.open_workspace("cad")
+    page = window.pages["cad"]
+    page.tool_buttons["Sketch"].click()
+    v = page.sketch_view
+    v.set_tool("line")
+    v.click_mm(0, 0)
+    l1 = v.click_mm(20, 3)
+    v.finish_chain()
+    page.dim_value.setValue(25)
+    v.selected = l1
+    page.apply_dimension()
+    v.changed.emit()
+    lst = page.relation_list
+    assert lst.count() == 1 and "length 25 mm" in lst.item(0).text() and lst.item(0).checkState() == Qt.Checked
+    v.set_tool("rel_horizontal")
+    v.click_mm((l1.a + l1.c) / 2, (l1.b + l1.d) / 2)
+    assert lst.count() == 2
+    lst.item(1).setCheckState(Qt.Unchecked)  # suppress "horizontal" from the list
+    assert v.sketch.relations[1].get("suppressed") is True
+    assert lst.item(1).checkState() == Qt.Unchecked
+    lst.setCurrentRow(0)
+    page.delete_selected_relation()  # delete the length dimension
+    assert [r["kind"] for r in v.sketch.relations] == ["horizontal"] and lst.count() == 1
+    assert v.undo() and len(v.sketch.relations) == 2  # undo brings it back
+
+
+def test_new_canvas_tools_create_entities_and_text_and_chain_offset(window) -> None:
+    window.open_workspace("cad")
+    page = window.pages["cad"]
+    page.tool_buttons["Sketch"].click()
+    v = page.sketch_view
+    page.tool_buttons["Centre rectangle"].click()
+    v.click_mm(0, 0)
+    v.click_mm(4, 3)  # middle of a side: direction atan2(3, 4), half width 5
+    r = v.click_mm(-3, 4)  # half height = distance of (-3, 4) from the width axis = |-(-3)*3/5*... | = 5
+    assert r is not None and r.rotatable and r.c == pytest.approx(10) and r.d == pytest.approx(10)
+    for name in ("Parabola", "Hyperbola"):
+        assert page.tool_buttons[name].isEnabled()
+    page.tool_buttons["Parabola (3 points)"].click()
+    v.click_mm(0, 0)
+    v.click_mm(1, 1)
+    par = v.click_mm(2, 0)
+    assert par is not None and par.meta["conic"] == "parabola"
+    page.tool_buttons["Sketch undo"].click()  # ribbon button
+    assert par not in v.sketch.entities
+    # offset tool offsets whole chains
+    v.sketch.entities.clear()
+    l1 = v.sketch.add("line", 0, 0, 10, 0)
+    v.sketch.add("line", 10, 0, 10, 10)
+    v.set_tool("offset")
+    v.click_mm(5, 0)  # pick the first line
+    made = v.click_mm(5, 2)  # click 2 mm to the left side
+    assert made is not None and len(v.sketch.entities) == 4  # both lines offset, joined at the inner corner
+    # fillet between a line and an arc through the canvas
+    v.sketch.entities.clear()
+    v.sketch.add("line", 10, 0, 30, 0)
+    v.sketch.add_arc(0, 0, 10, 0, 90)
+    v.corner_size = 2.0
+    v.set_tool("fillet")
+    v.click_mm(20, 0)
+    f = v.click_mm(7.07, 7.07)
+    assert f is not None and f.kind == "arc" and f.c == pytest.approx(2.0)
+    v.repaint()
+
+
+def test_convert_entities_button_projects_the_part_edges(window) -> None:
+    pytest.importorskip("OCP")
+    window.open_workspace("cad")
+    page = window.pages["cad"]
+    page.tool_buttons["Sketch"].click()
+    v = page.sketch_view
+    v.set_tool("rect")
+    v.click_mm(0, 0)
+    v.click_mm(30, 20)
+    page.depth.setValue(8)
+    page.extrude_sketch()  # a 30 x 20 x 8 body
+    assert page.part_shape is not None
+    page.tool_buttons["Sketch"].click()  # new sketch on the Top plane
+    page.tool_buttons["Convert entities"].click()  # every edge of the part
+    lines = [e for e in page.sketch_view.sketch.entities if e.kind == "line"]
+    assert len(lines) == 8  # top and bottom outline (the four vertical edges project to points)
+    xs = [x for e in lines for x in (e.a, e.c)]
+    ys = [y for e in lines for y in (e.b, e.d)]
+    assert (min(xs), max(xs), min(ys), max(ys)) == pytest.approx((0, 30, 0, 20), abs=1e-6)
+    assert page.sketch_view.undo() and not page.sketch_view.sketch.entities  # one undo step removes the converted edges
+
+
+# ---- compatibility and parity ------------------------------------------------------------------------------
+def test_old_saved_sketches_still_load_and_new_fields_round_trip() -> None:
+    import json
+    old = {"name": "Old", "plane": "Top plane", "next_id": 3, "entities": [{"kind": "rect", "a": 0, "b": 0, "c": 4, "d": 2, "id": 1, "e": 0.0, "pts": [], "construction": False}, {"kind": "circle", "a": 1, "b": 1, "c": 1, "d": 0.0, "id": 2, "e": 0.0, "pts": [], "construction": False}], "relations": []}  # a file from before this change
+    s = Sketch.from_dict(old)
+    assert not s.entities[0].rotatable and s.entities[0].meta == {}
+    assert len(s.profiles()) == 2
+    t = Sketch()
+    t.add_rect_center(0, 0, 4, 2, 15)
+    t.add_parabola((0, 1), (0, 0), 3)
+    back = Sketch.from_dict(json.loads(json.dumps(t.to_dict())))
+    assert back.entities[0].rotatable and back.entities[0].e == pytest.approx(15) and back.entities[1].meta["conic"] == "parabola"
+
+
+def test_degrees_of_freedom_agree_between_svd_and_pivoted_qr(monkeypatch) -> None:
+    from axiom.engines import sketch_solver as sv
+    results = {}
+    for numpy_on in (True, False):
+        monkeypatch.setattr(sv, "USE_NUMPY", numpy_on)
+        s = Sketch()
+        lines = s.add_polygon(0, 0, 10, 6)  # hexagon: 6 lines (24 numbers) + circle (3): relations leave a few degrees
+        s.add_dimension("length", lines[0], 8.0)
+        r = s.add_rect_center(30, 0, 10, 6, 20)
+        s.add_dimension("length", r, 10.0, pts=("bottom",))
+        res = s.solve()
+        results[numpy_on] = (res.dof, res.status, sorted(res.entity_state.items()))
+    assert results[True] == results[False]
+    # hand count for the hexagon alone: 6 lines x 4 numbers + 3 circle numbers = 27 unknowns; 6 joints x 2 + 6 on-circle + 5 equal = 23 rows,
+    # leaving 4 = centre (2), rotation (1) and size (1); the length dimension fixes the size -> 3 left, and the rectangle (5 unknowns, 1 dimension) leaves 4
+    assert results[True][0] == 3 + 4

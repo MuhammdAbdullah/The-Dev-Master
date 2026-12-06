@@ -1,7 +1,8 @@
-"""2D sketch canvas: grid, lines, rectangles, circles, arcs, splines, ellipses, polygons and slots; snapping; sizes on every entity; entities coloured by how well they are defined (green fully defined, blue under-defined, magenta over-defined, red conflicting); drag an entity or end point and the solver moves the rest."""  # module purpose
+"""2D sketch canvas: grid, lines, rectangles (also turned: centre and 3-point), circles, arcs, splines, ellipses, polygons, slots, parabolas, hyperbolas and text; snapping; undo and redo (Ctrl+Z, Ctrl+Y); shift-click adds to the selection; sizes on every entity; entities coloured by how well they are defined (green fully defined, blue under-defined, magenta over-defined, red conflicting); drag an entity or end point and the solver moves the rest."""  # module purpose
 
 from __future__ import annotations  # allow modern type hints
 
+import json  # undo snapshots
 import math  # geometry
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal  # geometry, flags and signals
@@ -12,14 +13,15 @@ from ..engines import sketch_geom as geom  # arcs and splines
 from ..engines.sketch import Entity, Sketch  # sketch model
 
 TOOL_NAMES = {"select": "Select", "line": "Line", "rect": "Rectangle", "circle": "Circle", "arc3": "Arc (3 points)", "arc": "Arc (centre, ends)", "spline": "Spline", "trim": "Trim", "extend": "Extend", "offset": "Offset", "mirror": "Mirror entities",
-              "ellipse": "Ellipse", "polygon": "Polygon", "slot": "Slot", "centerline": "Centre line", "fillet": "Sketch fillet", "chamfer": "Sketch chamfer"}  # tool labels
+              "ellipse": "Ellipse", "polygon": "Polygon", "slot": "Slot", "centerline": "Centre line", "fillet": "Sketch fillet", "chamfer": "Sketch chamfer",
+              "rect_center": "Centre rectangle", "rect3": "3-point rectangle", "parabola": "Parabola", "parabola3": "Parabola (3 points)", "hyperbola": "Hyperbola", "hyperbola3": "Hyperbola (3 points)", "text": "Text"}  # tool labels
 RELATION_CLICKS = {"horizontal": 1, "vertical": 1, "coincident": 2, "equal": 2, "parallel": 2, "perpendicular": 2, "tangent": 2, "fixed": 1, "midpoint": 2, "concentric": 2, "collinear": 2, "symmetric": 3, "pointon": 2}  # entities each relation needs
 DIM_CLICKS = {"distance": 2, "hdist": 2, "vdist": 2, "angle": 2}  # dimensions that take two clicks (length, radius and diameter use the Size field)
 for _k in RELATION_CLICKS:  # relation tools are named rel_<kind>
     TOOL_NAMES["rel_" + _k] = "Relation: " + _k
 for _k in DIM_CLICKS:  # dimension tools are named dim_<kind>
     TOOL_NAMES["dim_" + _k] = "Dimension: " + _k
-POINT_TOOLS = {"arc3": 3, "arc": 3, "ellipse": 3, "slot": 3}  # tools that collect a fixed number of points
+POINT_TOOLS = {"arc3": 3, "arc": 3, "ellipse": 3, "slot": 3, "rect_center": 3, "rect3": 3, "parabola": 3, "parabola3": 3, "hyperbola": 4, "hyperbola3": 3}  # tools that collect a fixed number of points
 POINT_ARGS = {"coincident": (1, 1), "midpoint": (1, 0), "symmetric": (1, 1, 0), "pointon": (1, 0), "distance": (1, 1), "hdist": (1, 1), "vdist": (1, 1), "tangent": (1, 1)}  # for each clicked entity: 1 = which point, 0 = which side
 STATE_COLOURS = {"fully": "#1E8E3E", "under": "#1F5FD1", "over": "#B5179E", "conflict": "#D7263D"}  # entity colour by definition state
 STATE_TEXT = {"fully": "fully defined", "under": "under-defined", "over": "over-defined", "conflict": "conflicting"}  # words for the header
@@ -50,7 +52,12 @@ class SketchView(QWidget):  # the sketch editor canvas
         self.polygon_sides = 6  # sides of the polygon tool
         self.corner_size = 5.0  # fillet radius or chamfer distance (mm)
         self.dimension_value: float | None = None  # value the two-click dimensions use; None takes the current measurement
+        self.shift = False  # shift key held (set by the key and mouse events)
         self._drag: tuple[Entity, str | None, tuple[float, float]] | None = None  # entity, grabbed point (None = whole entity) and last mouse position while dragging
+        self.multi: list[Entity] = []  # entities added to the selection with shift-click (the main one is `selected`)
+        self.offset_whole_chain = True  # the offset tool offsets the chain an entity belongs to (False: only the entity)
+        self.offset_corners = "round"  # outer corners of an offset chain: "round" or "miter"
+        self.pending_text: dict | None = None  # text the next click places: {"text", "size", "font"}
 
     # ---- coordinates -------------------------------------------------------------------
     def to_screen(self, x: float, y: float) -> QPointF:  # mm -> pixels (origin in the middle, y up)
@@ -71,12 +78,83 @@ class SketchView(QWidget):  # the sketch editor canvas
         return round(x), round(y)  # grid
 
     # ---- tools (also used by tests) ----------------------------------------------------
+    # ---- undo and redo (whole-sketch snapshots, so every tool is covered) ---------------------
+    @property
+    def sketch(self) -> Sketch:  # the sketch being edited
+        return self._sketch  # current
+
+    @sketch.setter
+    def sketch(self, value: Sketch) -> None:  # opening another sketch starts its own undo history at its present state
+        self._sketch = value  # store
+        self._undo: list[str] = []  # earlier states of the sketch (JSON), oldest first
+        self._redo: list[str] = []  # states undone
+        self._hist_sketch = value  # sketch the history belongs to
+        self._last_state = json.dumps(value.to_dict(), sort_keys=True)  # baseline
+
+    def _state_json(self) -> str:  # the sketch as text
+        return json.dumps(self.sketch.to_dict(), sort_keys=True)  # snapshot
+
+    def _record(self) -> None:  # remember the state before a change, once per user action
+        if self._drag is not None:  # a drag is one action: recorded when it ends
+            return  # wait
+        if self._hist_sketch is not self.sketch:  # another sketch was opened
+            self._undo, self._redo, self._hist_sketch, self._last_state = [], [], self.sketch, self._state_json()  # new history
+            return  # done
+        now = self._state_json()  # current
+        if now != self._last_state:  # something changed
+            self._undo.append(self._last_state)  # keep the old state
+            if len(self._undo) > 100:  # bounded
+                self._undo.pop(0)  # forget the oldest
+            self._redo.clear()  # a new change ends the redo chain
+            self._last_state = now  # new baseline
+
+    def can_undo(self) -> bool:  # something to undo
+        self._record()  # flush
+        return bool(self._undo)  # answer
+
+    def can_redo(self) -> bool:  # something to redo
+        return bool(self._redo)  # answer
+
+    def _apply_state(self, state: str) -> None:  # replace the sketch's contents by a snapshot (the Sketch object itself stays, so the workspace keeps its reference)
+        new = Sketch.from_dict(json.loads(state))  # rebuild
+        self.sketch.entities, self.sketch.relations, self.sketch.next_id = new.entities, new.relations, new.next_id  # contents
+        self._last_state = state  # baseline
+        self.selected, self.multi, self._picked, self._pts, self._start = None, [], [], [], None  # nothing picked, nothing half-drawn
+        self.refresh_analysis()  # colours
+        self.changed.emit()  # save and update features
+        self.selection_changed.emit()  # panel
+        self.update()  # repaint
+
+    def undo(self) -> bool:  # step back one change
+        self._record()  # flush pending
+        if not self._undo:  # nothing
+            self.message.emit("Nothing to undo in this sketch")  # hint
+            return False  # no
+        self._redo.append(self._last_state)  # for redo
+        self._apply_state(self._undo.pop())  # go back
+        self.message.emit(f"Undone ({len(self._undo)} more step(s) available)")  # report
+        return True  # done
+
+    def redo(self) -> bool:  # step forward again
+        if not self._redo:  # nothing
+            self.message.emit("Nothing to redo")  # hint
+            return False  # no
+        self._undo.append(self._last_state)  # for undo
+        self._apply_state(self._redo.pop())  # go forward
+        self.message.emit(f"Redone ({len(self._redo)} more step(s) available)")  # report
+        return True  # done
+
+    def selection(self) -> list[Entity]:  # every selected entity: the main one first
+        out = [self.selected] if self.selected is not None else []  # main
+        return out + [e for e in self.multi if e is not self.selected and e in self.sketch.entities]  # shift-clicked ones
+
     def refresh_analysis(self) -> None:  # re-solve and classify every entity (colours and the degrees-of-freedom count)
         self._analysed = self.sketch  # which sketch the analysis belongs to
         try:  # relations may refer to deleted entities in odd files
             self.analysis = self.sketch.solve() if self.sketch.entities else None  # run
         except ValueError:  # unusable relations
             self.analysis = None  # nothing to show
+        self._record()  # keep the undo history up to date
 
     def set_tool(self, tool: str) -> None:  # change tool
         self.tool = tool  # store
@@ -89,8 +167,25 @@ class SketchView(QWidget):  # the sketch editor canvas
         x, y = self.snap(x, y)  # snapped point
         made = None  # nothing yet
         if self.tool == "select":  # pick
-            self.selected = self.pick(x, y)  # nearest entity
+            hit = self.pick(x, y)  # nearest entity
+            if self.shift and hit is not None and self.selected is not None:  # shift-click adds or removes
+                if hit in self.multi:  # already in
+                    self.multi.remove(hit)  # drop
+                elif hit is not self.selected:  # new one
+                    self.multi.append(hit)  # add
+            else:  # plain click
+                self.selected, self.multi = hit, []  # one entity
             self.selection_changed.emit()  # tell the panel
+        elif self.tool == "text":  # place the prepared text
+            if self.pending_text is None:  # nothing prepared
+                self.message.emit("Use the Text button to choose the string and size first")  # hint
+            else:  # build it
+                try:  # may be refused
+                    made = self.sketch.add_text(self.pending_text["text"], x, y, self.pending_text["size"], 0.0, self.pending_text.get("font", "Arial"))  # text
+                    self.message.emit(self.sketch.last_note)  # report the font note
+                except ValueError as exc:  # plain message
+                    self.message.emit(str(exc))  # tell the user
+            self.set_tool("select") if made else None  # one text per click
         elif self.tool in POINT_TOOLS or self.tool == "spline":  # arcs and splines collect points
             made = self._collect_point(x, y)  # maybe finished
         elif self.tool in ("trim", "extend", "offset", "mirror", "fillet", "chamfer") or self.tool.startswith(("rel_", "dim_")):  # edit tools pick entities
@@ -159,6 +254,16 @@ class SketchView(QWidget):  # the sketch editor canvas
                 ux, uy = (p[1][0] - p[0][0]) / (rx or 1.0), (p[1][1] - p[0][1]) / (rx or 1.0)  # unit direction
                 ry = abs(-(p[2][0] - p[0][0]) * uy + (p[2][1] - p[0][1]) * ux)  # distance of the third point from the first axis
                 return self.sketch.add_ellipse(p[0][0], p[0][1], rx, ry, rot)  # ellipse
+            if self.tool == "rect_center":  # centre, a point giving the width direction and half width, a point giving the half height
+                wx, wy = p[1][0] - p[0][0], p[1][1] - p[0][1]  # to the middle of a side
+                half_w = math.hypot(wx, wy)  # half width
+                ux, uy = wx / (half_w or 1.0), wy / (half_w or 1.0)  # width direction
+                half_h = abs(-(p[2][0] - p[0][0]) * uy + (p[2][1] - p[0][1]) * ux)  # distance of the third point from the width axis
+                return self.sketch.add_rect_center(p[0][0], p[0][1], 2 * half_w, 2 * half_h, math.degrees(math.atan2(wy, wx)))  # turned rectangle
+            if self.tool == "rect3":  # two points of the first side, a point on the far side
+                return self.sketch.add_rect_3pt(p[0], p[1], p[2])  # turned rectangle
+            if self.tool in ("parabola", "parabola3", "hyperbola", "hyperbola3"):  # conics
+                return self._conic_from_points(p)  # spline
             if self.tool == "slot":  # two centres, a point giving the width
                 ux, uy = p[1][0] - p[0][0], p[1][1] - p[0][1]  # centre line
                 n = math.hypot(ux, uy) or 1.0  # length
@@ -168,6 +273,20 @@ class SketchView(QWidget):  # the sketch editor canvas
         except ValueError as exc:  # collinear or zero radius
             self.message.emit(str(exc))  # tell the user
             return None  # nothing made
+
+    def _conic_from_points(self, p: list):  # parabola or hyperbola from the clicked points
+        def across(axis_from, axis_to, pt) -> float:  # distance of a point from the axis through two points
+            ax, ay = axis_to[0] - axis_from[0], axis_to[1] - axis_from[1]  # axis
+            n = math.hypot(ax, ay) or 1.0  # length
+            return abs(-(pt[0] - axis_from[0]) * ay / n + (pt[1] - axis_from[1]) * ax / n)  # distance
+
+        if self.tool == "parabola":  # vertex, focus, a point giving the half width
+            return self.sketch.add_parabola(p[1], p[0], max(across(p[0], p[1], p[2]), 1e-6))  # focus first, then vertex
+        if self.tool == "parabola3":  # three points
+            return self.sketch.add_parabola_3pt(p[0], p[1], p[2])  # parabola
+        if self.tool == "hyperbola":  # centre, vertex, focus, a point giving the half height
+            return self.sketch.add_hyperbola(p[0], p[1], p[2], max(across(p[0], p[1], p[3]), 1e-6))  # hyperbola
+        return self.sketch.add_hyperbola_3pt(p[0], p[1], p[2])  # centre, vertex, a point on the branch
 
     def _edit_click(self, x: float, y: float):  # trim, extend, offset, mirror and relation clicks
         ent = self.pick(x, y)  # entity under the click
@@ -181,18 +300,20 @@ class SketchView(QWidget):  # the sketch editor canvas
                 self.changed.emit()  # tell the workspace
                 self.selection_changed.emit()  # and the panel
             elif self.tool in ("fillet", "chamfer"):  # two lines that meet
-                if ent is None or ent.kind != "line":  # lines only
-                    self.message.emit("Click a line")  # hint
+                if ent is None or ent.kind not in ("line", "arc", "circle"):  # lines, arcs and circles
+                    self.message.emit("Click a line, an arc or a circle (near the part you want to keep)")  # hint
                     return None  # wait
                 self._picked.append((ent, (x, y)))  # keep
                 if len(self._picked) < 2:  # more to pick
-                    self.message.emit("Now click the second line of the corner")  # hint
+                    self.message.emit("Now click the second curve of the corner (near the part you want to keep)")  # hint
                     return None  # wait
-                a, b = self._picked[0][0], self._picked[1][0]  # the two lines
+                a, b = self._picked[0][0], self._picked[1][0]  # the two curves
+                picks = (self._picked[0][1], self._picked[1][1])  # where they were clicked
                 self._picked = []  # reset
-                made = self.sketch.fillet(a, b, self.corner_size) if self.tool == "fillet" else self.sketch.chamfer(a, b, self.corner_size)  # round or cut
+                both_lines = a.kind == "line" and b.kind == "line"  # the original case needs no picks
+                made = self.sketch.fillet(a, b, self.corner_size, None if both_lines else picks) if self.tool == "fillet" else self.sketch.chamfer(a, b, self.corner_size, None, None if both_lines else picks)  # round or cut
                 self.selected = made  # select it
-                self.message.emit(f"{TOOL_NAMES[self.tool]}: {self.corner_size:g} mm")  # report
+                self.message.emit(f"{TOOL_NAMES[self.tool]}: {self.corner_size:g} mm" + (f". {self.sketch.last_note}" if self.sketch.last_note else ""))  # report
                 self.changed.emit()  # tell the workspace
                 self.selection_changed.emit()  # and the panel
                 return made  # new entity
@@ -205,7 +326,12 @@ class SketchView(QWidget):  # the sketch editor canvas
                 dist = _distance(src, x, y)  # distance of the click from it
                 self._picked = []  # reset
                 if dist > 0:  # not on the entity
-                    made = self.sketch.offset(src, dist, (x, y))  # copy
+                    if src.kind in ("line", "arc", "spline") and (src.kind == "spline" or (self.offset_whole_chain and len(self.sketch.chain_of(src)) > 1)):  # a chain or a spline
+                        made_all = self.sketch.offset_chain(src, dist, (x, y), self.offset_corners)  # whole chain
+                        made = made_all[-1] if made_all else None  # last piece
+                        self.message.emit(self.sketch.last_note)  # report
+                    else:  # one entity
+                        made = self.sketch.offset(src, dist, (x, y))  # copy
                     self.selected = made  # select it
                     self.changed.emit()  # tell the workspace
                     self.selection_changed.emit()  # and the panel
@@ -285,6 +411,11 @@ class SketchView(QWidget):  # the sketch editor canvas
         if self._drag is None:  # nothing grabbed
             return False  # no
         ent, part, last = self._drag  # state
+        if ent.kind == "text":  # text has no solver unknowns: it simply follows the mouse
+            self.sketch.move_entities([ent], x - last[0], y - last[1])  # move
+            self._drag = (ent, part, (x, y))  # new reference
+            self.update()  # repaint
+            return True  # moved
         if part is not None:  # an end point follows the mouse
             res = self.sketch.drag(ent, part, x, y)  # solve
         else:  # whole entity shifts by the mouse movement
@@ -297,7 +428,7 @@ class SketchView(QWidget):  # the sketch editor canvas
     def end_drag(self) -> None:  # mouse released
         if self._drag is not None:  # was dragging
             self._drag = None  # done
-            self.refresh_analysis()  # colours
+            self.refresh_analysis()  # colours (also records one undo step for the whole drag)
             self.changed.emit()  # save
             self.update()  # repaint
 
@@ -317,7 +448,9 @@ class SketchView(QWidget):  # the sketch editor canvas
 
     def delete_selected(self) -> None:  # Delete key
         if self.selected:  # something picked
-            self.sketch.remove(self.selected)  # remove it
+            for e in self.selection():  # every selected entity
+                self.sketch.remove(e)  # remove it
+            self.multi = []  # forget
             self.refresh_analysis()  # colours
             self.selected = None  # nothing picked
             self.changed.emit()  # tell the workspace
@@ -348,7 +481,7 @@ class SketchView(QWidget):  # the sketch editor canvas
             self.refresh_analysis()  # classify it
         states = self.analysis.entity_state if self.analysis is not None else {}  # definition state per entity id
         for e in self.sketch.entities:  # each entity
-            colour = QColor("#E07B00") if e is self.selected else QColor(STATE_COLOURS.get(states.get(e.id, "under"), "#1F5FD1"))  # selected orange, others by state
+            colour = QColor("#E07B00") if (e is self.selected or e in self.multi) else QColor(STATE_COLOURS.get(states.get(e.id, "under"), "#1F5FD1"))  # selected orange, others by state
             pen = QPen(colour, 2)  # entity pen
             if e.construction:  # construction geometry is dashed and thin
                 pen = QPen(colour, 1.2, Qt.DashDotLine)  # dashed
@@ -416,6 +549,14 @@ class SketchView(QWidget):  # the sketch editor canvas
                 p.drawEllipse(self.to_screen(*q), 2.5, 2.5)  # dot
             p.drawLine(QPointF(c.x() - 3, c.y()), QPointF(c.x() + 3, c.y()))  # centre mark
             p.drawLine(QPointF(c.x(), c.y() - 3), QPointF(c.x(), c.y() + 3))  # centre mark
+        elif e.kind == "text":  # glyph outlines
+            from ..engines import sketch_text as _txt  # outlines
+            try:  # the outline is stored, fonts are not needed
+                for pts, _hole in _txt.text_contours(e):  # each contour
+                    for i in range(len(pts)):  # segments
+                        p.drawLine(self.to_screen(*pts[i]), self.to_screen(*pts[(i + 1) % len(pts)]))  # piece
+            except ValueError:  # no outline and no font
+                p.drawText(self.to_screen(e.a, e.b), str(e.meta.get("text", "")))  # plain text
         elif e.kind == "ellipse":  # closed curve with a centre mark
             poly = geom.ellipse_polygon(e)  # outline
             for i in range(len(poly)):  # segments
@@ -465,11 +606,12 @@ class SketchView(QWidget):  # the sketch editor canvas
 
     # ---- mouse and keys ----------------------------------------------------------------
     def mousePressEvent(self, event) -> None:  # clicks
+        self.shift = bool(event.modifiers() & Qt.ShiftModifier)  # shift held for multi-select
         if event.button() == Qt.RightButton:  # end a chain
             self.finish_chain()  # stop
             return  # done
         pos = self.to_mm(event.position())  # where
-        if self.tool == "select" and self.begin_drag(*pos) is not None:  # grabbed something: dragging starts
+        if self.tool == "select" and not self.shift and self.begin_drag(*pos) is not None:  # grabbed something: dragging starts
             self.update()  # repaint
             return  # done
         self.click_mm(*pos)  # place a point
@@ -489,8 +631,23 @@ class SketchView(QWidget):  # the sketch editor canvas
         self.scale = max(0.3, min(40.0, self.scale * (1.15 if event.angleDelta().y() > 0 else 1 / 1.15)))  # within limits
         self.update()  # repaint
 
-    def keyPressEvent(self, event) -> None:  # Esc and Delete
-        if event.key() == Qt.Key_Escape:  # end chain or tool
+    def keyReleaseEvent(self, event) -> None:  # shift released
+        self.shift = bool(event.modifiers() & Qt.ShiftModifier)  # remember
+        super().keyReleaseEvent(event)  # default
+
+    def keyPressEvent(self, event) -> None:  # Esc, Delete, undo and redo
+        self.shift = bool(event.modifiers() & Qt.ShiftModifier)  # remember
+        ctrl = bool(event.modifiers() & Qt.ControlModifier)  # control held
+        if ctrl and event.key() == Qt.Key_Z and not self.shift:  # Ctrl+Z
+            self.undo()  # step back
+        elif ctrl and (event.key() == Qt.Key_Y or (event.key() == Qt.Key_Z and self.shift)):  # Ctrl+Y or Ctrl+Shift+Z
+            self.redo()  # step forward
+        elif ctrl and event.key() == Qt.Key_A:  # select everything
+            self.multi = [e for e in self.sketch.entities[1:]]  # all but the main one
+            self.selected = self.sketch.entities[0] if self.sketch.entities else None  # main
+            self.selection_changed.emit()  # panel
+            self.update()  # repaint
+        elif event.key() == Qt.Key_Escape:  # end chain or tool
             if self._start is None:  # nothing pending
                 self.set_tool("select")  # back to select
             self.finish_chain()  # stop the chain
@@ -511,6 +668,12 @@ def _distance(e: Entity, x: float, y: float) -> float:  # distance from a point 
         if ang <= geom.arc_sweep(e):  # inside the sweep
             return abs(math.hypot(x - e.a, y - e.b) - e.c)  # radial gap
         return min(math.hypot(x - px, y - py) for px, py in geom.edge_ends(e))  # nearer end
+    if e.kind == "text":  # nearest edge of any glyph contour
+        from ..engines import sketch_text as _txt  # outlines
+        try:  # outline stored
+            return min((_seg(x, y, *pts[i], *pts[(i + 1) % len(pts)]) for pts, _h in _txt.text_contours(e) for i in range(len(pts))), default=1e9)  # nearest
+        except ValueError:  # none
+            return 1e9  # far
     if e.kind == "ellipse":  # nearest chord of the outline
         poly = geom.ellipse_polygon(e)  # outline
         return min(_seg(x, y, *poly[i], *poly[(i + 1) % len(poly)]) for i in range(len(poly)))  # nearest

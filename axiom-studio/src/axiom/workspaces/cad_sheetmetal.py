@@ -231,8 +231,7 @@ def _non_circle_profiles(sketch) -> list:  # closed outlines from rectangles and
     out = []  # polygons
     for e in sketch.entities:  # rectangles
         if e.kind == "rect":  # rectangle
-            x0, x1 = sorted((e.a, e.a + e.c))  # x range
-            y0, y1 = sorted((e.b, e.b + e.d))  # y range
-            out.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # corners
+            from ..engines.sketch_geom import rect_corners  # corners (turned when rotatable)
+            out.append(rect_corners(e))  # corners
     out += _closed_line_loops([e for e in sketch.entities if e.kind == "line"])  # line loops
     return out  # polygons
