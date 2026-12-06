@@ -9,7 +9,7 @@ from pathlib import Path  # files
 
 from PySide6.QtCore import QMimeData, QSize, Qt  # flags
 from PySide6.QtGui import QIcon, QPixmap  # thumbnails
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,  # widgets
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,  # widgets
                                QListWidgetItem, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from ..engines import assembly as asm  # components
@@ -78,7 +78,7 @@ class RecognizeDialog(QDialog):  # list of recognised features with edit buttons
         self.tree.itemSelectionChanged.connect(self._select)  # highlight
         col.addWidget(self.tree)  # add
         row = QHBoxLayout()  # buttons
-        for text, fn in (("Resize hole...", self._resize), ("Move hole...", self._move), ("Delete hole", self._delete), ("Refresh", self.fill)):  # actions
+        for text, fn in (("Resize...", self._resize), ("Move...", self._move), ("Delete", self._delete), ("Refresh", self.fill)):  # actions
             b = QPushButton(text)  # button
             b.clicked.connect(fn)  # connect
             row.addWidget(b)  # add
@@ -101,7 +101,7 @@ class RecognizeDialog(QDialog):  # list of recognised features with edit buttons
                 continue  # next
             top = QTreeWidgetItem(self.tree, [f"{titles[kind]} ({len(items)})", ""])  # heading
             for i, f in items:  # each
-                row = QTreeWidgetItem(top, [f.label, "resize, move, delete" if f.editable else ""])  # row
+                row = QTreeWidgetItem(top, [f.label, ({"hole": "resize, move, delete", "fillet": "resize, delete", "boss": "resize, move, delete", "pocket": "resize, move, delete"}.get(f.kind, "") if f.editable else "")])  # row
                 row.setData(0, Qt.UserRole, i)  # which
             top.setExpanded(kind != "planar_face")  # flat faces collapsed
 
@@ -114,27 +114,51 @@ class RecognizeDialog(QDialog):  # list of recognised features with edit buttons
         if i is not None:  # a feature
             self.ws.select_recognized(i)  # highlight
 
-    def _resize(self) -> None:  # ask the new diameter
+    def _resize(self) -> None:  # ask the new size of a hole, fillet, boss or pocket
         i = self._current()  # which
-        if i is None or self.ws.recognized[i].kind != "hole":  # nothing usable
+        if i is None:  # nothing selected
             return  # stop
-        d, ok = QInputDialog.getDouble(self, "Resize hole", "New diameter (mm)", self.ws.recognized[i].params["d"], 0.01, 1000.0, 3)  # ask
-        if ok and self.ws.edit_hole(i, "resize", d_new=d):  # apply
-            self.fill()  # refresh
+        f = self.ws.recognized[i]  # feature
+        if f.kind == "hole":  # diameter
+            d, ok = QInputDialog.getDouble(self, "Resize hole", "New diameter (mm)", f.params["d"], 0.01, 1000.0, 3)  # ask
+            if ok and self.ws.edit_hole(i, "resize", d_new=d):  # apply
+                self.fill()  # refresh
+        elif f.kind == "fillet" and f.editable:  # radius
+            r, ok = QInputDialog.getDouble(self, "Resize fillet", "New radius (mm)", f.params["radius"], 0.01, 1000.0, 3)  # ask
+            if ok and self.ws.edit_recognized(i, "resize", r_new=r):  # apply
+                self.fill()  # refresh
+        elif f.kind == "boss" and f.editable:  # diameter and height
+            d, ok = QInputDialog.getDouble(self, "Resize boss", "New diameter (mm)", f.params["d"], 0.01, 10000.0, 3)  # ask
+            h, ok2 = QInputDialog.getDouble(self, "Resize boss", "New height (mm)", f.params["height"], 0.01, 10000.0, 3) if ok else (0.0, False)  # ask
+            if ok2 and self.ws.edit_recognized(i, "resize", d_new=d, h_new=h):  # apply
+                self.fill()  # refresh
+        elif f.kind == "pocket" and f.editable:  # depth
+            depth, ok = QInputDialog.getDouble(self, "Resize pocket", "New depth (mm)", f.params["depth"], 0.01, 10000.0, 3)  # ask
+            if ok and self.ws.edit_recognized(i, "resize", depth_new=depth):  # apply
+                self.fill()  # refresh
 
     def _move(self) -> None:  # ask the shift
         i = self._current()  # which
-        if i is None or self.ws.recognized[i].kind != "hole":  # nothing usable
+        if i is None or self.ws.recognized[i].kind not in ("hole", "boss", "pocket"):  # nothing movable
             return  # stop
-        dx, ok1 = QInputDialog.getDouble(self, "Move hole", "Shift in x (mm)", 0.0, -10000, 10000, 3)  # ask
-        dy, ok2 = QInputDialog.getDouble(self, "Move hole", "Shift in y (mm)", 0.0, -10000, 10000, 3) if ok1 else (0.0, False)  # ask
-        dz, ok3 = QInputDialog.getDouble(self, "Move hole", "Shift in z (mm)", 0.0, -10000, 10000, 3) if ok2 else (0.0, False)  # ask
-        if ok3 and self.ws.edit_hole(i, "move", dx=dx, dy=dy, dz=dz):  # apply
+        kind = self.ws.recognized[i].kind  # what
+        dx, ok1 = QInputDialog.getDouble(self, f"Move {kind}", "Shift in x (mm)", 0.0, -10000, 10000, 3)  # ask
+        dy, ok2 = QInputDialog.getDouble(self, f"Move {kind}", "Shift in y (mm)", 0.0, -10000, 10000, 3) if ok1 else (0.0, False)  # ask
+        dz, ok3 = QInputDialog.getDouble(self, f"Move {kind}", "Shift in z (mm)", 0.0, -10000, 10000, 3) if ok2 else (0.0, False)  # ask
+        if not ok3:  # cancelled
+            return  # stop
+        done = self.ws.edit_hole(i, "move", dx=dx, dy=dy, dz=dz) if kind == "hole" else self.ws.edit_recognized(i, "move", dx=dx, dy=dy, dz=dz)  # apply
+        if done:  # changed
             self.fill()  # refresh
 
-    def _delete(self) -> None:  # fill the hole
+    def _delete(self) -> None:  # fill the hole or pocket, remove the boss, sharpen the fillet
         i = self._current()  # which
-        if i is not None and self.ws.recognized[i].kind == "hole" and self.ws.edit_hole(i, "delete"):  # apply
+        if i is None:  # nothing selected
+            return  # stop
+        kind = self.ws.recognized[i].kind  # what
+        if kind == "hole" and self.ws.edit_hole(i, "delete"):  # apply
+            self.fill()  # refresh
+        elif kind in ("fillet", "boss", "pocket") and self.ws.edit_recognized(i, "delete"):  # apply
             self.fill()  # refresh
 
 
@@ -169,6 +193,15 @@ class LibraryDialog(QDialog):  # browse, search, insert and delete library entri
         self.details = QLabel("")  # facts
         self.details.setWordWrap(True)  # wrap
         col.addWidget(self.details)  # add
+        scale_row = QHBoxLayout()  # size on insert
+        scale_row.addWidget(QLabel("Scale on insert (1 = saved size)"))  # label
+        self.scale = QDoubleSpinBox()  # factor
+        self.scale.setDecimals(4)  # precision
+        self.scale.setRange(0.001, 1000.0)  # limits
+        self.scale.setValue(1.0)  # saved size
+        scale_row.addWidget(self.scale)  # add
+        scale_row.addStretch(1)  # left aligned
+        col.addLayout(scale_row)  # add
         row = QHBoxLayout()  # buttons
         for text, fn in (("Insert", self._insert), ("Insert as feature steps", self._insert_features), ("Delete", self._delete), ("Save part...", self._save_part), ("Save assembly...", self._save_assembly), ("Save features...", self._save_features)):  # actions
             b = QPushButton(text)  # button
@@ -198,12 +231,12 @@ class LibraryDialog(QDialog):  # browse, search, insert and delete library entri
     def _insert(self) -> None:  # insert with the default meaning
         e = self._entry()  # entry
         if e is not None:  # something chosen
-            self.ws.insert_library(e.id)  # insert
+            self.ws.insert_library(e.id, scale=self.scale.value())  # insert
 
     def _insert_features(self) -> None:  # a part as an imported body feature
         e = self._entry()  # entry
         if e is not None:  # chosen
-            self.ws.insert_library(e.id, "feature")  # insert
+            self.ws.insert_library(e.id, "feature", scale=self.scale.value())  # insert
 
     def _delete(self) -> None:  # remove
         e = self._entry()  # entry
@@ -244,19 +277,30 @@ class InteropMixin:  # methods added to the CAD workspace
         self.recognized: list = []  # last recognition result
         self.library_root: Path | None = None  # None = the personal folder (or AXIOM_DESIGN_LIBRARY)
         self.import_groups: dict[str, list[str]] = {}  # imported assembly -> its component names
+        self.group_paths: dict[str, str] = {}  # component name -> its group path in the imported assembly ("Box/Cover"), shown as folders in the tree
         self.ref_meshes: list[dict] = []  # reference meshes that could not become solids: {"name", "file"}
         try:  # a damaged file just means none
             data = json.loads(self.ctx.project.path(REFS_FILE).read_text(encoding="utf-8"))  # file
             self.ref_meshes, self.import_groups = list(data.get("meshes", [])), dict(data.get("groups", {}))  # restore
+            self.group_paths = dict(data.get("paths", {}))  # group hierarchy
         except (OSError, ValueError, AttributeError):  # none saved
             pass  # nothing
         self.view.setAcceptDrops(True)  # files and library entries can be dropped into the 3D view
         self.view.installEventFilter(self)  # see the drops
 
+    def _group_row(self, top, path: str, cache: dict):  # group row for a path
+        if path not in cache:  # new
+            parent_path, _, leaf = path.rpartition("/")  # parent and own name
+            parent = self._group_row(top, parent_path, cache) if parent_path else top  # parent row
+            row = QTreeWidgetItem(parent, [f"{leaf} (group)"])  # row
+            row.setExpanded(True)  # open
+            cache[path] = row  # remember
+        return cache[path]  # row
+
     def _save_refs(self) -> None:  # write the reference mesh list
         path = self.ctx.project.path(REFS_FILE)  # file
         path.parent.mkdir(parents=True, exist_ok=True)  # folder
-        path.write_text(json.dumps({"meshes": self.ref_meshes, "groups": self.import_groups}, indent=2), encoding="utf-8")  # save
+        path.write_text(json.dumps({"meshes": self.ref_meshes, "groups": self.import_groups, "paths": self.group_paths}, indent=2), encoding="utf-8")  # save
 
     def _imports_dir(self) -> Path:  # folder for imported bodies
         d = self.ctx.project.path(io.IMPORT_DIR)  # path
@@ -292,9 +336,26 @@ class InteropMixin:  # methods added to the CAD workspace
             return False  # nothing
         return self.import_dxf(name) if name.lower().endswith(".dxf") else self.import_path(name)  # act
 
-    def import_path(self, path, units: str | None = None, as_assembly: bool | None = None, heal: bool = False, mode: str = "add"):  # import a 3D file; returns the ImportResult, or None when it failed
+    def mesh_to_solid_tool(self) -> bool:  # ribbon Files > Mesh to solid: import a mesh and rebuild its round holes and pins as true cylinders
+        name, _ = QFileDialog.getOpenFileName(self, "Mesh to solid (STL, OBJ, 3MF)", "", "Meshes (*.stl *.obj *.3mf)")  # ask
+        return bool(name) and self.import_path(name, mesh_primitives=True) is not None  # import with cylinder detection
+
+    def convert_reference_mesh(self, name: str) -> bool:  # a reference mesh already in the project: try again as a solid with true cylinders
+        m = next((r for r in self.ref_meshes if r["name"] == name), None)  # entry
+        if m is None:  # unknown
+            self.ctx.report("Warning", f"CAD: Mesh to solid: no reference mesh called '{name}'.", "cad")  # explain
+            return False  # stop
+        res = self.import_path(self.ctx.project.path(m["file"]), mesh_primitives=True)  # same file again
+        if res is None or res.shape is None:  # still not a solid
+            return False  # kept as it was
+        self.ref_meshes = [r for r in self.ref_meshes if r is not m]  # the solid replaces the reference
+        self._save_refs()  # save
+        self._redraw()  # draw
+        return True  # done
+
+    def import_path(self, path, units: str | None = None, as_assembly: bool | None = None, heal: bool = False, mode: str = "add", mesh_primitives: bool = False):  # import a 3D file; returns the ImportResult, or None when it failed. mesh_primitives: rebuild round holes and pins of a closed mesh as true cylinders
         try:  # any file problem is reported, not raised
-            res = io.import_file(Path(path), units=units, heal=heal)  # read
+            res = io.import_file(Path(path), units=units, heal=heal, mesh_primitives=mesh_primitives)  # read
         except (ftr.FeatureError, OSError, ValueError, KeyError) as exc:  # bad file
             self.ctx.report("Error", f"CAD: Import {Path(path).name}: {exc}", "cad")  # Problems tab
             return None  # failed
@@ -320,7 +381,7 @@ class InteropMixin:  # methods added to the CAD workspace
         safe = re.sub(r"[^\w-]+", "_", name)  # file-safe
         path = self._imports_dir() / f"{safe}.stl"  # file
         _write_triangles_stl(res.mesh, path)  # keep the triangles
-        self.ref_meshes.append({"name": name, "file": f"{io.IMPORT_DIR}/{path.name}"})  # remember
+        self.ref_meshes.append({"name": name, "file": f"{io.IMPORT_DIR}/{path.name}", "colour": res.colour})  # remember (colour from OBJ/3MF when the file had one)
         self._save_refs()  # save
         self._redraw()  # draw
         self.ctx.log(f"Imported {name} as a reference mesh ({len(res.mesh)} triangles): shown in the view, not editable and not part of mass or export.")  # console
@@ -335,6 +396,9 @@ class InteropMixin:  # methods added to the CAD workspace
             comp = asm.Component(self.assembly.unique_name(re.sub(r"[^\w-]+", "-", part.name).strip("-") or f"Part-{i + 1}"), params["file"])  # at the origin: the file already holds world positions
             self.assembly.components.append(comp)  # keep
             names.append(comp.name)  # remember
+            group = part.path.rpartition("/")[0]  # the part's place in the file's assembly tree, without its own name
+            if group:  # nested
+                self.group_paths[comp.name] = group  # keep the hierarchy
             if part.colour:  # file colour
                 self.appearance[comp.name] = part.colour  # use it
         if not self._refresh_assembly():  # failed to load
@@ -369,11 +433,11 @@ class InteropMixin:  # methods added to the CAD workspace
     # ---- export ----------------------------------------------------------------------------
     def _export_shapes(self) -> list:  # [(name, placed shape, colour)] of what the view shows: the assembly, else the part, else the chassis
         if self.assembly.components and self._asm_placed:  # assembly
-            return [(c.name, self._asm_placed[c.name], self.appearance.get(c.name, "")) for c in self.assembly.components if c.name in self._asm_placed]  # components
+            return [(c.name, self._asm_placed[c.name], self.appearance.get(c.name, ""), self.group_paths.get(c.name, "")) for c in self.assembly.components if c.name in self._asm_placed]  # components with their group
         if self.part_shape is not None:  # feature part
-            return [("Part", self.part_shape, self.appearance.get("part", ""))]  # one body
+            return [("Part", self.part_shape, self.appearance.get("part", ""), "")]  # one body
         if self.result is not None:  # chassis
-            return [("Chassis", cad.occt_read_step(Path(self.result.step)), self.appearance.get("chassis", ""))]  # one body
+            return [("Chassis", cad.occt_read_step(Path(self.result.step)), self.appearance.get("chassis", ""), "")]  # one body
         return []  # nothing
 
     def export_file_tool(self) -> bool:  # ribbon Files > Export file
@@ -391,17 +455,29 @@ class InteropMixin:  # methods added to the CAD workspace
         path = Path(path)  # accept strings
         try:  # file problems are reported
             if path.suffix.lower() in (".step", ".stp") and len(parts) > 1:  # keep names, colours and structure
-                io.write_step_assembly([(n, s, c) for n, s, c in parts], path, units, top_name=path.stem)  # assembly STEP
-            elif path.suffix.lower() == ".3mf" and len(parts) > 1:  # one object per component
-                io.write_3mf([(n, s) for n, s, _c in parts], path, units)  # assembly 3MF
+                top, rows = path.stem, [(n, s, c, g) for n, s, c, g in parts]  # the root of the saved tree
+                roots = {g.split("/")[0] for _n, _s, _c, g in rows}  # first group names
+                if len(roots) == 1 and "" not in roots:  # an imported assembly: its root group is the file's own top assembly, written as the root again
+                    top = roots.pop()  # keep its name
+                    rows = [(n, s, c, g.partition("/")[2]) for n, s, c, g in rows]  # one level up
+                io.write_step_assembly(rows, path, units, top_name=top)  # assembly STEP, groups kept
+            elif path.suffix.lower() in (".3mf", ".obj") and len(parts) > 1:  # one object per component, with its colour
+                (io.write_3mf if path.suffix.lower() == ".3mf" else io.write_obj)([(n, s, c) for n, s, c, _g in parts], path, units)  # assembly 3MF or OBJ + MTL
             else:  # one shape
-                whole = parts[0][1] if len(parts) == 1 else io.compound([s for _n, s, _c in parts])  # compound for a mesh or IGES
-                io.export_shape(whole, path, units)  # write
+                whole = parts[0][1] if len(parts) == 1 else io.compound([s for _n, s, _c, _g in parts])  # compound for IGES, STL or BREP
+                colour, faces = (parts[0][2], self._export_face_colours(whole)) if len(parts) == 1 else ("", {})  # colours for OBJ and 3MF
+                io.export_shape(whole, path, units, colour=colour, face_colours=faces)  # write
         except (ftr.FeatureError, OSError) as exc:  # failed
             self.ctx.report("Error", f"CAD: Export {path.name}: {exc}", "cad")  # Problems tab
             return False  # failed
         self.ctx.log(f"Exported {path} ({len(parts)} body/bodies, unit {units}).")  # console
         return True  # done
+
+    def _export_face_colours(self, shape) -> dict:  # {face index: colour} of the coloured faces the part took over from imported files (none when the user coloured the whole part)
+        if shape is not self.part_shape or "part" in self.appearance:  # not the feature part, or one colour for all of it
+            return {}  # none
+        groups = io.colour_groups(shape, self._imported_colour_map())  # colour -> faces
+        return {i: c for c, idx in groups.items() for i in idx}  # per face
 
     def export_sketch_dxf(self, name: str, path, units: str = "mm") -> bool:  # a sketch as DXF (mm unless told)
         sketch = next((s for s in self.sketches if s.name == name), None)  # find
@@ -470,7 +546,7 @@ class InteropMixin:  # methods added to the CAD workspace
         for m in self.ref_meshes:  # each
             path = self.ctx.project.path(m["file"])  # file
             if path.exists():  # present
-                self.view.add_body(cad.read_stl(path), "#8FB8DE", key=f"ref:{m['name']}")  # blue-grey: reference only
+                self.view.add_body(cad.read_stl(path), m.get("colour") or "#8FB8DE", key=f"ref:{m['name']}")  # blue-grey: reference only
 
     # ---- recognition and editing -----------------------------------------------------------
     def recognize_features(self) -> list:  # find holes, fillets, bosses, pockets and flat faces in the current part
@@ -503,6 +579,18 @@ class InteropMixin:  # methods added to the CAD workspace
         params = {"op": op, "x": mid[0], "y": mid[1], "z": mid[2], "d_old": f.params["d"]}  # which hole
         params.update({k: float(v) for k, v in values.items()})  # new size or shift
         feature = ftr.Feature("hole_edit", self._free_name(f"Hole {op}", {g.name for g in self.features}), params)  # step
+        return self._append_features([feature], feature.name)  # build
+
+    def edit_recognized(self, i: int, op: str, **values) -> bool:  # resize, move or delete a recognised fillet, boss or pocket: a 'feature_edit' step in the history
+        f = self.recognized[i]  # recognised feature
+        if f.kind not in ("fillet", "boss", "pocket") or not f.editable:  # not supported
+            self.ctx.report("Warning", f"CAD: {f.label} cannot be edited (fillets with one straight round face, bosses standing on a flat face and pockets can).", "cad")  # explain
+            return False  # stop
+        pt = {"fillet": f.params.get("mid"), "boss": f.params.get("centre"), "pocket": f.params.get("centre")}[f.kind]  # reference point
+        old = {"fillet": ("r_old", f.params.get("radius")), "boss": ("d_old", f.params.get("d")), "pocket": ("depth_old", f.params.get("depth"))}[f.kind]  # size that identifies it
+        params = {"target": f.kind, "op": op, "x": pt[0], "y": pt[1], "z": pt[2], old[0]: old[1]}  # which one
+        params.update({k: float(v) for k, v in values.items()})  # new size or shift
+        feature = ftr.Feature("feature_edit", self._free_name(f"{f.kind.capitalize()} {op}", {g.name for g in self.features}), params)  # step
         return self._append_features([feature], feature.name)  # build
 
     def edit_interop_feature(self, index: int) -> bool:  # double-click on an imported or hole-edit row
@@ -578,8 +666,8 @@ class InteropMixin:  # methods added to the CAD workspace
         feats = [self.features[i] for i in (indices if indices is not None else range(len(self.features)))]  # steps
         self._sync_sketches()  # current sketches inside them
         try:  # clear errors
-            return lib.save_features([ftr.Feature.from_dict(f.to_dict()) for f in feats], name, description, tags, self.library_root)  # save
-        except ftr.FeatureError as exc:  # imported body or empty
+            return lib.save_features([ftr.Feature.from_dict(f.to_dict()) for f in feats], name, description, tags, self.library_root)  # save (imported bodies are copied into the entry)
+        except ftr.FeatureError as exc:  # missing body file or empty
             self.ctx.report("Warning", f"CAD: Design library: {exc}", "cad")  # explain
             return None  # failed
 
@@ -599,14 +687,18 @@ class InteropMixin:  # methods added to the CAD workspace
             self.ctx.report("Warning", f"CAD: Design library: {exc}", "cad")  # explain
             return None  # failed
 
-    def insert_library(self, entry_id: str, as_: str = "", x: float = 0.0, y: float = 0.0, z: float = 0.0) -> bool:  # put an entry into the model; as_: part -> 'component' (default when something exists) or 'feature'; features -> steps; assembly -> components
+    def insert_library(self, entry_id: str, as_: str = "", x: float = 0.0, y: float = 0.0, z: float = 0.0, scale: float = 1.0) -> bool:  # put an entry into the model; as_: part -> 'component' (default when something exists) or 'feature'; features -> steps; assembly -> components; scale: uniform factor about the entry's origin (1 = the saved size)
+        if scale <= 0:  # nonsense
+            self.ctx.report("Error", "CAD: Design library: the scale must be greater than zero.", "cad")  # explain
+            return False  # stop
         try:  # missing or damaged entry
             e = lib.get(entry_id, self.library_root)  # entry
             if e.kind == "features":  # steps
-                return self._insert_feature_set(e)  # append
+                return self._insert_feature_set(e, scale)  # append
             if e.kind == "assembly":  # components
-                return self._insert_library_assembly(e, x, y, z)  # add
+                return self._insert_library_assembly(e, x, y, z, scale)  # add
             shape, colour = lib.load_part(e)  # a body
+            shape = io.scale_shape(shape, scale)  # chosen size
         except (ftr.FeatureError, OSError, ValueError, KeyError) as exc:  # failed
             self.ctx.report("Error", f"CAD: Design library: {exc}", "cad")  # Problems tab
             return False  # failed
@@ -628,13 +720,16 @@ class InteropMixin:  # methods added to the CAD workspace
         self._after_assembly_change(f"Inserted {e.name} from the library as {comp.name}")  # save and redraw
         return True  # done
 
-    def _insert_library_assembly(self, e, x: float, y: float, z: float) -> bool:  # components and mates of an assembly entry
+    def _insert_library_assembly(self, e, x: float, y: float, z: float, scale: float = 1.0) -> bool:  # components and mates of an assembly entry; scale grows the geometry and the placements (fastener components keep their standard size)
         comps, mates = lib.load_assembly(e)  # data
         mapping: dict[str, str] = {}  # old name -> new name
         added: list = []  # new components
         for c in comps:  # each
-            pl = c["placement"]  # saved position
+            pl = dict(c["placement"])  # saved position
+            for k in ("x", "y", "z"):  # distances grow with the scale
+                pl[k] = pl.get(k, 0.0) * scale  # scaled
             if c.get("shape") is not None:  # real geometry: copy into the project
+                c["shape"] = io.scale_shape(c["shape"], scale)  # chosen size
                 stem = self._free_name(f"lib_{e.id}_{len(added)}", {Path(k.source).stem for k in self.assembly.components})  # file stem
                 source = io.store_import(io.ImportResult("BREP", stem, c["shape"], [io.Part(stem, c["shape"])]), self._imports_dir(), stem)["file"]  # copy
             else:  # rebuilt from its key
@@ -660,8 +755,29 @@ class InteropMixin:  # methods added to the CAD workspace
         self._after_assembly_change(f"Inserted {e.name} from the library ({len(added)} components)")  # save and redraw
         return True  # done
 
-    def _insert_feature_set(self, e) -> bool:  # append the steps of a feature-set entry
+    def _insert_feature_set(self, e, scale: float = 1.0) -> bool:  # append the steps of a feature-set entry
         steps = lib.load_features(e)  # records
+        if abs(scale - 1.0) > 1e-12:  # a scaled feature set cannot stay parametric: build it alone and insert the scaled body
+            try:  # needs to build on its own
+                body = io.scale_shape(ftr.build(steps), scale)  # the whole set, scaled
+            except ftr.FeatureError as exc:  # needs an existing body
+                self.ctx.report("Error", f"CAD: Design library: '{e.name}' cannot be scaled because it does not build on its own ({exc}). Insert it at 1:1.", "cad")  # explain
+                return False  # stop
+            stem = self._free_name(f"lib_{e.id}", {Path(f.p.get("file", "")).stem for f in self.features})  # file stem
+            params = io.store_import(io.ImportResult("BREP", stem, body, [io.Part(stem, body)]), self._imports_dir(), stem)  # copy into the project
+            params["source"] = f"{e.name} x{scale:g}"  # name
+            return self._append_features([ftr.Feature("imported", self._free_name(f"Library {e.name}", {f.name for f in self.features}), params)], f"Inserted {e.name} scaled x{scale:g}")  # build
+        for s in steps:  # bodies stored in the entry become project files
+            if s.kind == "imported" and s.p.get("library_body"):  # a stored body
+                stem = self._free_name(f"lib_{e.id}_body", {Path(f.p.get("file", "")).stem for f in self.features})  # file stem
+                dest = self._imports_dir()  # project folder
+                shutil.copyfile(s.p["file"], dest / f"{stem}.brep")  # geometry
+                colours = s.p.get("colours")  # colour map
+                if colours and Path(colours).exists():  # present
+                    shutil.copyfile(colours, dest / f"{stem}.colours.json")  # colours
+                s.p["file"] = f"{io.IMPORT_DIR}/{stem}.brep"  # now a project file
+                s.p["colours"] = f"{io.IMPORT_DIR}/{stem}.colours.json" if colours and Path(colours).exists() else ""  # colours
+                s.p.pop("library_body", None)  # done
         taken = {f.name for f in self.features}  # names in use
         rename: dict[str, str] = {}  # old -> new
         for s in steps:  # unique names

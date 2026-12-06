@@ -197,7 +197,7 @@ def test_dxf_import_and_export_from_the_workspace(page, tmp_path):  # DXF
     new = page.import_dxf(out)  # read back as a sketch
     assert new is not None and new.name == "DXF o" and len(new.entities) == 5  # four sides and a circle
     assert page.add_feature("extrude", {"sketch": new.name, "depth": 5.0, "z0": 0.0})  # the sketch extrudes: the outline closed up
-    assert volume(page.part_shape) == pytest.approx(50 * 30 * 5, rel=1e-6)  # the outline closed (the extrude tool unions the inner circle, as for sketches drawn here)
+    assert volume(page.part_shape) == pytest.approx((50 * 30 - math.pi * 25) * 5, rel=1e-6)  # the inner circle is a hole: (1500 - 78.54) x 5
     assert not page.export_sketch_dxf("nope", tmp_path / "x.dxf")  # unknown sketch
 
 
@@ -277,10 +277,8 @@ def test_design_library_part_features_and_assembly(page, step_file, tmp_path):  
     assert len(lib.list_entries(page.library_root)) == 2  # gone
 
 
-def test_library_refuses_imported_bodies_in_feature_sets_and_damaged_entries_are_skipped(page, step_file):  # safety
+def test_library_damaged_entries_are_skipped(page, step_file):  # safety
     page.import_path(step_file)  # body
-    assert page.save_features_to_library("x") is None  # points at a project file
-    assert any("imported body" in m for _l, m in page.reports)  # explained
     e = page.save_part_to_library("Good")  # a good entry
     bad = lib.library_dir(page.library_root) / "broken"  # damaged entry
     bad.mkdir()  # make it
@@ -302,3 +300,197 @@ def test_dropping_files_and_library_entries_on_the_view(page, step_file, tmp_pat
     md3 = QMimeData()  # payload
     md3.setUrls([QUrl.fromLocalFile(str(tmp_path / "x.txt"))])  # unknown file
     assert page.handle_drop(md3) == 0 and any("Cannot import" in m for _l, m in page.reports)  # reported
+
+
+def test_recognised_fillet_boss_and_pocket_edit_as_history_steps(page, tmp_path):  # gap: imported solids were not parametric beyond holes
+    s, b, pk = Sketch(name="S"), Sketch(name="B"), Sketch(name="P")  # outlines
+    s.add("rect", 0, 0, 60, 40)  # plate
+    b.add("circle", 30, 20, 5.0)  # boss
+    pk.add("rect", 5, 5, 18, 8)  # pocket
+    feats = [Feature("extrude", "E", {"sketch": s.to_dict(), "sketch_name": "S", "depth": 10.0, "z0": 0.0}), Feature("fillet", "F", {"size": 3.0, "edges": "vertical"}),
+             Feature("extrude", "Boss", {"sketch": b.to_dict(), "sketch_name": "B", "depth": 5.0, "z0": 10.0, "mode": "add"}),
+             Feature("extrude", "Pocket", {"sketch": pk.to_dict(), "sketch_name": "P", "depth": 4.0, "z0": 6.0, "mode": "cut"})]  # history
+    path = tmp_path / "mix.step"  # file
+    io.export_shape(build(feats), path)  # write
+    page.import_path(path)  # import
+    v0 = volume(page.part_shape)  # start
+    corner = lambda r: r * r * (1 - math.pi / 4) * 10  # volume of one vertical R fillet
+    found = page.recognize_features()  # recognise
+    assert page.edit_recognized(next(i for i, f in enumerate(found) if f.kind == "fillet"), "resize", r_new=5.0)  # R3 -> R5
+    assert volume(page.part_shape) == pytest.approx(v0 + corner(3.0) - corner(5.0), rel=1e-6)  # hand value
+    found = page.recognize_features()  # again
+    assert page.edit_recognized(next(i for i, f in enumerate(found) if f.kind == "boss"), "resize", d_new=20.0, h_new=5.0)  # 10 -> 20 mm
+    assert volume(page.part_shape) == pytest.approx(v0 + corner(3.0) - corner(5.0) + math.pi * (100 - 25) * 5, rel=1e-6)  # bigger pin
+    found = page.recognize_features()  # again
+    assert page.edit_recognized(next(i for i, f in enumerate(found) if f.kind == "pocket"), "resize", depth_new=6.0)  # 4 -> 6 deep
+    assert volume(page.part_shape) == pytest.approx(v0 + corner(3.0) - corner(5.0) + math.pi * 75 * 5 - 18 * 8 * 2, rel=1e-6)  # deeper pocket
+    assert [f.kind for f in page.features] == ["imported", "feature_edit", "feature_edit", "feature_edit"]  # saved as history steps
+    assert "fillet resize" in page._feature_label(page.features[1])  # tree label
+
+
+def test_feature_set_with_an_imported_body_is_saved_by_copy_and_inserted_into_another_project(page, step_file, tmp_path):  # gap: imported bodies could not go into feature sets
+    page.import_path(step_file)  # imported plate with three holes
+    page.edit_hole(next(i for i, f in enumerate(page.recognize_features()) if f.kind == "hole" and abs(f.params["d"] - 8) < 1e-6), "resize", d_new=12.0)  # plus an edit step
+    e = page.save_features_to_library("Plate set", tags="plate")  # saved
+    assert e is not None and e.count == 2 and (e.path / "bodies" / "0.brep").exists()  # body copied into the entry
+    assert page.features[0].p["file"].startswith("cad/imports/")  # the project's own step still points at its file
+    expect = EXPECT + math.pi * 16 * 10 - math.pi * 36 * 10  # 8 -> 12 mm hole, hand value
+    assert e.volume_mm3 == pytest.approx(expect, rel=1e-6)  # entry built from its own copy
+    # insert into an empty model: the body is copied into the project, the project's file can be deleted
+    import shutil
+    shutil.rmtree(page.ctx.project.path("cad/imports"))  # original body gone
+    page.features = []  # empty history
+    page._rebuild_part(quiet=True)  # empty
+    assert page.insert_library(e.id)  # insert
+    assert [f.kind for f in page.features] == ["imported", "hole_edit"]  # both steps
+    assert page.features[0].p["file"].startswith("cad/imports/") and "library_body" not in page.features[0].p  # now a project file
+    assert volume(page.part_shape) == pytest.approx(expect, rel=1e-6)  # same part
+
+
+def test_library_scale_on_insert(page, step_file):  # gap: entries kept their saved size
+    page.import_path(step_file)  # 60 x 40 x 10 plate with holes
+    e = page.save_part_to_library("Plate")  # part
+    page.features, page.assembly.components = [], []  # empty
+    page._rebuild_part(quiet=True)  # empty
+    assert page.insert_library(e.id, scale=2.0)  # twice the size, as a body
+    assert io.exact_bbox(page.part_shape)[3] - io.exact_bbox(page.part_shape)[0] == pytest.approx(120.0, abs=1e-3)  # 60 -> 120
+    assert volume(page.part_shape) == pytest.approx(EXPECT * 8, rel=1e-6)  # volume grows with the cube
+    assert not page.insert_library(e.id, scale=0.0)  # nonsense refused
+    # scale from a wanted size
+    from axiom.engines import design_library as lb
+    assert lb.scale_for_size(e, 30.0, "x") == pytest.approx(0.5)  # 60 mm -> 30 mm
+    # a feature set scales as one body, an assembly scales geometry and positions
+    s = Sketch(name="F")  # sketch
+    s.add("rect", 0, 0, 20, 20)  # square
+    fe = lb.save_features([Feature("extrude", "Base", {"sketch": s.to_dict(), "sketch_name": "F", "depth": 5.0, "z0": 0.0})], "Square", root=page.library_root)  # steps
+    page.features = []  # empty
+    page._rebuild_part(quiet=True)  # empty
+    assert page.insert_library(fe.id, scale=3.0)  # scaled feature set
+    assert volume(page.part_shape) == pytest.approx(20 * 20 * 5 * 27, rel=1e-6)  # 3^3
+    page.assembly.components = []  # empty
+    page._refresh_assembly(quiet=True)  # none
+    page.features = []  # empty
+    page._rebuild_part(quiet=True)  # a part to save as an assembly component
+    assert page.insert_library(e.id, as_="component", scale=0.5)  # half size component
+    comp = page.assembly.components[0].name  # its name
+    assert volume(page._asm_local[comp]) == pytest.approx(EXPECT / 8, rel=1e-6)  # (1/2)^3
+
+
+def test_imported_step_groups_show_as_folders_in_the_tree_and_survive_export(page, tmp_path):  # gap: groups were flat
+    base = build(plate(holes=()))  # plain plate
+    from axiom.engines.features import _translate  # mover
+    src = tmp_path / "grp.step"  # file
+    io.write_step_assembly([("Frame", base, "#FF0000", ""), ("Cover", _translate(base, 0, 0, 20), "#0000FF", "Lid"), ("Hinge", _translate(base, 0, 0, 40), "", "Lid")], src, top_name="Machine")  # two levels
+    back = io.read_step(src)  # the engine reads the tree
+    assert sorted(p.path for p in back.parts) == ["Machine/Frame", "Machine/Lid/Cover", "Machine/Lid/Hinge"]  # paths from the file
+    page.import_path(src)  # import as components
+    assert {c.name for c in page.assembly.components} == {"Frame-1", "Cover-1", "Hinge-1"}  # three components
+    page._refresh_tree()  # draw the tree
+    top = next(page.tree.topLevelItem(0).child(i) for i in range(page.tree.topLevelItem(0).childCount()) if page.tree.topLevelItem(0).child(i).text(0).startswith("Assembly"))  # assembly row
+    def find(item, text):  # a row below an item
+        for i in range(item.childCount()):  # children
+            c = item.child(i)  # child
+            if c.text(0).startswith(text):  # match
+                return c  # found
+        return None  # none
+    lid = None  # the "Lid" group row
+    stack = [top]  # walk
+    while stack:  # depth first
+        it = stack.pop()  # row
+        if it.text(0) == "Lid (group)":  # found
+            lid = it  # keep
+        stack += [it.child(i) for i in range(it.childCount())]  # children
+    assert lid is not None  # a folder exists
+    assert find(lid, "Cover-1") is not None and find(lid, "Hinge-1") is not None  # components are inside it
+    assert lid.parent().text(0) == "Machine (group)"  # nested in the file's root assembly
+    assert find(top, "Cover-1") is None  # not flat any more
+    # export keeps the hierarchy
+    out = tmp_path / "out.step"  # file
+    assert page.export_to(out)  # write
+    again = io.read_step(out)  # read
+    assert sorted(p.path.split("/")[-2:] for p in again.parts if p.name.startswith("Cover")) == [["Lid", "Cover-1"]]  # still under Lid
+
+
+def test_workspace_exports_and_imports_colours_through_obj_and_3mf(page, tmp_path):  # gap: colours survived STEP only
+    page.part_shape = build(plate(holes=()))  # a plain plate
+    page.appearance["part"] = "#CC3300"  # the user coloured the part
+    for ext in (".obj", ".3mf"):  # both formats
+        out = tmp_path / f"coloured{ext}"  # file
+        assert page.export_to(out)  # write
+        res = io.import_file(out)  # read back
+        assert volume(res.shape) == pytest.approx(60 * 40 * 10, rel=1e-6) and res.parts[0].colour == "#CC3300"  # geometry and colour
+    # an imported mesh with a colour is drawn in it
+    page.import_path(tmp_path / "coloured.obj")  # the body comes back as a solid with its colour
+    assert {c for _sig, c in page._imported_colour_map()} == {"#CC3300"}  # the file's colour is kept on the imported faces
+
+
+def test_picks_on_an_imported_body_feed_fillet_chamfer_and_shell(page, tmp_path):  # gap: only checked on bodies made here
+    from tests.test_cad_picking_ui import click  # real mouse clicks on the 3D view
+    from axiom.workspaces import cad_features_ui as fui  # dialogs
+    path = tmp_path / "plain.step"  # a plate without holes
+    io.export_shape(build(plate(holes=())), path)  # write
+    page.import_path(path)  # imported body (a STEP file)
+    page.view.resize(700, 560)  # room to click
+    page.view.set_view("View", -30.0, 30.0)  # faces visible
+    v, v0 = page.view, volume(page.part_shape)  # view and start volume: 60 x 40 x 10 = 24000
+    assert v0 == pytest.approx(24000.0, rel=1e-9)  # hand value
+    click(v, (60, 0, 5))  # vertical edge at the front right corner
+    click(v, (0, 0, 5), ctrl=True)  # and at the front left corner
+    assert [s.kind for s in v.selection] == ["edge", "edge"] and all(s.key == "part" for s in v.selection)  # picked on the imported body
+    dlg = fui.FeatureDialog("fillet", [], [], None, picks=page.pick_counts())  # the fillet dialog
+    assert dlg.widgets["edges"].currentText() == "picked"  # offers the picks
+    assert page.add_feature("fillet", dlg.values())  # build
+    assert v0 - volume(page.part_shape) == pytest.approx(2 * (1 - math.pi / 4) * 2.0 ** 2 * 10.0, rel=1e-6)  # two R2 corners, 10 long
+    assert page.features[-1].p["edges"] == "picked" and len(page.features[-1].p["picked"]) == 2  # stored
+    v1 = volume(page.part_shape)  # after the fillets
+    v.clear_selection()  # fresh
+    click(v, (60, 40, 5))  # back right vertical edge
+    dlg = fui.FeatureDialog("chamfer", [], [], None, picks=page.pick_counts())  # the chamfer dialog
+    assert dlg.widgets["edges"].currentText() == "picked"  # offers it
+    assert page.add_feature("chamfer", dict(dlg.values(), size=2.0))  # 2 mm
+    assert v1 - volume(page.part_shape) == pytest.approx(0.5 * 2.0 * 2.0 * 10.0, rel=1e-6)  # triangle 2 x 2 / 2 x 10 long = 20
+    # shell on a fresh imported plate (a shell must come before other cuts in this kernel)
+    page.features, page.part_shape = [], None  # empty history
+    page._rebuild_part(quiet=True)  # empty
+    page.import_path(path)  # plain plate again
+    v.clear_selection()  # fresh
+    click(v, (60, 20, 5))  # the +x side
+    assert [s.kind for s in v.selection] == ["face"]  # a face of the imported body
+    dlg = fui.FeatureDialog("shell", [], [], None, picks=page.pick_counts())  # shell dialog
+    assert dlg.widgets["open"].currentText() == "picked"  # offers the face
+    assert page.add_feature("shell", dict(dlg.values(), thickness=2.0))  # open towards +x
+    assert page.features[-1].p["open"] == "picked"  # stored
+    assert volume(page.part_shape) == pytest.approx(60 * 40 * 10 - 58 * 36 * 6, rel=1e-6)  # cavity x 2..60, y 2..38, z 2..8: 24000 - 12528
+
+
+def test_shell_that_removes_nothing_on_an_imported_body_is_an_error_not_a_silent_no_op(page, tmp_path):  # found while testing picks: filleted import + shell returned the part unchanged
+    from axiom.engines import features as ftr  # engine
+    s = Sketch(name="S")  # plate
+    s.add("rect", 0, 0, 60, 40)  # 60 x 40
+    feats = [Feature("extrude", "E", {"sketch": s.to_dict(), "sketch_name": "S", "depth": 10.0, "z0": 0.0}), Feature("fillet", "F", {"size": 2.0, "edges": "top"})]  # rounded top edges
+    path = tmp_path / "round.step"  # file
+    io.export_shape(build(feats), path)  # write
+    page.import_path(path)  # import
+    n = len(page.features)  # steps so far
+    assert not page.add_feature("shell", {"thickness": 2.0, "open": "top"})  # refused with a message
+    assert len(page.features) == n and any("shell" in m.lower() for _l, m in page.reports)  # explained, history unchanged
+
+
+def test_mesh_to_solid_rebuilds_holes_so_recognition_and_hole_edit_work(page, tmp_path):  # gap: mesh cylinders stayed facets
+    from axiom.engines import interop_recognize as rc  # recognition
+    path = tmp_path / "plate.stl"  # mesh of the plate with three holes
+    io.export_shape(build(plate()), path)  # write facets
+    page.import_path(path)  # plain import: facets
+    assert not [f for f in page.recognize_features() if f.kind == "hole"]  # no holes seen
+    page.features, page.part_shape = [], None  # start again
+    page._rebuild_part(quiet=True)  # empty
+    res = page.import_path(path, mesh_primitives=True)  # with cylinder detection
+    assert res is not None and any("rebuilt as true cylinders" in m for _l, m in page.reports)  # said so
+    holes = sorted((f for f in page.recognize_features() if f.kind == "hole"), key=lambda f: f.params["d"])  # recognised now
+    assert [round(h.params["d"], 6) for h in holes] == [4.0, 6.0, 8.0]  # as built
+    assert volume(page.part_shape) == pytest.approx(EXPECT, rel=1e-6)  # exact cylinders: the hand value
+    assert page.edit_hole(page.recognized.index(holes[0]), "resize", d_new=7.0)  # editable like a STEP hole
+    assert volume(page.part_shape) == pytest.approx(EXPECT + math.pi * 4 * 10 - math.pi * 12.25 * 10, rel=1e-6)  # 4 -> 7 mm
+    # a reference mesh that is closed can be converted later
+    assert not page.convert_reference_mesh("nope")  # unknown name explained
+    assert any("no reference mesh" in m for _l, m in page.reports)  # said so
