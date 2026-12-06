@@ -34,10 +34,10 @@ jobs:
     strategy:
       # Keep running the other system if one fails
       fail-fast: false
-      # Windows is the main target; Linux matches the cloud
+      # Linux on every push and PR (cheap minutes); Windows too on a manual run (Windows minutes cost twice as much)
       matrix:
         # Systems to test on
-        os: [windows-latest, ubuntu-24.04]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest","ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
     # Runner image
     runs-on: ${{ matrix.os }}
     # Steps

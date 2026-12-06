@@ -30,7 +30,11 @@ def duct_pressure_drop(length_mm: float, width_mm: float, height_mm: float, velo
         a = min(width_mm, height_mm) / max(width_mm, height_mm)  # aspect ratio ≤ 1
         f_re = 96 * (1 - 1.3553 * a + 1.9467 * a ** 2 - 1.7012 * a ** 3 + 0.9564 * a ** 4 - 0.2537 * a ** 5)  # Darcy f·Re
         f = f_re / re  # Darcy friction factor
+        k_inf = 0.6796 + 1.2197 * a + 3.3089 * a ** 2 - 9.5921 * a ** 3 + 8.9089 * a ** 4 - 2.9959 * a ** 5  # Shah and London incremental pressure drop for a flat inlet profile
     else:  # turbulent smooth duct (Blasius)
         f = 0.316 / re ** 0.25  # Darcy friction factor
-    dp = f * (length_mm / 1000.0) / dh * AIR_RHO * velocity_m_s ** 2 / 2  # Darcy-Weisbach, Pa
-    return {"reynolds": re, "friction_factor": f, "pressure_drop_pa": dp}  # results (no entrance or exit losses)
+        k_inf = 0.0  # entrance effect small in turbulent flow; not added
+    q = AIR_RHO * velocity_m_s ** 2 / 2  # dynamic pressure, Pa
+    dp = f * (length_mm / 1000.0) / dh * q  # Darcy-Weisbach, Pa
+    return {"reynolds": re, "friction_factor": f, "pressure_drop_pa": dp,  # fully developed (no entrance or exit losses)
+            "developing_pressure_drop_pa": dp + k_inf * q}  # plus the laminar entrance length from a flat inlet profile
