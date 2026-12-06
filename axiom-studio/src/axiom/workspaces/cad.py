@@ -28,10 +28,10 @@ STANDARD_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0),
 
 # Ribbon: tab -> list of (label, icon kind, method name or None when planned, roadmap note)
 RIBBON = {  # command tabs in the familiar order
-    "Features": [("Extrude", "extrude", "extrude_sketch", ""), ("Revolve", "revolve", "feat_revolve", ""), ("Sweep", "sweep", None, "Sweep along a path"), ("Loft", "loft", None, "Loft between profiles"),  # add material
+    "Features": [("Extrude", "extrude", "extrude_sketch", ""), ("Revolve", "revolve", "feat_revolve", ""), ("Sweep", "sweep", "feat_sweep", ""), ("Loft", "loft", "feat_loft", ""),  # add material
                  ("Extruded cut", "cut", "feat_cut", ""), ("Hole", "hole", "feat_hole", ""), ("Revolved cut", "revolve", "feat_revolved_cut", ""),  # remove material
                  ("Fillet", "fillet", "feat_fillet", ""), ("Chamfer", "chamfer", "feat_chamfer", ""), ("Linear pattern", "pattern", "feat_linear_pattern", ""), ("Circular pattern", "cpattern", "feat_circular_pattern", ""),  # finishing
-                 ("Rib", "rib", None, "Add a rib"), ("Draft", "draft", None, "Add draft"), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
+                 ("Rib", "rib", "feat_rib", ""), ("Draft", "draft", "feat_draft", ""), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
                  ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", "")],  # working tools
     "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
@@ -552,7 +552,8 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
 
     # ---- feature-based part (OpenCASCADE) ------------------------------------------------
     FEATURE_NAMES = {"extrude": "Extrude", "cut": "Cut", "revolve": "Revolve", "revolved_cut": "Revolved cut", "hole": "Hole", "fillet": "Fillet", "chamfer": "Chamfer",  # tree names
-                     "linear_pattern": "Linear pattern", "circular_pattern": "Circular pattern", "mirror": "Mirror", "shell": "Shell"}  # more names
+                     "linear_pattern": "Linear pattern", "circular_pattern": "Circular pattern", "mirror": "Mirror", "shell": "Shell", "loft": "Loft", "sweep": "Sweep", "rib": "Rib", "draft": "Draft"}  # more names
+    ADDERS = ("extrude", "revolve", "hole", "loft", "sweep", "rib")  # feature kinds a pattern or mirror can repeat
 
     def _part_file(self):  # where the feature history is saved
         return self.ctx.project.path("cad/part.json")  # path
@@ -573,7 +574,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         return f"{base} {n}"  # free name
 
     def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in ("extrude", "revolve", "hole")], self)  # form
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self)  # form
         return dlg.values() if dlg.exec() else None  # values or cancel
 
     def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
@@ -583,10 +584,13 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         if fui.SPECS[tool][2][0].choices == ("@sketch",) and not self.sketches:  # needs a sketch
             self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: draw a closed sketch first (Sketch tab, then Rectangle or Circle).", "cad")  # explain
             return False  # stop
-        if tool in ("fillet", "chamfer", "hole", "shell") and not self.features:  # needs a body
+        if fui.SPECS[tool][2][1:2] and fui.SPECS[tool][2][1].choices == ("@sketch",) and len(self.sketches) < 2:  # loft and sweep need two sketches
+            self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: draw two sketches first (for example the profile and the path).", "cad")  # explain
+            return False  # stop
+        if tool in ("fillet", "chamfer", "hole", "shell", "draft") and not self.features:  # needs a body
             self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: build a body first (sketch, then Extrude).", "cad")  # explain
             return False  # stop
-        if tool in ("linear_pattern", "circular_pattern", "mirror") and not any(f.kind in ("extrude", "revolve", "hole") for f in self.features):  # nothing to repeat
+        if tool in ("linear_pattern", "circular_pattern", "mirror") and not any(f.kind in self.ADDERS for f in self.features):  # nothing to repeat
             self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: add a feature to repeat first.", "cad")  # explain
             return False  # stop
         values = self._ask_params(tool)  # dialog
@@ -603,16 +607,15 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     def feat_circular_pattern(self) -> bool: return self._start_feature("circular_pattern")  # ribbon: Circular pattern
     def feat_mirror(self) -> bool: return self._start_feature("mirror")  # ribbon: Mirror
     def feat_shell(self) -> bool: return self._start_feature("shell")  # ribbon: Shell
+    def feat_loft(self) -> bool: return self._start_feature("loft")  # ribbon: Loft
+    def feat_sweep(self) -> bool: return self._start_feature("sweep")  # ribbon: Sweep
+    def feat_rib(self) -> bool: return self._start_feature("rib")  # ribbon: Rib
+    def feat_draft(self) -> bool: return self._start_feature("draft")  # ribbon: Draft
 
     def add_feature(self, tool: str, values: dict) -> bool:  # add one feature to the history and rebuild; False when it does not build
         kind, params = fui.make_params(tool, values)  # feature kind and parameters
-        if "sketch" in params:  # the dialog gives a sketch name; the feature stores the sketch itself so it survives later edits
-            sketch = next((s for s in self.sketches if s.name == params["sketch"]), None)  # find it
-            if sketch is None:  # gone
-                self.ctx.report("Warning", f"Sketch '{params['sketch']}' not found", "cad")  # explain
-                return False  # stop
-            params["sketch"] = sketch.to_dict()  # frozen copy
-            params["sketch_name"] = sketch.name  # for the tree
+        if not self._freeze_sketches(params):  # the dialog gives sketch names; the feature stores the sketches themselves so they survive later edits
+            return False  # a sketch is missing
         if self.rollback is not None:  # new features go at the end
             self.ctx.report("Warning", "Roll forward first (right-click a feature, Roll forward): new features are added at the end of the history.", "cad")  # explain
             return False  # stop
@@ -678,32 +681,40 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     def _effective(self) -> list:  # the features that are built: all of them, or up to the rollback bar
         return self.features if self.rollback is None else self.features[:self.rollback + 1]  # list
 
+    def _freeze_sketches(self, params: dict) -> bool:  # replace sketch names in a dialog result by copies of the sketches (keeping the names); False if one is missing
+        for key in ("sketch", "sketch_b"):  # profile, and path or second profile
+            if key not in params:  # not used by this tool
+                continue  # next
+            sketch = next((s for s in self.sketches if s.name == params[key]), None)  # find it
+            if sketch is None:  # gone
+                self.ctx.report("Warning", f"Sketch '{params[key]}' not found", "cad")  # explain
+                return False  # stop
+            params[key], params[key + "_name"] = sketch.to_dict(), sketch.name  # frozen copy and name
+        return True  # all found
+
     def _sync_sketches(self) -> None:  # features follow their sketch: a changed dimension changes the part
         by_name = {s.name: s for s in self.sketches}  # current sketches
         for f in self.features:  # each feature
-            name = f.p.get("sketch_name")  # which sketch it uses
-            if name in by_name:  # still exists
-                f.p["sketch"] = by_name[name].to_dict()  # current copy
+            for key in ("sketch", "sketch_b"):  # both sketches a feature can use
+                name = f.p.get(key + "_name")  # which sketch it uses
+                if name in by_name:  # still exists
+                    f.p[key] = by_name[name].to_dict()  # current copy
 
     def sketch_users(self, sketch_name: str) -> list[str]:  # features that use a sketch
-        return [f.name for f in self.features if f.p.get("sketch_name") == sketch_name]  # names
+        return [f.name for f in self.features if sketch_name in (f.p.get("sketch_name"), f.p.get("sketch_b_name"))]  # names
 
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in ("extrude", "revolve", "hole")], self, fui.initial_values(tool, f.p))  # form with stored values
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p))  # form with stored values
         return dlg.exec() and self.update_feature(index, dlg.values())  # apply
 
     def update_feature(self, index: int, values: dict) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its tool
         _kind, params = fui.make_params(tool, values)  # new parameters
-        if "sketch" in params:  # name -> stored sketch
-            sketch = next((s for s in self.sketches if s.name == params["sketch"]), None)  # find it
-            if sketch is None:  # gone
-                self.ctx.report("Warning", f"Sketch '{params['sketch']}' not found", "cad")  # explain
-                return False  # stop
-            params["sketch"], params["sketch_name"] = sketch.to_dict(), sketch.name  # frozen copy and name
+        if not self._freeze_sketches(params):  # names -> stored sketches
+            return False  # a sketch is missing
         old = f.p  # keep for undo
         f.p = params  # try
         if not self._rebuild_part():  # does not build
@@ -794,7 +805,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         p = f.p  # parameters
         extra = {"extrude": f"{p.get('depth', 0):g} mm", "revolve": f"{p.get('angle', 360):g}°", "hole": f"Ø{p.get('d', 0):g}", "fillet": f"R{p.get('size', 0):g}",  # sizes
                  "chamfer": f"{p.get('size', 0):g} mm", "linear_pattern": f"{p.get('count', 0)} x {p.get('source', '')}", "circular_pattern": f"{p.get('count', 0)} x {p.get('source', '')}",  # patterns
-                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm"}.get(f.kind, "")  # more
+                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm", "loft": f"{p.get('height', 0):g} mm", "sweep": f"{p.get('sketch_b_name', '')}", "rib": f"{p.get('thickness', 0):g} x {p.get('depth', 0):g} mm", "draft": f"{p.get('angle', 0):g}°"}.get(f.kind, "")  # more
         return f"{f.name} ({extra})" + (" [suppressed]" if f.suppressed else "")  # row
 
     def _tree_menu(self, pos) -> None:  # right-click on a feature row: suppress, unsuppress, delete
@@ -925,8 +936,8 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         used = {ex["sketch"] for ex in getattr(self, "extrudes", [])}  # sketches consumed by an extrude
         for ex in getattr(self, "extrudes", []):  # extrudes from your own sketches
             rows.append((f"{ex['name']} ({ex['depth']:g} mm)", [ex["sketch"]]))  # feature with its sketch
-        feat_rows = [(self._feature_label(f), [f.p.get("sketch_name")] if f.p.get("sketch_name") else [], i) for i, f in enumerate(getattr(self, "features", []))]  # feature history, in build order
-        used |= {f.p["sketch_name"] for f in getattr(self, "features", []) if f.p.get("sketch_name")}  # sketches consumed by a feature
+        feat_rows = [(self._feature_label(f), [n for n in (f.p.get("sketch_name"), f.p.get("sketch_b_name")) if n], i) for i, f in enumerate(getattr(self, "features", []))]  # feature history, in build order
+        used |= {n for f in getattr(self, "features", []) for n in (f.p.get("sketch_name"), f.p.get("sketch_b_name")) if n}  # sketches consumed by a feature
         for sketch in getattr(self, "sketches", []):  # sketches not yet extruded
             if sketch.name not in used:  # free sketch
                 rows.append((f"{sketch.name} ({len(sketch.entities)} entities)", []))  # row

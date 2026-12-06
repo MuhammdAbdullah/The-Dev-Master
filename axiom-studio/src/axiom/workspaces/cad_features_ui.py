@@ -34,6 +34,10 @@ SPECS: dict[str, tuple[str, str, list[Field]]] = {  # what each tool asks for
     "linear_pattern": ("Linear pattern", "", [Field("source", "Feature to repeat", "choice", "", ("@source",)), Field("count", "Copies (with the original)", "int", 3, low=2, high=500), Field("dx", "Spacing X", "mm", 10.0), Field("dy", "Spacing Y", "mm", 0.0), Field("dz", "Spacing Z", "mm", 0.0)]),  # rows
     "circular_pattern": ("Circular pattern", "", [Field("source", "Feature to repeat", "choice", "", ("@source",)), Field("count", "Copies (with the original)", "int", 4, low=2, high=500), Field("angle", "Total angle", "deg", 360.0, low=1.0, high=360.0), Field("cx", "Axis X", "mm", 0.0), Field("cy", "Axis Y", "mm", 0.0)]),  # round an axis
     "mirror": ("Mirror", "", [Field("source", "Feature to mirror", "choice", "", ("@source",)), Field("plane", "Mirror plane", "choice", "x", ("x", "y", "z")), Field("at", "Plane position", "mm", 0.0)]),  # mirror
+    "loft": ("Loft", "add", [Field("sketch", "Bottom profile (sketch)", "choice", "", ("@sketch",)), Field("sketch_b", "Top profile (sketch)", "choice", "", ("@sketch",)), Field("height", "Height between them", "mm", 20.0, low=0.01), Field("z0", "Start height", "mm", 0.0), Field("style", "Surface", "choice", "smooth", ("smooth", "straight"))]),  # blend two outlines
+    "sweep": ("Sweep", "add", [Field("sketch", "Profile (sketch; x = sideways, y = up)", "choice", "", ("@sketch",)), Field("sketch_b", "Path (sketch of connected lines)", "choice", "", ("@sketch",)), Field("z0", "Path height", "mm", 0.0)]),  # profile along a plan-view path
+    "rib": ("Rib", "add", [Field("sketch", "Sketch with the rib lines", "choice", "", ("@sketch",)), Field("thickness", "Wall thickness", "mm", 2.0, low=0.01), Field("depth", "Rib height", "mm", 5.0, low=0.01), Field("z0", "Start height", "mm", 0.0)]),  # thin walls on lines
+    "draft": ("Draft", "", [Field("angle", "Draft angle", "deg", 2.0, low=0.1, high=44.0)]),  # mould release angle
     "shell": ("Shell", "", [Field("thickness", "Wall thickness", "mm", 2.0, low=0.01), Field("open", "Open face", "choice", "top", ("top", "bottom"))]),  # hollow out
 }
 
@@ -59,8 +63,8 @@ def tool_of(kind: str, params: dict) -> str:  # which ribbon tool made a stored 
 def initial_values(tool: str, params: dict) -> dict:  # dialog values for an existing feature
     out = {}  # result
     for f in SPECS[tool][2]:  # each field
-        if f.key == "sketch":  # features store the sketch itself; the dialog shows its name
-            out["sketch"] = params.get("sketch_name", "")  # name
+        if f.key in ("sketch", "sketch_b"):  # features store the sketch itself; the dialog shows its name
+            out[f.key] = params.get(f.key + "_name", "")  # name
         else:  # plain value
             out[f.key] = params.get(f.key, f.default)  # stored or default
     return out  # values

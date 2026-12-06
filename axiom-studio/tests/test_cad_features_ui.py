@@ -44,9 +44,9 @@ def volume(page):  # volume of the current part
 
 
 def test_ribbon_feature_tools_are_enabled_and_the_rest_stay_planned(page):  # no silent gaps
-    for name in ("Extrude", "Extruded cut", "Revolve", "Revolved cut", "Hole", "Fillet", "Chamfer", "Linear pattern", "Circular pattern", "Mirror", "Shell"):  # built
+    for name in ("Extrude", "Extruded cut", "Revolve", "Revolved cut", "Hole", "Fillet", "Chamfer", "Linear pattern", "Circular pattern", "Mirror", "Shell", "Sweep", "Loft", "Rib", "Draft"):  # built
         assert page.tool_buttons[name].isEnabled(), name  # works
-    for name in ("Sweep", "Loft", "Rib", "Draft", "Reference plane"):  # not built
+    for name in ("Reference plane",):  # not built
         assert not page.tool_buttons[name].isEnabled() and "Planned" in page.tool_buttons[name].text(), name  # tagged
 
 
@@ -155,6 +155,9 @@ def test_tools_that_need_a_body_or_sketch_say_so(page):  # friendly warnings, no
 def test_dialog_defaults_build_a_valid_feature(page, qtbot, tool):  # defaults in the dialog are sensible, not just present
     plate(page)  # base body
     page.add_feature("hole", {"x": 12, "y": 0, "d": 3, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # something to repeat
+    path = Sketch(name="Sketch 4")  # a path (for sweep) and rib line
+    path.add("line", -10, 0, 10, 0)  # 20 mm line
+    page.sketches.append(path)  # drawn
     off_axis = Sketch(name="Sketch 3")  # a profile beside the axis
     off_axis.add("rect", 5, 0, 5, 20)  # x from 5 to 10
     page.sketches.append(off_axis)  # drawn
@@ -169,6 +172,12 @@ def test_dialog_defaults_build_a_valid_feature(page, qtbot, tool):  # defaults i
         values["z0"] = 5.0  # from the middle up
     if tool in ("revolve", "revolved_cut"):  # the profile must not cross the axis
         values["sketch"] = "Sketch 3"  # off-axis rectangle
+    if tool == "sweep":  # profile = disc, path = the line
+        values["sketch"], values["sketch_b"] = "Sketch 2", "Sketch 4"  # sketches
+    if tool == "rib":  # rib on the line, standing on the plate
+        values["sketch"], values["z0"] = "Sketch 4", 10.0  # sketch and start height
+    if tool == "loft":  # blend the rectangle into the disc
+        values["sketch"], values["sketch_b"], values["z0"] = "Sketch 1", "Sketch 2", 10.0  # on top of the plate
     if tool == "hole":  # inside the plate and away from the existing hole
         values["x"], values["y"] = -12.0, 0.0  # position
     before = len(page.features)  # history
@@ -359,3 +368,56 @@ def test_documents_draws_the_real_cad_part(page):  # hidden-line drawing of the 
     assert "\u00d84" in texts and {"Front", "Top", "Left side"} <= set(texts)  # real geometry: the hole is annotated
     assert any("exact solid" in t for t in texts)  # honest limits for this kind of sheet
     assert docs.sheets()[-1].title == "CAD part"  # also in the PDF/SVG/DXF set
+
+
+# ---- loft, sweep, rib, draft ----------------------------------------------------------
+def extra_sketches(page):  # sketches for the new tools
+    for name, kind, args in (("Sq10", "rect", (-5, -5, 10, 10)), ("Sq4", "rect", (-2, -2, 4, 4)), ("Prof", "rect", (-2, 0, 4, 3))):  # profiles
+        sk = Sketch(name=name)  # sketch
+        sk.add(kind, *args)  # outline
+        page.sketches.append(sk)  # drawn
+    path = Sketch(name="Path")  # path
+    path.add("line", 0, 0, 30, 0)  # 30 mm
+    page.sketches.append(path)  # drawn
+
+
+def test_loft_sweep_rib_draft_through_the_workspace(page):  # each tool end to end with hand-calculated volumes
+    extra_sketches(page)  # drawn
+    assert page.add_feature("loft", {"sketch": "Sq10", "sketch_b": "Sq4", "height": 20.0, "z0": 0.0, "style": "straight"})  # frustum
+    assert volume(page) == pytest.approx(20 / 3 * (100 + 40 + 16), rel=1e-6)  # frustum formula
+    page.features.clear()  # start again
+    page.part_shape = None  # empty
+    assert page.add_feature("sweep", {"sketch": "Prof", "sketch_b": "Path", "z0": 0.0})  # rail
+    assert volume(page) == pytest.approx(12 * 30, rel=1e-6)  # area times length
+    page.features.clear()  # start again
+    page.part_shape = None  # empty
+    plate(page)  # 40 x 30 x 10
+    page.sketches.append(Sketch(name="RibLine"))  # rib sketch
+    page.sketches[-1].add("line", -15, 0, 15, 0)  # 30 mm
+    assert page.add_feature("rib", {"sketch": "RibLine", "thickness": 2.0, "depth": 5.0, "z0": 10.0})  # on top
+    assert volume(page) == pytest.approx(12000 + 30 * 2 * 5, rel=1e-6)  # plate plus wall
+    page.features.clear()  # start again
+    page.part_shape = None  # empty
+    plate(page)  # 40 x 30 x 10
+    assert page.add_feature("draft", {"angle": 2.0})  # tilt the walls
+    t, h = math.tan(math.radians(2)), 10.0  # slope and height
+    assert volume(page) == pytest.approx(1200 * h - 70 * t * h ** 2 + 4 / 3 * t ** 2 * h ** 3, rel=1e-6)  # integral of (40 - 2tz)(30 - 2tz)
+
+
+def test_sweep_follows_both_of_its_sketches(page):  # change the path sketch, the rail changes
+    extra_sketches(page)  # drawn
+    assert page.add_feature("sweep", {"sketch": "Prof", "sketch_b": "Path", "z0": 0.0})  # rail
+    assert page.sketch_users("Path") == ["Sweep 1"] and page.sketch_users("Prof") == ["Sweep 1"]  # both tracked
+    path = next(s for s in page.sketches if s.name == "Path")  # the path sketch
+    page.sketch_view.sketch = path  # being edited
+    path.set_size(path.entities[0], 45.0)  # longer path
+    page._sketch_changed()  # as the sketch tool does
+    assert volume(page) == pytest.approx(12 * 45, rel=1e-6)  # rail follows
+    rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree
+    assert any(r.startswith("Sweep 1") for r in rows)  # listed
+
+
+def test_loft_and_sweep_ask_for_two_sketches(page):  # friendly warning
+    page.sketches[:] = page.sketches[:1]  # only one sketch
+    assert not page.feat_loft() and not page.feat_sweep()  # need two
+    assert sum("two sketches" in m for _l, m in page.reports) == 2  # explained twice

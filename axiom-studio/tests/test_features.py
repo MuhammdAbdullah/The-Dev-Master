@@ -160,3 +160,73 @@ def test_section_errors_are_clear():  # plane misses the part, bad input
         ft.section(shape, "z", 50.0)  # above the part
     with pytest.raises(ft.FeatureError, match="must be x, y or z"):
         ft.section(shape, "w", 0.0)  # no such axis
+
+
+def lines(*segs):  # sketch dict with line segments
+    s = Sketch()  # sketch
+    for a, b, c, d in segs:  # each segment
+        s.add("line", a, b, c, d)  # line
+    return s.to_dict()  # saved form
+
+
+def square(w, cx=0.0, cy=0.0):  # centred square sketch
+    return rect(cx - w / 2, cy - w / 2, w, w)  # rectangle
+
+
+def test_loft_between_two_squares_is_a_frustum():  # 10 x 10 at the bottom to 4 x 4, 20 high
+    loft = ft.Feature("loft", "Loft", {"sketch": square(10), "sketch_b": square(4), "height": 20, "style": "straight"})  # ruled
+    assert vol([loft]) == pytest.approx(20 / 3 * (100 + 40 + 16), rel=1e-6)  # frustum formula h/3 (A1 + sqrt(A1 A2) + A2)
+    smooth = ft.Feature("loft", "Loft", {"sketch": square(10), "sketch_b": square(4), "height": 20})  # default style
+    assert vol([smooth]) == pytest.approx(20 / 3 * (100 + 40 + 16), rel=1e-4)  # two sections: same shape
+    disc_to_square = ft.Feature("loft", "Loft", {"sketch": circle(0, 0, 5), "sketch_b": square(6), "height": 10})  # round to square
+    assert math.pi * 25 * 10 > vol([disc_to_square]) > 36 * 10 * 0.9  # between the two prisms' volumes
+    with pytest.raises(ft.FeatureError, match="height"):
+        ft.build([ft.Feature("loft", "Bad", {"sketch": square(10), "sketch_b": square(4), "height": 0})])  # no height
+
+
+def test_sweep_along_a_straight_and_a_bent_path():  # profile (u sideways, v up) along a plan-view path
+    profile = rect(-2, 0, 4, 3)  # 4 wide, 3 high
+    straight = ft.Feature("sweep", "Rail", {"sketch": profile, "sketch_b": lines((0, 0, 30, 0))})  # 30 long
+    shape = ft.build([straight])  # build
+    assert ft.volume(shape) == pytest.approx(12 * 30, rel=1e-6)  # area times length
+    x0, y0, z0, x1, y1, z1 = ft.bbox(shape)  # extent
+    assert (round(x0, 2), round(x1, 2), round(y0, 2), round(y1, 2), round(z0, 2), round(z1, 2)) == (0.0, 30.0, -2.0, 2.0, 0.0, 3.0)  # along x, 4 wide sideways, 3 up
+    bent = ft.Feature("sweep", "Bend", {"sketch": profile, "sketch_b": lines((0, 0, 20, 0), (20, 0, 20, 20))})  # L-shaped path, 40 long
+    assert vol([bent]) == pytest.approx(12 * 40, rel=0.01)  # Pappus: the profile is centred on the path, so rounded corners keep area times length
+    pipe = ft.Feature("sweep", "Pipe", {"sketch": circle(0, 0, 2), "sketch_b": lines((0, 0, 30, 0))})  # round bar
+    assert vol([pipe]) == pytest.approx(math.pi * 4 * 30, rel=1e-6)  # cylinder
+
+
+def test_sweep_path_errors():  # clear messages
+    with pytest.raises(ft.FeatureError, match="at least one line"):
+        ft.build([ft.Feature("sweep", "S", {"sketch": square(2), "sketch_b": Sketch().to_dict()})])  # empty path
+    with pytest.raises(ft.FeatureError, match="join end to end"):
+        ft.build([ft.Feature("sweep", "S", {"sketch": square(2), "sketch_b": lines((0, 0, 10, 0), (50, 50, 60, 50))})])  # gap
+    with pytest.raises(ft.FeatureError, match="open"):
+        ft.build([ft.Feature("sweep", "S", {"sketch": square(2), "sketch_b": lines((0, 0, 10, 0), (10, 0, 10, 10), (10, 10, 0, 10), (0, 10, 0, 0))})])  # closed loop
+
+
+def test_rib_stands_on_its_line():  # thin wall
+    assert vol([ft.Feature("rib", "Rib", {"sketch": lines((0, 0, 30, 0)), "thickness": 2, "depth": 10})]) == pytest.approx(30 * 2 * 10, rel=1e-6)  # wall
+    on_plate = [block(), ft.Feature("rib", "Rib", {"sketch": lines((-15, 0, 15, 0)), "thickness": 2, "depth": 5, "z0": 10})]  # on top of a 40 x 30 x 10 plate
+    assert vol(on_plate) == pytest.approx(12000 + 30 * 2 * 5, rel=1e-6)  # plate plus wall
+    with pytest.raises(ft.FeatureError, match="at least one line"):
+        ft.build([ft.Feature("rib", "Rib", {"sketch": square(5), "thickness": 2, "depth": 5})])  # no lines
+
+
+def test_draft_tilts_the_walls_inwards_going_up():  # 20 x 20 x 10 box, 2 degrees
+    box = ft.Feature("extrude", "B", {"sketch": square(20), "depth": 10})  # base
+    t = math.tan(math.radians(2))  # wall slope
+    expected = 20 * 20 * 10 - (20 + 20) * t * 10 ** 2 + 4 / 3 * t ** 2 * 10 ** 3  # integral of (20 - 2 t z)^2 over the height
+    assert vol([box, ft.Feature("draft", "Draft", {"angle": 2})]) == pytest.approx(expected, rel=1e-6)  # frustum-like
+    for bad in (0, 60):  # out of range
+        with pytest.raises(ft.FeatureError, match="between 0 and 45"):
+            ft.build([box, ft.Feature("draft", "Draft", {"angle": bad})])  # refused
+    cyl = ft.Feature("extrude", "Pin", {"sketch": circle(0, 0, 5), "depth": 10})  # only a curved wall
+    with pytest.raises(ft.FeatureError, match="No vertical flat walls"):
+        ft.build([cyl, ft.Feature("draft", "Draft", {"angle": 2})])  # nothing to draft
+
+
+def test_new_tools_work_with_patterns():  # a rib can be repeated
+    feats = [block(), ft.Feature("rib", "Rib", {"sketch": lines((-15, -10, 15, -10)), "thickness": 2, "depth": 5, "z0": 10}), ft.Feature("linear_pattern", "Row", {"source": "Rib", "count": 3, "dy": 10})]  # three ribs
+    assert vol(feats) == pytest.approx(12000 + 3 * 30 * 2 * 5, rel=1e-6)  # plate plus three walls
