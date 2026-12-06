@@ -23,8 +23,8 @@ ENGINES = {  # engine id -> (title, executable names, Windows install globs)
     "check_urdf": ("URDF checker", ["check_urdf"], []),  # urdfdom tool
     "hopsancli": ("Hopsan command line", ["hopsancli", "HopsanCLI"], [r"C:\Program Files\Hopsan*\bin\hopsancli.exe"]),  # fluid power simulator
     "qelectrotech": ("QElectroTech", ["qelectrotech"], [r"C:\Program Files\QElectroTech*\bin\qelectrotech.exe", r"C:\Program Files\QElectroTech*\qelectrotech.exe"]),  # wiring diagrams (file format shared)
-    "gmsh": ("Gmsh mesher", ["gmsh"], [r"C:\Program Files\gmsh*\gmsh.exe", r"C:\gmsh*\gmsh.exe"]),  # meshing (Analysis)
-    "ccx": ("CalculiX solver", ["ccx", "ccx_static", "ccx_2.21", "ccx_2.22"], [r"C:\Program Files*\bConverged\CalculiX\ccx\ccx*.exe", r"C:\CalculiX\ccx*.exe"]),  # FEM (Analysis)
+    "gmsh": ("Gmsh mesher", ["gmsh"], [r"C:\Program Files\gmsh*\gmsh.exe", r"C:\gmsh*\gmsh.exe", r"C:\Program Files\FreeCAD*\bin\gmsh.exe"]),  # meshing (Analysis)
+    "ccx": ("CalculiX solver", ["ccx", "ccx_static", "ccx_2.21", "ccx_2.22"], [r"C:\Program Files*\bConverged\CalculiX\ccx\ccx*.exe", r"C:\CalculiX\ccx*.exe", r"C:\Program Files\FreeCAD*\bin\ccx.exe"]),  # FEM (Analysis)
     "elmer": ("Elmer solver", ["ElmerSolver"], [r"C:\Program Files\Elmer*\bin\ElmerSolver.exe"]),  # heat (Analysis)
     "simpleFoam": ("OpenFOAM simpleFoam", ["simpleFoam"], []),  # CFD (Analysis); Windows build sets its own PATH
     "blockMesh": ("OpenFOAM blockMesh", ["blockMesh"], []),  # CFD mesher (Analysis)

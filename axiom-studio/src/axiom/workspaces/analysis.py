@@ -114,6 +114,15 @@ class Workspace(WorkspaceWidget):  # the Analysis workspace
         self.inspector_layout.addWidget(self.inspector_body)  # add
         self._refresh_tree()  # fill the tree
 
+    def activated(self, carried) -> None:  # studies sent from CAD (Send to Analysis) appear without a restart
+        saved = studies.load_studies(self.store_path)  # what is on disk
+        if saved and json.dumps([s.to_dict() for s in saved]) != self._snapshot():  # changed elsewhere
+            names = [s.name for s in saved]  # new order
+            fresh = [i for i, n in enumerate(names) if n not in {s.name for s in self.studies}]  # studies this page did not have
+            self.studies = saved  # take them
+            self.current = fresh[-1] if fresh else min(self.current, len(saved) - 1)  # show the new one
+            self._refresh_tree()  # redraw
+
     # ---- paths and engines -----------------------------------------------------------------------------
     @property  # computed
     def store_path(self) -> Path:  # analysis/studies.json in the project
