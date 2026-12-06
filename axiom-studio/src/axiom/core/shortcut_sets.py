@@ -45,61 +45,67 @@ for _i, _ws in enumerate(("hub", "pcb", "sim", "firmware", "hmi", "si", "wiring"
 
 # ---------------------------------------------------------------- Circuit and PCB: Altium Designer keys
 p = _set("pcb")  # PCB helper
-p("place_part", "Place part", "P, P", "Place", "schematic", note="menu accelerator Place > Part")  # P then P
-p("place_wire", "Place wire", "P, W", "Place", "schematic", note="Place > Wire")  # P then W
-p("place_net_label", "Place net label", "P, N", "Place", "schematic", note="Place > Net Label")  # P then N
-p("place_power_port", "Place power port", "P, O", "Place", "schematic", note="Place > Power Port")  # P then O
+p("place_part", "Place part", "P, P", "Place", "schematic", method="place_part", note="menu accelerator Place > Part")  # P then P
+p("place_wire", "Place wire", "P, W", "Place", "schematic", method="place_wire", note="Place > Wire")  # P then W
+p("place_net_label", "Place net label", "P, N", "Place", "schematic", method="place_net_label", note="Place > Net Label")  # P then N
+p("place_power_port", "Place power port", "P, O", "Place", "schematic", method="place_power_port", note="Place > Power Port")  # P then O
 p("place_bus", "Place bus", "P, B", "Place", "schematic", note="Place > Bus")  # P then B
 p("place_text", "Place text string", "P, T", "Place", "schematic", note="Place > Text String")  # P then T
-p("annotate", "Annotate schematics", "T, A, A", "Tools", "schematic", note="Tools > Annotation > Annotate")  # T A A
-p("sch_fit_document", "Fit document", "V, D", "View", "schematic", note="View > Fit Document")  # V then D
-p("sch_fit_all", "Fit all objects", "V, F|Ctrl+PgDown", "View", "schematic")  # V then F
-p("sch_zoom_in", "Zoom in", "PgUp", "View", "schematic")  # PgUp
-p("sch_zoom_out", "Zoom out", "PgDown", "View", "schematic")  # PgDn
+p("annotate", "Annotate schematics", "T, A, A", "Tools", "schematic", method="annotate", note="Tools > Annotation > Annotate")  # T A A
+p("sch_fit_document", "Fit document", "V, D", "View", "schematic", method="sch_fit_document", note="View > Fit Document")  # V then D
+p("sch_fit_all", "Fit all objects", "V, F|Ctrl+PgDown", "View", "schematic", method="sch_fit_all")  # V then F
+p("sch_zoom_in", "Zoom in", "PgUp", "View", "schematic", method="sch_zoom_in")  # PgUp
+p("sch_zoom_out", "Zoom out", "PgDown", "View", "schematic", method="sch_zoom_out")  # PgDn
 p("sch_find_similar", "Find similar objects", "Shift+F", "Select", "schematic")  # Shift+F
 p("sch_cross_select", "Cross select mode", "Ctrl+Shift+X", "Select", "schematic")  # Shift+Ctrl+X
 p("sch_edit_text", "Edit text in place", "F2", "Edit", "schematic")  # F2
 p("sch_rubber_stamp", "Rubber stamp (copy and paste many)", "Ctrl+R", "Edit", "schematic")  # Ctrl+R
 p("write_back", "Write model changes back to the schematic", "", "Project", method="write_back", origin="axiom")  # no Altium key
 p("run_erc", "Electrical rules check", "", "Project", method="run_erc", origin="axiom", note="no single default key in the familiar tool; set one if you like")  # ERC
+p("place_no_connect", "Place no-connect marker", "", "Place", "schematic", method="place_no_connect", origin="axiom")  # no single documented key
+p("annotate_reset", "Reset designators", "", "Tools", "schematic", method="annotate_reset", origin="axiom")  # no single documented key
+p("place_polygon", "Place polygon pour", "P, G", "Place", "board", method="place_polygon", note="Place > Polygon Pour")  # P then G
+p("redefine_board_shape", "Redefine board shape", "D, S, R", "Design", "board", method="redefine_board_shape", note="Design > Board Shape > Redefine")  # D S R
+p("delete_selection", "Delete selection", "Del", "Edit", "board", method="delete_selection")  # Del
+p("rotate_selection", "Rotate selection 90°", "Space", "Edit", "board", method="rotate_selection")  # Space
 p("view_board_planning", "Board planning mode", "1", "View", "board")  # 1
-p("view_2d", "2D layout mode", "2", "View", "board", method="adapter:pcb_show_tab", args=("PCB",))  # 2
-p("view_3d", "3D layout mode", "3", "View", "board")  # 3
-p("interactive_route", "Interactive routing", "Ctrl+W|P, T", "Route", "board", note="Place > Interactive Routing")  # Ctrl+W
-p("active_route", "ActiveRoute selected connections", "Shift+A", "Route", "board")  # Shift+A
-p("place_component", "Place component", "P, C", "Place", "board", note="Place > Component")  # P then C
-p("place_via", "Place via", "P, V", "Place", "board", note="Place > Via")  # P then V
-p("single_layer", "Cycle single-layer modes", "Shift+S", "View", "board")  # Shift+S
-p("next_signal_layer", "Next signal layer", "*", "View", "board", note="numeric keypad *")  # *
+p("view_2d", "2D layout mode", "2", "View", "board", method="view_2d")  # 2
+p("view_3d", "3D layout mode", "3", "View", "board", method="view_3d")  # 3
+p("interactive_route", "Interactive routing", "Ctrl+W|P, T", "Route", "board", method="interactive_route", note="Place > Interactive Routing")  # Ctrl+W
+p("active_route", "ActiveRoute selected connections", "Shift+A", "Route", "board", method="active_route")  # Shift+A
+p("place_component", "Place component", "P, C", "Place", "board", method="place_component", note="Place > Component")  # P then C
+p("place_via", "Place via", "P, V", "Place", "board", method="place_via", note="Place > Via")  # P then V
+p("single_layer", "Cycle single-layer modes", "Shift+S", "View", "board", method="single_layer")  # Shift+S
+p("next_signal_layer", "Next signal layer", "*", "View", "board", method="next_signal_layer", note="numeric keypad *")  # *
 p("toggle_units", "Toggle mm / mil", "Q", "View", "board")  # Q
-p("measure", "Measure distance", "Ctrl+M", "Tools", "board")  # Ctrl+M
+p("measure", "Measure distance", "Ctrl+M", "Tools", "board", method="measure")  # Ctrl+M
 p("layers_panel", "Layers and colours", "L", "View", "board")  # L
-p("board_fit", "Fit board", "V, F|Ctrl+PgDown", "View", "board", method="adapter:pcb_fit", note="View > Fit Board")  # V then F
+p("board_fit", "Fit board", "V, F|Ctrl+PgDown", "View", "board", method="board_fit", note="View > Fit Board")  # V then F
 p("board_zoom_in", "Zoom in at cursor", "PgUp", "View", "board", method="adapter:pcb_zoom", args=(1.25,))  # PgUp
 p("board_zoom_out", "Zoom out at cursor", "PgDown", "View", "board", method="adapter:pcb_zoom", args=(0.8,))  # PgDn
 p("run_drc", "Design rule check", "T, D", "Tools", "board", method="run_drc", note="Tools > Design Rule Check")  # T then D
 p("find_similar", "Find similar objects", "Shift+F", "Select", "board")  # Shift+F
-p("select_connected", "Select connected copper", "Ctrl+H", "Select", "board")  # Ctrl+H
+p("select_connected", "Select connected copper", "Ctrl+H", "Select", "board", method="select_connected")  # Ctrl+H
 p("flip_board", "Flip board view", "Ctrl+F", "View", "board")  # Ctrl+F
 p("properties", "Properties panel", "F11", "View", "board", method="toggle_inspector")  # F11
-p("rotate", "Rotate 90° anticlockwise", "Space", "While placing or moving", "placing")  # Space
+p("rotate", "Rotate 90° anticlockwise", "Space", "While placing or moving", "placing", builtin=True)  # Space
 p("rotate_cw", "Rotate 90° clockwise", "Shift+Space", "While placing or moving", "placing")  # Shift+Space
-p("mirror_x", "Mirror along X", "X", "While placing or moving", "placing")  # X
-p("mirror_y", "Mirror along Y", "Y", "While placing or moving", "placing")  # Y
-p("flip_side", "Flip to the other board side", "L", "While placing or moving", "placing")  # L
-p("place_props", "Properties of the object being placed", "Tab", "While placing or moving", "placing")  # Tab
-p("cancel", "Cancel the current step", "Esc", "While placing or moving", "placing")  # Esc
-p("corner_mode", "Cycle corner modes (90°, 45°, arc...)", "Shift+Space", "While routing", "routing")  # Shift+Space
-p("corner_sub", "Toggle corner direction", "Space", "While routing", "routing")  # Space
-p("route_props", "Routing properties", "Tab", "While routing", "routing")  # Tab
-p("route_unwind", "Unwind the last segment", "Backspace", "While routing", "routing")  # Backspace
-p("route_layer_via", "Next signal layer with a via", "*", "While routing", "routing")  # *
-p("route_via_here", "Add a via without changing layer", "2", "While routing", "routing")  # 2
-p("route_conflict", "Cycle conflict resolution (walk, push, ignore)", "Shift+R", "While routing", "routing")  # Shift+R
-p("route_width", "Choose a favourite track width", "Shift+W", "While routing", "routing")  # Shift+W
+p("mirror_x", "Mirror along X", "X", "While placing or moving", "placing", builtin=True)  # X
+p("mirror_y", "Mirror along Y", "Y", "While placing or moving", "placing", builtin=True)  # Y
+p("flip_side", "Flip to the other board side", "L", "While placing or moving", "placing", builtin=True)  # L
+p("place_props", "Properties of the object being placed", "Tab", "While placing or moving", "placing", builtin=True)  # Tab
+p("cancel", "Cancel the current step", "Esc", "While placing or moving", "placing", builtin=True)  # Esc
+p("corner_mode", "Cycle corner modes (90°, 45°, arc...)", "Shift+Space", "While routing", "routing", builtin=True)  # Shift+Space
+p("corner_sub", "Toggle corner direction", "Space", "While routing", "routing", builtin=True)  # Space
+p("route_props", "Routing properties", "Tab", "While routing", "routing", builtin=True)  # Tab
+p("route_unwind", "Unwind the last segment", "Backspace", "While routing", "routing", builtin=True)  # Backspace
+p("route_layer_via", "Next signal layer with a via", "*", "While routing", "routing", builtin=True)  # *
+p("route_via_here", "Add a via without changing layer", "2", "While routing", "routing", builtin=True)  # 2
+p("route_conflict", "Cycle conflict resolution (walk, push, ignore)", "Shift+R", "While routing", "routing", builtin=True)  # Shift+R
+p("route_width", "Choose a favourite track width", "Shift+W", "While routing", "routing", builtin=True)  # Shift+W
 p("route_via_size", "Choose via size", "Shift+V", "While routing", "routing")  # Shift+V
 p("route_lookahead", "Toggle look-ahead", "1", "While routing", "routing")  # 1
-p("route_end", "End the route (keep committed segments)", "Esc", "While routing", "routing")  # Esc
+p("route_end", "End the route (keep committed segments)", "Esc", "While routing", "routing", builtin=True)  # Esc
 p("mouse_scroll", "Scroll up/down; Shift+wheel left/right", "Wheel", "Mouse", "mouse", builtin=True)  # wheel
 p("mouse_zoom", "Zoom at the cursor", "Ctrl+Wheel", "Mouse", "mouse", builtin=True)  # Ctrl+wheel
 p("mouse_pan", "Pan the view", "Right-drag", "Mouse", "mouse", builtin=True)  # right drag

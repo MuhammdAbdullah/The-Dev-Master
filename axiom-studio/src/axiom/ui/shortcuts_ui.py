@@ -5,14 +5,14 @@ from __future__ import annotations  # allow modern type hints
 import functools  # bind handler arguments
 from pathlib import Path  # file paths
 
-from PySide6.QtCore import QObject, QSizeF, Qt  # base object, page size and flags
+from PySide6.QtCore import QEvent, QObject, QSizeF, Qt  # events, base object, page size and flags
 from PySide6.QtGui import QAction, QKeySequence, QPageSize, QPdfWriter, QShortcut, QTextDocument  # keys and printing
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame,  # widgets
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel,  # more widgets
                                QLineEdit, QListWidget, QPushButton, QTableWidget,  # more widgets
                                QTableWidgetItem, QVBoxLayout, QWidget)  # more widgets
 
-from ..core.shortcuts import EDITOR, GLOBAL, ShortcutDef, ShortcutRegistry, chord_parts  # registry
+from ..core.shortcuts import EDITOR, GLOBAL, ShortcutDef, ShortcutRegistry, chord_parts, normalize  # registry
 from . import shortcut_adapters  # handlers that drive existing widgets
 
 
@@ -74,6 +74,26 @@ class ShortcutManager(QObject):  # owns every live QShortcut in the main window
         self.scope = GLOBAL  # open workspace id
         self.page = None  # open workspace page
         self.suspended = False  # true while the help overlay is open
+        self._filtered: set[int] = set()  # ids of tool views already watched (see watch_tool_views)
+
+    def eventFilter(self, obj, ev) -> bool:  # a running tool (placing, routing) keeps Space, X, Tab... instead of a shortcut
+        if ev.type() != QEvent.ShortcutOverride:  # only the "may a shortcut take this key?" question
+            return False  # everything else passes
+        widget = obj  # start at the focus widget
+        while widget is not None:  # walk up to the window
+            fn = getattr(widget, "modal_keys", None)  # views with tools answer which keys they need right now
+            if callable(fn):  # found one
+                try:  # a view bug must not block typing
+                    wanted = {normalize(k) for k in fn()}  # keys the running tool uses
+                except Exception:  # broken view
+                    return False  # let shortcuts work
+                text = QKeySequence(ev.keyCombination()).toString(QKeySequence.PortableText).replace("Num+", "")  # pressed key, keypad mark removed
+                if normalize(text) in wanted:  # the tool needs it
+                    ev.accept()  # tell Qt: deliver as a normal key press, do not fire the shortcut
+                    return True  # handled
+                return False  # tool does not need it: shortcuts may fire
+            widget = widget.parent() if hasattr(widget, "parent") else None  # next level up
+        return False  # no tool view in the chain
 
     # ---- global keys -----------------------------------------------------------
     def add_menu_action(self, action_id: str, action: QAction) -> None:  # a menu item whose keys come from the registry
@@ -115,9 +135,19 @@ class ShortcutManager(QObject):  # owns every live QShortcut in the main window
             except (RuntimeError, TypeError):  # was not connected
                 pass  # fine
         self.scope, self.page = scope, page  # new workspace
+        self.watch_tool_views(page)  # running tools keep their own keys
         if page is not None and hasattr(page, "shortcut_context_changed"):  # page with sub-contexts (schematic / board)
             page.shortcut_context_changed.connect(self.refresh)  # rebind when it changes
         self.refresh()  # bind its keys
+
+    def watch_tool_views(self, page) -> None:  # filter key questions only on views that have tools (cheap: not app-wide)
+        if page is None:  # Settings or nothing
+            return  # nothing to watch
+        from PySide6.QtWidgets import QWidget  # widget type
+        for w in [page, *page.findChildren(QWidget)]:  # the page and everything in it
+            if callable(getattr(w, "modal_keys", None)) and id(w) not in self._filtered:  # a tool view not watched yet
+                w.installEventFilter(self)  # see eventFilter
+                self._filtered.add(id(w))  # remember it
 
     def active_context(self) -> str:  # sub-context of the open page
         fn = getattr(self.page, "shortcut_context", None)  # page method
@@ -131,6 +161,7 @@ class ShortcutManager(QObject):  # owns every live QShortcut in the main window
             sc.setEnabled(False)  # stop them
             sc.deleteLater()  # free them
         self.workspace_shortcuts.clear()  # forget them
+        self.watch_tool_views(self.page)  # views made since the last look (for example a newly built tab)
         ctx = self.active_context()  # live sub-context
         live = self.registry.effective(self.scope, ctx, self.available)  # key -> action
         if not self.suspended:  # overlay closed

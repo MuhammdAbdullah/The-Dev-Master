@@ -226,3 +226,33 @@ def test_cheat_sheet_files(window, tmp_path):  # HTML and PDF cheat sheets
     assert "Shift+F2" in html.read_text(encoding="utf-8")  # contact key listed
     pdf = write_cheat_sheet(window.ctx.shortcuts, "pcb", tmp_path / "pcb.pdf")  # PDF
     assert pdf.read_bytes()[:4] == b"%PDF" and pdf.stat().st_size > 2000  # a real PDF
+
+
+def test_pcb_editor_keys_are_live(window):  # the schematic and board editors answer the familiar keys
+    window.open_workspace("pcb")  # PCB
+    page = window.pages["pcb"]  # page
+    names = [page.tabs.tabText(i) for i in range(page.tabs.count())]  # tab titles
+    page.tabs.setCurrentIndex(names.index("Schematic"))  # schematic editor
+    live = window.shortcut_manager.live_keys()  # live map
+    assert live.get("P, W") == "pcb.place_wire" and live.get("V, D") == "pcb.sch_fit_document"  # schematic keys
+    page.tabs.setCurrentIndex(names.index("PCB"))  # board editor
+    live = window.shortcut_manager.live_keys()  # live map
+    assert live.get("Ctrl+W") == "pcb.interactive_route" and live.get("3") == "pcb.view_3d"  # board keys
+    assert live.get("P, W") is None  # schematic key off on the board
+
+
+def test_running_tool_keeps_its_keys(window):  # Space while routing goes to the router, not to "rotate selection"
+    from PySide6.QtCore import QEvent, Qt  # events
+    from PySide6.QtGui import QKeyEvent  # key event
+    from PySide6.QtWidgets import QWidget  # plain widget
+
+    class Tool(QWidget):  # a view with a running tool
+        def modal_keys(self):  # keys it needs now
+            return ["Space", "Shift+Space", "*"]  # routing keys
+
+    view = Tool()  # the view
+    for key, mods, taken in ((Qt.Key_Space, Qt.NoModifier, True), (Qt.Key_Space, Qt.ShiftModifier, True), (Qt.Key_Asterisk, Qt.KeypadModifier, True), (Qt.Key_D, Qt.NoModifier, False)):  # cases
+        ev = QKeyEvent(QEvent.ShortcutOverride, key, mods)  # Qt asks before firing a shortcut
+        ev.ignore()  # start unaccepted
+        assert window.shortcut_manager.eventFilter(view, ev) is taken  # tool keys are kept
+        assert ev.isAccepted() is taken  # accepted means "deliver to the view"
