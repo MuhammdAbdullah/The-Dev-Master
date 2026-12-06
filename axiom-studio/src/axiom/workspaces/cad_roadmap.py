@@ -33,6 +33,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Part modelling', 'Equations and global variables', PARTIAL, 'Chassis parameters act as variables; no equations between them yet.'),  # equations and global variables
     RoadmapItem('Part modelling', 'Configurations (variants of one part)', PLANNED, ''),  # configurations
     RoadmapItem('Interface', 'Command ribbon, feature tree, task pane, status bar', DONE, 'Familiar layout; unfinished tools greyed out and tagged Planned.'),  # command ribbon, feature tree, task pane, status bar
+    RoadmapItem('Interface', 'Feature tree icons', DONE, 'Every row has an icon by feature type; suppressed and rolled-back features go grey.'),  # feature tree icons
     RoadmapItem('Interface', 'Command search box', DONE, 'Type a command name in the ribbon search; planned commands say so.'),  # command search box
     RoadmapItem('Interface', 'Right-click shortcut menu in the 3D view', PARTIAL, 'Views, display style and fit work; other entries planned.'),  # right-click shortcut menu in the 3d view
     RoadmapItem('Interface', 'Mouse-gesture wheel', PLANNED, 'Right-drag gesture menu.'),  # mouse-gesture wheel

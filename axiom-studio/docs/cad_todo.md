@@ -27,6 +27,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## Interface
 
 - [x] **Command ribbon, feature tree, task pane, status bar**: Familiar layout; unfinished tools greyed out and tagged Planned.
+- [x] **Feature tree icons**: Every row has an icon by feature type; suppressed and rolled-back features go grey.
 - [x] **Command search box**: Type a command name in the ribbon search; planned commands say so.
 - [~] **Right-click shortcut menu in the 3D view**: Views, display style and fit work; other entries planned.
 - [ ] **Mouse-gesture wheel**: Right-drag gesture menu.
@@ -101,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 14 work, 31 partly, 21 planned.
+Totals: 15 work, 31 partly, 21 planned.

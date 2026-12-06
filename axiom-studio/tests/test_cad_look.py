@@ -66,3 +66,37 @@ def test_painting_with_edges_works():  # smoke test of the whole paint path
     v.light_style = v.show_edges = v.show_cube = v.show_triad = True  # all CAD looks
     v.add_body(CUBE)  # body
     assert not v.grab().isNull()  # painted
+
+
+# ---- feature tree icons (needs the CAD workspace) ----------------------------------------------------------
+def _walk(item):  # every row of a tree
+    yield item
+    for i in range(item.childCount()):
+        yield from _walk(item.child(i))
+
+
+def test_every_tree_row_has_an_icon_and_suppressed_ones_are_grey(qtbot, tmp_path, monkeypatch):  # the feature tree looks like a feature manager
+    pytest.importorskip("OCP")  # features need the kernel
+    from axiom.core.project import Project
+    from axiom.core.settings import ApiKeyStore, Settings
+    from axiom.engines.sketch import Sketch
+    from axiom.ui.context import AppContext
+    from axiom.ui.main_window import MainWindow
+    monkeypatch.setenv("AXIOM_SETTINGS_DIR", str(tmp_path / "s"))  # private settings
+    win = MainWindow(AppContext(Project.create(tmp_path / "p", "T"), Settings(), ApiKeyStore(use_keyring=False)))  # window
+    win.confirm_close = False  # no dialog
+    qtbot.addWidget(win)  # cleanup
+    win.open_workspace("cad")  # CAD
+    page = win.pages["cad"]  # page
+    s = Sketch(name="Sketch 1")  # a sketch
+    s.add("rect", -20, -15, 40, 30)  # plate
+    page.sketches.append(s)  # drawn
+    assert page.add_feature("extrude", {"sketch": "Sketch 1", "depth": 10.0, "z0": 0.0})  # base
+    assert page.add_feature("fillet", {"size": 2, "edges": "vertical"})  # rounded corners
+    rows = [i for top in range(page.tree.topLevelItemCount()) for i in _walk(page.tree.topLevelItem(top))]  # every row
+    assert rows and all(not r.icon(0).isNull() for r in rows), [r.text(0) for r in rows if r.icon(0).isNull()]  # icon everywhere
+    page.set_suppressed(1, True)  # suppress the fillet
+    fillet_row = next(r for r in (i for top in range(page.tree.topLevelItemCount()) for i in _walk(page.tree.topLevelItem(top))) if r.text(0).startswith("Fillet"))  # its row
+    live_row = next(r for r in (i for top in range(page.tree.topLevelItemCount()) for i in _walk(page.tree.topLevelItem(top))) if r.text(0).startswith("Extrude"))  # a live row
+    grey, blue = fillet_row.icon(0).pixmap(18, 18).toImage(), live_row.icon(0).pixmap(18, 18).toImage()  # pictures
+    assert grey != blue  # different colour
