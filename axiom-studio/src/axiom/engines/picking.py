@@ -7,7 +7,7 @@ from __future__ import annotations  # allow modern type hints
 import math  # geometry
 from dataclasses import dataclass, field  # records
 
-from .features import FeatureError, _cast, _edges, _faces, _s, bbox  # shared OCP helpers
+from .features import FeatureError, _cast, _edges, _faces, _s, _vertices, bbox  # shared OCP helpers
 
 LIMITS = ("Picks are matched to the rebuilt part by type, position, direction and size, not by true topological names (the kernel has none). "
           "If an upstream change moves a picked edge or face by more than 30 % of the part size, or two similar edges are equally close, the feature reports an error instead of guessing.")  # honest limits
@@ -20,9 +20,9 @@ Vec = tuple[float, float, float]  # 3D point or direction
 
 
 @dataclass(frozen=True)  # hashable record
-class Pick:  # one clicked face or edge (or a bare point on the surface)
+class Pick:  # one clicked face, edge or vertex (or a bare point on the surface)
     key: str  # which body ("part", a component name)
-    kind: str  # "face" or "edge"
+    kind: str  # "face", "edge" or "vertex"
     index: int  # stable index in that body's topology
     point: Vec | None = None  # where the click landed, body coordinates
 
@@ -73,6 +73,21 @@ class Topology:  # numbered faces and edges of one shape
         self.diagonal = math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) or 1.0  # part size
         self.faces = [self._face_info(i, f) for i, f in enumerate(self.face_shapes)]  # facts
         self.edges = [self._edge_info(i, e) for i, e in enumerate(self.edge_shapes)]  # facts
+        self._vertex_shapes: list | None = None  # explored on first use (only the viewport needs vertices)
+        self._vertex_pts: list | None = None  # their coordinates
+
+    @property
+    def vertex_shapes(self) -> list:  # distinct vertices in explorer order
+        if self._vertex_shapes is None:  # first use
+            from OCP.BRep import BRep_Tool  # point of a vertex
+            self._vertex_shapes = _vertices(self.shape)  # explore
+            self._vertex_pts = [_xyz(_s(BRep_Tool, "Pnt")(v)) for v in self._vertex_shapes]  # coordinates
+        return self._vertex_shapes  # shapes
+
+    @property
+    def vertices(self) -> list:  # coordinates of the vertices, same order
+        self.vertex_shapes  # make sure they are explored
+        return self._vertex_pts or []  # points
 
     @staticmethod
     def _face_info(i: int, face) -> FaceInfo:  # type, area, centre, normal
@@ -121,6 +136,9 @@ class Topology:  # numbered faces and edges of one shape
 
     # ---- readout -------------------------------------------------------------------------
     def describe(self, kind: str, index: int) -> str:  # one line for the status bar
+        if kind == "vertex":  # corner point
+            x, y, z = self.vertices[index]  # coordinates
+            return f"Vertex {index + 1}: ({x:.3f}, {y:.3f}, {z:.3f}) mm"  # text
         if kind == "face":  # face
             f = self.faces[index]  # facts
             extra = f", normal ({f.normal[0]:.2f}, {f.normal[1]:.2f}, {f.normal[2]:.2f})" if f.normal else (f", radius {f.radius:.3f} mm" if f.radius else "")  # detail
@@ -188,6 +206,7 @@ class PickMesh:  # triangles with their face, and polylines with their edge
     triangles: list = field(default_factory=list)  # (p, p, p) tuples
     tri_face: list[int] = field(default_factory=list)  # face index of each triangle
     edge_lines: list[tuple[int, list[Vec]]] = field(default_factory=list)  # (edge index, points)
+    vertices: list[tuple[int, Vec]] = field(default_factory=list)  # (vertex index, point)
 
     def describe(self, kind: str, index: int) -> str:  # status bar text
         return self.topology.describe(kind, index)  # delegate
@@ -226,6 +245,7 @@ def tessellate(shape, deflection: float = 0.2, topology: Topology | None = None)
             pts = []  # none
         if len(pts) >= 2:  # drawable
             mesh.edge_lines.append((ei, pts))  # keep
+    mesh.vertices = list(enumerate(topo.vertices))  # corner points
     return mesh  # triangles and lines
 
 
@@ -236,8 +256,8 @@ def _vertex(p: Vec):  # a point as a shape
     return BRepBuilderAPI_MakeVertex(gp_Pnt(*p)).Vertex()  # vertex
 
 
-def sub_shape(topo: Topology, kind: str, index: int):  # the face or edge shape of a pick
-    return (topo.face_shapes if kind == "face" else topo.edge_shapes)[index]  # shape
+def sub_shape(topo: Topology, kind: str, index: int):  # the face, edge or vertex shape of a pick
+    return (topo.face_shapes if kind == "face" else topo.vertex_shapes if kind == "vertex" else topo.edge_shapes)[index]  # shape
 
 
 @dataclass  # plain record
@@ -280,3 +300,13 @@ def angle_edges(topo_a: Topology, ia: int, topo_b: Topology, ib: int) -> Measure
         raise FeatureError("Angle needs two straight edges")  # clear error
     c = abs(max(-1.0, min(1.0, _dot(ea.direction, eb.direction))))  # directions have no sign
     return Measurement("angle", math.degrees(math.acos(c)), None, None, "Acute angle between the two straight edges (0 to 90°).")  # result
+
+
+def ray_plane(origin: Vec, direction: Vec, point: Vec, normal: Vec) -> Vec | None:  # where a ray meets a plane (point on the plane, its normal); None when parallel or the plane is behind the ray
+    denom = _dot(direction, normal)  # how much the ray runs along the normal
+    if abs(denom) < 1e-12:  # parallel
+        return None  # no hit
+    t = _dot((point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]), normal) / denom  # distance along the ray
+    if t < 0:  # behind the eye
+        return None  # no hit
+    return (origin[0] + t * direction[0], origin[1] + t * direction[1], origin[2] + t * direction[2])  # hit point

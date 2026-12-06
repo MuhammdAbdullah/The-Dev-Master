@@ -4,7 +4,7 @@ from __future__ import annotations  # allow modern type hints
 
 import math  # rotation maths
 
-from PySide6.QtCore import QPointF, Qt, Signal  # geometry, flags and signals
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal  # geometry, flags and signals
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF  # drawing
 from PySide6.QtWidgets import QWidget  # base widget
 
@@ -44,6 +44,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
 
     def clear(self) -> None:  # remove all bodies
         self.bodies.clear()  # empty
+        self._np_cache.clear()  # numpy copies of the meshes
         self.body_keys.clear()  # their names
         self._body_pick.clear()  # their pick data
         self.update()  # repaint
@@ -161,7 +162,8 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
                 for k in range(3):  # each edge
                     if crease[k]:  # sharp
                         painter.drawLine(poly[k], poly[(k + 1) % 3])  # edge
-        self._paint_pick_edges(painter, centre, cx, cy, scale)  # picked and hovered edges on top
+        self._paint_pick_edges(painter, centre, cx, cy, scale)  # picked and hovered edges (only where not behind a face) and vertices
+        self._paint_box(painter)  # selection rectangle
         text = QColor("#2B2F36") if self.light_style else QColor("#A9B1BF")  # readable on the background
         from .refgeom_draw import paint_refs  # reference geometry overlay
         painter.setRenderHint(QPainter.Antialiasing, True)  # smooth overlay lines
@@ -206,11 +208,20 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             self._cube_hit.append((name, poly))  # clickable
         painter.setBrush(Qt.NoBrush)  # reset
 
-    def mousePressEvent(self, event) -> None:  # start orbit
-        self._drag = event.position()  # remember start
+    def mousePressEvent(self, event) -> None:  # start orbit, or a selection rectangle
         self._press = event.position()  # a click is a press and release in the same place
+        mods = event.modifiers()  # keys held
+        if event.button() == Qt.LeftButton and self.pick_enabled and (self.box_mode or mods & (Qt.ControlModifier | Qt.ShiftModifier)):  # rectangle instead of orbit
+            self._box = [event.position(), event.position(), bool(mods & Qt.ShiftModifier)]  # start; Shift adds
+            self._drag = None  # no orbit
+            return  # done
+        self._drag = event.position()  # remember start
 
     def mouseMoveEvent(self, event) -> None:  # orbit
+        if self._box is not None:  # dragging a rectangle
+            self._box[1] = event.position()  # new corner
+            self.update()  # repaint
+            return  # no hover, no orbit
         if self._drag is None and self.pick_enabled:  # not orbiting: hover highlight
             self._hover_move(event.position())  # update it
         if self._drag is not None:  # dragging
@@ -227,6 +238,11 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
 
     def mouseReleaseEvent(self, event) -> None:  # end orbit, or click on the view cube
         self._drag = None  # stop
+        box, self._box = self._box, None  # a rectangle being dragged ends here
+        if box is not None and (event.position() - box[0]).manhattanLength() >= 4:  # a real drag: select what is inside
+            self.box_select(QRectF(box[0], event.position()).normalized(), add=box[2])  # Shift adds
+            self._press = None  # not a click
+            return  # done
         if self.show_cube and self._press is not None and (event.position() - self._press).manhattanLength() < 4:  # a click, not a drag
             for name, poly in reversed(self._cube_hit):  # nearest face first
                 if poly.containsPoint(event.position(), Qt.OddEvenFill):  # hit
@@ -249,25 +265,41 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         else:  # other keys
             super().keyPressEvent(event)  # default
 
-    # ---- picking: click faces and edges (kept apart from the drawing code above) ---------------
-    selection_changed = Signal()  # the set of picked faces and edges changed
-    hover_changed = Signal()  # the face or edge under the mouse changed
+    # ---- picking: click faces, edges and vertices (kept apart from the drawing code above) ---------------
+    selection_changed = Signal()  # the set of picked faces, edges and vertices changed
+    hover_changed = Signal()  # the item under the mouse changed
 
     PICK_SELECT = "#FF8A1F"  # picked face and edge colour
     PICK_HOVER = "#4DA3FF"  # hovered face and edge colour
     EDGE_PX = 6.0  # an edge is hit when the mouse is this close (pixels)
+    VERTEX_PX = 8.0  # a vertex snaps when the mouse is this close (pixels)
 
     def _init_picking(self) -> None:  # state for picking
         self.body_keys: list[str | None] = []  # name of each body (parallel to bodies)
         self._body_pick: list = []  # engines.picking.PickMesh per body, or None
         self.hidden_keys: set[str] = set()  # bodies that are not drawn or picked
         self.pick_enabled = False  # True: hover and click select faces and edges
-        self.pick_mode = "any"  # "any", "face" or "edge"
+        self.pick_mode = "any"  # "any" (vertex, edge, face), "face", "edge" or "vertex"
+        self.box_mode = False  # True: a plain drag draws a selection rectangle instead of orbiting
         self.selection: list = []  # picked items (engines.picking.Pick)
         self.hover = None  # item under the mouse
+        self.last_click_ray = None  # (origin, direction) of the last click in model coordinates, for ray-face tests
         self._frame_eye = None  # eye distance of the last frame (None = orthographic)
         self._hover_pos: QPointF | None = None  # where the hover was last computed
+        self._box: list | None = None  # [start, end, add] of a rectangle being dragged
+        self._index = None  # (signature, PickIndex)
+        self._index_numpy: bool | None = None  # None = use numpy when installed (tests force False)
+        self._bounds_sig = None  # (signature, centre, size) of the bodies
+        self._np_cache: dict[int, tuple[int, object]] = {}  # per mesh: triangle count and numpy array
         self.setMouseTracking(True)  # hover without a button pressed
+
+    def _np_tris(self, tris):  # (N, 3, 3) float array of a mesh, kept while the mesh list is unchanged
+        import numpy as np  # only called on the numpy path
+        c = self._np_cache.get(id(tris))  # cached
+        if c is None or c[0] != len(tris):  # new or changed
+            c = (len(tris), np.asarray(tris, dtype=float).reshape(-1, 3, 3))  # convert once
+            self._np_cache[id(tris)] = c  # keep
+        return c[1]  # array
 
     def set_hidden(self, keys) -> None:  # hide these bodies (by key); picks on them are dropped
         self.hidden_keys = set(keys)  # new set
@@ -317,87 +349,209 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             return colour  # unchanged
         return marks.get((body_no, pick.tri_face[tri_no]), colour)  # tinted or as is
 
-    def _paint_pick_edges(self, painter: QPainter, centre, cx: float, cy: float, scale: float) -> None:  # thick lines over picked and hovered edges (always drawn on top, even when hidden behind a face)
-        items = [(p, QColor(self.PICK_HOVER)) for p in ([self.hover] if self.hover is not None else []) if p.kind == "edge"] + [(p, QColor(self.PICK_SELECT)) for p in self.selection if p.kind == "edge"]  # hover first
+    def _paint_pick_edges(self, painter: QPainter, centre, cx: float, cy: float, scale: float) -> None:  # thick lines over picked and hovered edges and dots on vertices; the parts of an edge that lie behind a face are not drawn
+        items = [(p, QColor(self.PICK_HOVER)) for p in ([self.hover] if self.hover is not None else []) if p.kind in ("edge", "vertex")] + [(p, QColor(self.PICK_SELECT)) for p in self.selection if p.kind in ("edge", "vertex")]  # hover first
         if not items:  # nothing to draw
             return  # done
-        by_key = {k: i for i, k in enumerate(self.body_keys) if k is not None}  # key -> body number
         painter.setRenderHint(QPainter.Antialiasing, True)  # smooth lines
-        for p, col in items:  # each edge
-            bi = by_key.get(p.key)  # its body
-            pick = self._body_pick[bi] if bi is not None else None  # edge map
-            if pick is None or self._body_hidden(bi):  # nothing to draw
-                continue  # skip
-            off = self.bodies[bi][2]  # body offset
+        for p, col in items:  # each item
+            if p.kind == "vertex":  # a dot
+                spot = self.vertex_screen(p)  # where it is
+                if spot is not None and spot[2]:  # visible
+                    painter.setPen(QPen(QColor("#1B1F27"), 1.2))  # outline
+                    painter.setBrush(col)  # fill
+                    painter.drawEllipse(QPointF(spot[0], spot[1]), 5.0, 5.0)  # dot
+                    painter.setBrush(Qt.NoBrush)  # reset
+                continue  # next
             painter.setPen(QPen(col, 3.2))  # thick
-            for ei, pts in pick.edge_lines:  # polylines
-                if ei != p.index:  # another edge
-                    continue  # skip
-                s = [self._project(tuple(q[i] + off[i] - centre[i] for i in range(3)), cx, cy, scale, self._frame_eye) for q in pts]  # projected
-                for a, b in zip(s, s[1:]):  # segments
-                    painter.drawLine(QPointF(a[0], a[1]), QPointF(b[0], b[1]))  # draw
+            for run in self.edge_runs(p):  # visible stretches
+                painter.drawPolyline([QPointF(x, y) for x, y in run])  # draw
         painter.setRenderHint(QPainter.Antialiasing, False)  # back to fast drawing
 
+    def _paint_box(self, painter: QPainter) -> None:  # rubber band of a box selection
+        if self._box is None or (self._box[1] - self._box[0]).manhattanLength() < 4:  # not dragging yet
+            return  # nothing
+        r = QRectF(self._box[0], self._box[1]).normalized()  # rectangle
+        painter.setPen(QPen(QColor(self.PICK_HOVER), 1, Qt.DashLine))  # dashed outline
+        painter.setBrush(QColor(77, 163, 255, 40))  # light fill
+        painter.drawRect(r)  # draw
+        painter.setBrush(Qt.NoBrush)  # reset
+
     def _view_frame(self):  # (centre, cx, cy, scale) exactly as paintEvent computes them, or None when empty (picking must use the same frame as drawing)
-        pts = [tuple(v[i] + off[i] for i in range(3)) for tris, _c, off in self.bodies for t in tris for v in t]  # every vertex
-        if not pts:  # nothing loaded
+        sig = tuple((id(t), len(t), off) for t, _c, off in self.bodies)  # which meshes
+        if self._bounds_sig is None or self._bounds_sig[0] != sig:  # new meshes: measure them
+            pts = [tuple(v[i] + off[i] for i in range(3)) for tris, _c, off in self.bodies for t in tris for v in t]  # every vertex
+            if not pts:  # nothing loaded
+                self._bounds_sig = (sig, None, 1.0)  # remember
+            else:  # measure
+                lo = [min(p[i] for p in pts) for i in range(3)]  # bounding box low
+                hi = [max(p[i] for p in pts) for i in range(3)]  # bounding box high
+                self._bounds_sig = (sig, [(lo[i] + hi[i]) / 2 for i in range(3)], max(hi[i] - lo[i] for i in range(3)) or 1.0)  # centre and largest extent
+        _s, centre, size = self._bounds_sig  # cached
+        if centre is None:  # nothing loaded
             return None  # no frame
-        lo = [min(p[i] for p in pts) for i in range(3)]  # bounding box low
-        hi = [max(p[i] for p in pts) for i in range(3)]  # bounding box high
-        centre = [(lo[i] + hi[i]) / 2 for i in range(3)]  # centre
-        size = max(hi[i] - lo[i] for i in range(3)) or 1.0  # largest extent
         self._frame_eye = self.camera_distance(size)  # same eye distance as the drawing
         return centre, self.width() / 2, self.height() / 2, 0.8 * min(self.width(), self.height()) / size * self.zoom  # centre, screen centre, scale
 
-    def pick_at(self, pos: QPointF):  # the nearest face or edge under a screen position (engines.picking.Pick) or None; hidden bodies and bodies without pick data are ignored
+    def pick_index(self):  # the PickIndex of the current view state (rebuilt only when the view, the meshes or the hidden set changed)
+        from .mesh_pickindex import PickIndex  # hit testing
+        frame = self._view_frame()  # same frame as the drawing
+        if frame is None:  # empty
+            return None  # nothing
+        sig = (self.yaw, self.pitch, self.zoom, self.width(), self.height(), self._frame_eye, self._index_numpy, tuple((id(t), len(t), off) for t, _c, off in self.bodies), tuple(id(p) for p in self._body_pick), frozenset(self.hidden_keys), tuple(self.body_keys))  # everything the projection depends on
+        if self._index is None or self._index[0] != sig:  # stale
+            self._index = (sig, PickIndex(self, frame, self._index_numpy))  # rebuild
+        return self._index[1]  # index
+
+    def pick_at(self, pos: QPointF):  # the nearest vertex, edge or face under a screen position (engines.picking.Pick) or None; hidden bodies and bodies without pick data are ignored, edges and vertices behind a nearer face are not hit
         from ..engines.picking import Pick  # record
+        idx = self.pick_index()  # projected scene
+        if idx is None:  # empty
+            return None  # nothing
+        px, py = pos.x(), pos.y()  # click
+        if self.pick_mode in ("any", "vertex"):  # corner points snap first
+            for _dist, depth, slot, vi, point, (sx, sy) in idx.vertex_candidates(px, py, self.VERTEX_PX)[:6]:  # nearest few
+                if idx.visible(sx, sy, depth):  # not behind a face
+                    return Pick(self.body_keys[idx.body_pos[slot]], "vertex", vi, point)  # snapped
+        if self.pick_mode in ("any", "edge"):  # edges
+            for _dist, depth, slot, ei, point, (sx, sy) in idx.edge_candidates(px, py, self.EDGE_PX)[:12]:  # nearest few
+                if idx.visible(sx, sy, depth):  # not behind a face
+                    return Pick(self.body_keys[idx.body_pos[slot]], "edge", ei, point)  # edge wins close to its line
+        if self.pick_mode in ("any", "face"):  # faces
+            hit = idx.nearest_face(px, py)  # nearest surface
+            if hit is not None:  # something is there
+                depth, n, l0, l1, l2 = hit  # details
+                slot, ti = idx.locate(n)  # body and triangle
+                if idx.pickable[slot]:  # a body that takes picks (a pickless body in front just blocks the click)
+                    bi = idx.body_pos[slot]  # body number
+                    t = self.bodies[bi][0][ti]  # triangle
+                    point = tuple(l0 * t[0][i] + l1 * t[1][i] + l2 * t[2][i] for i in range(3))  # click point in body coordinates
+                    return Pick(self.body_keys[bi], "face", self._body_pick[bi].tri_face[ti], point)  # face
+        return None  # nothing
+
+    def pick_face_reference(self, pos: QPointF):  # the plain loop that projects every triangle for each query (the code this replaced): (depth, body number, triangle number) of the nearest triangle, or None. Kept for tests that check the index gives the same answer and measure the speed-up
         frame = self._view_frame()  # same frame as the drawing
         if frame is None:  # empty
             return None  # nothing
         centre, cx, cy, scale = frame  # unpack
         px, py = pos.x(), pos.y()  # click
-        best_face = None  # (depth, Pick)
-        best_edge = None  # (pixel distance, depth, Pick)
-        tol = 0.01 * (max(self.width(), self.height()) / max(scale, 1e-9)) + 1e-3  # depth slack in model units: an edge lies on its faces
+        best = None  # (depth, body, triangle)
         for bi, (tris, _c, off) in enumerate(self.bodies):  # each body
-            pick = self._body_pick[bi] if bi < len(self._body_pick) else None  # its map
-            if pick is None or self._body_hidden(bi) or self.body_keys[bi] is None:  # not pickable
+            if self._body_hidden(bi):  # hidden
                 continue  # skip
-            key = self.body_keys[bi]  # name
+            for ti, t in enumerate(tris):  # each triangle
+                s = [self._project(tuple(t[k][i] + off[i] - centre[i] for i in range(3)), cx, cy, scale, self._frame_eye) for k in range(3)]  # corners
+                if px < min(q[0] for q in s) or px > max(q[0] for q in s) or py < min(q[1] for q in s) or py > max(q[1] for q in s):  # outside its box
+                    continue  # quick reject
+                (x0, y0, d0), (x1, y1, d1), (x2, y2, d2) = s  # corners
+                den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)  # barycentric denominator
+                if abs(den) < 1e-12:  # edge-on triangle
+                    continue  # skip
+                l0 = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den  # weight 0
+                l1 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den  # weight 1
+                l2 = 1.0 - l0 - l1  # weight 2
+                if min(l0, l1, l2) < -1e-9:  # outside
+                    continue  # skip
+                depth = l0 * d0 + l1 * d1 + l2 * d2  # smaller is nearer
+                if best is None or depth < best[0]:  # nearer than before
+                    best = (depth, bi, ti)  # keep
+        return best  # result
+
+    # ---- highlights that respect hidden lines ---------------------------------------------
+    def vertex_screen(self, p):  # (x, y, visible) of a picked vertex on screen, or None when its body is gone
+        idx = self.pick_index()  # projected scene
+        if idx is None or p.key not in self.body_keys:  # nothing
+            return None  # no spot
+        bi = self.body_keys.index(p.key)  # body number
+        for v in idx.verts:  # each projected vertex
+            if idx.body_pos[v[0]] == bi and v[1] == p.index:  # the one
+                return v[2], v[3], self.display == "wireframe" or idx.visible(v[2], v[3], v[4])  # screen position and visibility
+        return None  # not found
+
+    def edge_runs(self, p) -> list:  # the visible stretches of a picked edge as lists of screen points (x, y); a stretch behind a face is left out. In wireframe display nothing hides anything
+        idx = self.pick_index()  # projected scene
+        if idx is None or p.key not in self.body_keys:  # nothing
+            return []  # no lines
+        bi = self.body_keys.index(p.key)  # body number
+        if bi not in idx.body_pos or not idx.pickable[idx.body_pos.index(bi)]:  # hidden body
+            return []  # nothing to show
+        slot = idx.body_pos.index(bi)  # its slot
+        runs: list = []  # result
+        cur: list = []  # run being built
+        for s in idx.segs:  # each projected segment
+            if s[0] != slot or s[1] != p.index:  # another edge
+                continue  # skip
+            ax, ay, ad, bx, by, bd = s[2:8]  # ends
+            n = max(1, min(60, int(math.hypot(bx - ax, by - ay) / 4)))  # pieces of about 4 pixels
+            for k in range(n):  # each piece
+                t0, t1, tm = k / n, (k + 1) / n, (k + 0.5) / n  # ends and middle
+                vis = self.display == "wireframe" or idx.visible(ax + tm * (bx - ax), ay + tm * (by - ay), ad + tm * (bd - ad))  # middle in front of the surface?
+                if vis:  # draw it
+                    if not cur:  # start a run
+                        cur.append((ax + t0 * (bx - ax), ay + t0 * (by - ay)))  # first point
+                    cur.append((ax + t1 * (bx - ax), ay + t1 * (by - ay)))  # end of this piece
+                elif cur:  # hidden: close the run
+                    runs.append(cur)  # keep
+                    cur = []  # next
+        if cur:  # last run
+            runs.append(cur)  # keep
+        return [r for r in runs if len(r) >= 2]  # drawable
+
+    # ---- rays and box selection ------------------------------------------------------------
+    def pick_ray(self, pos: QPointF):  # (origin, direction) in model coordinates of the line of sight through a screen position (origin is in front of the model; direction is a unit vector going into the screen)
+        frame = self._view_frame()  # same frame as the drawing
+        if frame is None:  # empty
+            return None  # nothing
+        centre, cx, cy, scale = frame  # unpack
+        u, w = (pos.x() - cx) / scale, (cy - pos.y()) / scale  # screen position in model units
+        eye = self._frame_eye  # distance or None
+        extent = 4.0 * (max(self.width(), self.height()) / scale)  # larger than the model
+        if eye is None:  # orthographic: parallel rays
+            o_v, d_v = (u, -extent, w), (0.0, 1.0, 0.0)  # start in front of the model, look along +depth
+        else:  # perspective: rays leave the eye at depth -eye
+            o_v = (0.0, -eye, 0.0)  # eye
+            d = (u, eye, w)  # through the point at depth 0
+            ln = math.sqrt(sum(c * c for c in d))  # length
+            d_v = tuple(c / ln for c in d)  # unit
+        y, pi = math.radians(self.yaw), math.radians(self.pitch)  # angles
+
+        def back(v):  # view coordinates (x1, depth, up) -> model (centred)
+            y1 = v[1] * math.cos(pi) + v[2] * math.sin(pi)  # undo the tilt
+            z = -v[1] * math.sin(pi) + v[2] * math.cos(pi)  # up
+            return (v[0] * math.cos(y) + y1 * math.sin(y), -v[0] * math.sin(y) + y1 * math.cos(y), z)  # undo the turn
+        o, d = back(o_v), back(d_v)  # to model orientation
+        return tuple(o[i] + centre[i] for i in range(3)), d  # origin back in model coordinates
+
+    def box_select(self, rect: QRectF, add: bool = False) -> int:  # select faces and edges (and vertices in vertex mode) whose projected centre lies inside the rectangle; Shift adds to the selection. Hidden bodies and bodies without pick data are skipped. Faces behind other faces are selected too (no hidden-surface test for centres)
+        from ..engines.picking import Pick  # record
+        frame = self._view_frame()  # same frame as the drawing
+        if frame is None:  # empty
+            return 0  # nothing
+        centre, cx, cy, scale = frame  # unpack
+        found: list = []  # new picks
+
+        def inside(p, off):  # is a body-coordinate point inside the box on screen?
+            x, y, _d = self._project(tuple(p[i] + off[i] - centre[i] for i in range(3)), cx, cy, scale, self._frame_eye)  # screen
+            return rect.contains(QPointF(x, y))  # test
+        for bi, (_t, _c, off) in enumerate(self.bodies):  # each body
+            pick = self._body_pick[bi] if bi < len(self._body_pick) else None  # its map
+            key = self.body_keys[bi] if bi < len(self.body_keys) else None  # its name
+            topo = getattr(pick, "topology", None)  # numbered shape
+            if pick is None or key is None or self._body_hidden(bi) or topo is None:  # not selectable
+                continue  # skip
             if self.pick_mode in ("any", "face"):  # faces
-                for ti, t in enumerate(tris):  # each triangle
-                    s = [self._project(tuple(t[k][i] + off[i] - centre[i] for i in range(3)), cx, cy, scale, self._frame_eye) for k in range(3)]  # corners
-                    if px < min(q[0] for q in s) or px > max(q[0] for q in s) or py < min(q[1] for q in s) or py > max(q[1] for q in s):  # outside its box
-                        continue  # quick reject
-                    (x0, y0, d0), (x1, y1, d1), (x2, y2, d2) = s  # corners
-                    den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)  # barycentric denominator
-                    if abs(den) < 1e-12:  # edge-on triangle
-                        continue  # skip
-                    l0 = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den  # weight 0
-                    l1 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den  # weight 1
-                    l2 = 1.0 - l0 - l1  # weight 2
-                    if min(l0, l1, l2) < -1e-9:  # outside
-                        continue  # skip
-                    depth = l0 * d0 + l1 * d1 + l2 * d2  # smaller is nearer
-                    if best_face is None or depth < best_face[0]:  # nearer than before
-                        point = tuple(l0 * t[0][i] + l1 * t[1][i] + l2 * t[2][i] for i in range(3))  # click point in body coordinates
-                        best_face = (depth, Pick(key, "face", pick.tri_face[ti], point))  # keep
+                found += [Pick(key, "face", f.index, tuple(f.centre)) for f in topo.faces if inside(f.centre, off)]  # centre inside
             if self.pick_mode in ("any", "edge"):  # edges
-                for ei, pts in pick.edge_lines:  # polylines
-                    s = [self._project(tuple(q[i] + off[i] - centre[i] for i in range(3)), cx, cy, scale, self._frame_eye) for q in pts]  # projected
-                    for k in range(len(s) - 1):  # segments
-                        ax, ay, ad = s[k]  # start
-                        bx, by, bd = s[k + 1]  # end
-                        dx, dy = bx - ax, by - ay  # direction
-                        ln2 = dx * dx + dy * dy  # squared length
-                        u = 0.0 if ln2 < 1e-12 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / ln2))  # position along the segment
-                        dist = ((ax + u * dx - px) ** 2 + (ay + u * dy - py) ** 2) ** 0.5  # pixels
-                        if dist <= self.EDGE_PX and (best_edge is None or dist < best_edge[0]):  # closer than before
-                            point = tuple(pts[k][i] + u * (pts[k + 1][i] - pts[k][i]) for i in range(3))  # nearest point on the edge
-                            best_edge = (dist, ad + u * (bd - ad), Pick(key, "edge", ei, point))  # keep
-        if best_edge is not None and (best_face is None or self.pick_mode == "edge" or best_edge[1] <= best_face[0] + tol):  # an edge that is not hidden behind a nearer face
-            return best_edge[2]  # edge wins close to its line
-        return best_face[1] if best_face else None  # else the face
+                found += [Pick(key, "edge", e.index, tuple(e.centre)) for e in topo.edges if inside(e.centre, off)]  # centre inside
+            if self.pick_mode == "vertex":  # corner points
+                found += [Pick(key, "vertex", vi, tuple(q)) for vi, q in getattr(pick, "vertices", []) if inside(q, off)]  # inside
+        keep = list(self.selection) if add else []  # Shift keeps what was picked
+        have = {p.ident for p in keep}  # already there
+        keep += [p for p in found if p.ident not in have]  # new ones
+        self.selection = keep  # store
+        self.selection_changed.emit()  # tell listeners
+        self.update()  # repaint
+        return len(found)  # how many were inside
 
     def _hover_move(self, pos: QPointF) -> None:  # mouse moved without a button
         if self._hover_pos is not None and (pos - self._hover_pos).manhattanLength() < 2:  # barely moved
@@ -410,6 +564,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             self.update()  # repaint
 
     def _click_pick(self, event) -> None:  # a click selects; Ctrl adds or removes; a click on nothing clears
+        self.last_click_ray = self.pick_ray(event.position())  # line of sight, for placing holes by ray-face intersection
         hit = self.pick_at(event.position())  # what is there
         ctrl = bool(event.modifiers() & Qt.ControlModifier)  # multi-select
         if hit is None:  # empty space

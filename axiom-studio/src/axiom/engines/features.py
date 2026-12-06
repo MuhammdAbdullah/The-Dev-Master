@@ -71,6 +71,11 @@ def _edges(shape) -> list:  # every distinct edge
     return _unique(shape, TopAbs_EDGE, "Edge")  # edges
 
 
+def _vertices(shape) -> list:  # every distinct vertex
+    from OCP.TopAbs import TopAbs_VERTEX  # vertex type
+    return _unique(shape, TopAbs_VERTEX, "Vertex")  # vertices
+
+
 def _faces(shape) -> list:  # every distinct face
     from OCP.TopAbs import TopAbs_FACE  # face type
     return _unique(shape, TopAbs_FACE, "Face")  # faces
@@ -376,6 +381,24 @@ def _tool_hole(p: dict, top_z: float):  # drill, counterbore or countersink cutt
     return tool  # cutter
 
 
+def face_frame(normal, centre):  # (origin, n, x direction) of the frame a hole on a flat face is measured in: origin = world origin projected onto the plane, x = in-plane direction nearest world x (or y for faces facing x), y = n cross x
+    n, c = normal, centre  # outward normal and a point on the plane
+    off = n[0] * c[0] + n[1] * c[1] + n[2] * c[2]  # plane offset along the normal
+    origin = (n[0] * off, n[1] * off, n[2] * off)  # world origin projected onto the plane
+    ref = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)  # a direction not parallel to the normal
+    d = ref[0] * n[0] + ref[1] * n[1] + ref[2] * n[2]  # component along the normal
+    xd = (ref[0] - d * n[0], ref[1] - d * n[1], ref[2] - d * n[2])  # in-plane x direction (normalised by gp_Dir)
+    ln = math.sqrt(sum(v * v for v in xd))  # length
+    return origin, n, tuple(v / ln for v in xd)  # frame
+
+
+def face_xy(normal, centre, point) -> tuple[float, float]:  # x, y of a point on a flat face in the hole frame (see face_frame)
+    origin, n, xd = face_frame(normal, centre)  # frame
+    yd = (n[1] * xd[2] - n[2] * xd[1], n[2] * xd[0] - n[0] * xd[2], n[0] * xd[1] - n[1] * xd[0])  # n cross x
+    r = (point[0] - origin[0], point[1] - origin[1], point[2] - origin[2])  # from the origin
+    return sum(r[i] * xd[i] for i in range(3)), sum(r[i] * yd[i] for i in range(3))  # coordinates
+
+
 def _tool_hole_on_face(p: dict, shape):  # hole drilled into a picked flat face, into the part; x, y are measured on that face from the world origin projected onto its plane (so on a horizontal face they equal the world x, y)
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
@@ -385,13 +408,7 @@ def _tool_hole_on_face(p: dict, shape):  # hole drilled into a picked flat face,
     info = topo.faces[idx]  # its facts
     if info.normal is None:  # curved
         raise FeatureError("A hole can only be placed on a flat face")  # clear error
-    n = info.normal  # outward
-    c = info.centre  # a point on the plane
-    off = n[0] * c[0] + n[1] * c[1] + n[2] * c[2]  # plane offset along the normal
-    origin = (n[0] * off, n[1] * off, n[2] * off)  # world origin projected onto the plane
-    ref = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)  # a direction not parallel to the normal
-    d = ref[0] * n[0] + ref[1] * n[1] + ref[2] * n[2]  # component along the normal
-    xd = (ref[0] - d * n[0], ref[1] - d * n[1], ref[2] - d * n[2])  # in-plane x direction
+    origin, n, xd = face_frame(info.normal, info.centre)  # face coordinate system
     frame = gp_Ax3(gp_Pnt(*origin), gp_Dir(*n), gp_Dir(*xd))  # face coordinate system, z out of the part
     local = _tool_hole(p, 0.0)  # drill from z = 0 down along -z (into the part)
     t = gp_Trsf()  # local -> world

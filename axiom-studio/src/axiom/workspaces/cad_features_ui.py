@@ -4,7 +4,7 @@ from __future__ import annotations  # allow modern type hints
 
 from dataclasses import dataclass  # records
 
-from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QPushButton, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
 
 from ..engines.assembly import MATE_KINDS  # assembly mate names
 from ..engines.fasteners import KINDS as FASTENER_KINDS, SIZES as FASTENER_SIZES  # fastener library choices
@@ -166,6 +166,22 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
             self.widgets[f.key] = w  # keep it
             form.addRow(f.label, w)  # row
         col.addLayout(form)  # add
+        self.picked_faces: dict = {}  # face_a and face_b descriptors taken by Use selected
+        self.note = QLabel("")  # short message under the form
+        provider = extra.get("@selected") if tool == "mate" else None  # the 3D selection, for mates
+        if callable(provider):  # a Use selected button
+            self.use_button = QPushButton("Use selected")  # fills the form from the picks in the 3D view
+            self.use_button.setToolTip("Take the components (and, for two flat faces, the faces) from what is picked in the 3D view: first pick = A (stays), second pick = B (moves)")  # hint
+            self.use_button.clicked.connect(lambda: self.use_selected(provider))  # fill
+            col.addWidget(self.use_button)  # add
+        click = extra.get("@click") if tool == "hole" else None  # position of the last click on the picked face, for holes
+        if callable(click):  # a Click on face mode
+            self.click_box = QCheckBox("Click on face: take X and Y from the last click on the picked flat face")  # mode switch
+            self.click_box.toggled.connect(lambda on: self.set_click_mode(on, click))  # apply
+            col.addWidget(self.click_box)  # add
+            if not initial and click() is not None:  # a flat face was just clicked: use it
+                self.click_box.setChecked(True)  # on
+        col.addWidget(self.note)  # messages
         if any(f.choices in (("@sketch",), ("@source",)) for f in fields) and not (sketches or sources or extra):  # nothing to pick from
             col.addWidget(QLabel("Nothing to pick yet: draw a sketch first (Sketch tab), or add a feature to repeat."))  # hint
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)  # OK and Cancel
@@ -173,8 +189,43 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
         buttons.rejected.connect(self.reject)  # Cancel
         col.addWidget(buttons)  # add
 
+    def use_selected(self, provider) -> bool:  # Use selected: A, B and (for two flat faces) the faces come from the 3D selection
+        got = provider()  # what is picked
+        if not got:  # nothing usable
+            self.note.setText("Pick something on one component, then Ctrl+click something on another, then press Use selected.")  # say how
+            return False  # nothing changed
+        self.widgets["a"].setCurrentText(got["a"])  # stays
+        self.widgets["b"].setCurrentText(got["b"])  # moves
+        self.picked_faces = {k: got[k] for k in ("face_a", "face_b") if k in got}  # faces, when two flat faces were picked
+        if "kind" in got:  # face to face
+            self.widgets["kind"].setCurrentText(got["kind"])  # mate kind
+        self.note.setText(f"A = {got['a']}, B = {got['b']}" + (" (picked faces)" if self.picked_faces else ""))  # confirm
+        return True  # filled
+
+    def set_click_mode(self, on: bool, provider) -> None:  # Click on face: X and Y from the picked point; the face field becomes picked
+        if not on:  # back to typing
+            self.widgets["x"].setEnabled(True)  # editable
+            self.widgets["y"].setEnabled(True)  # editable
+            return  # done
+        xy = provider()  # position on the face
+        if xy is None:  # no flat face picked
+            self.note.setText("Click a flat face in the 3D view first, then open Hole.")  # say how
+            self.click_box.blockSignals(True)  # no loop
+            self.click_box.setChecked(False)  # off again
+            self.click_box.blockSignals(False)  # listen again
+            return  # nothing changed
+        self.widgets["x"].setValue(xy[0])  # on the face
+        self.widgets["y"].setValue(xy[1])  # on the face
+        self.widgets["x"].setEnabled(False)  # taken from the click
+        self.widgets["y"].setEnabled(False)  # taken from the click
+        if "picked" in [self.widgets["face"].itemText(i) for i in range(self.widgets["face"].count())]:  # the picked face is the target
+            self.widgets["face"].setCurrentText("picked")  # drill into it
+        self.note.setText(f"Hole at x {xy[0]:.3f}, y {xy[1]:.3f} mm on the clicked face")  # confirm
+
     def values(self) -> dict:  # what the user entered
         out = {}  # result
         for key, w in self.widgets.items():  # each input
             out[key] = w.currentText() if isinstance(w, QComboBox) else w.value()  # text or number
+        if self.tool == "mate" and out.get("kind") == "face_to_face":  # needs the faces
+            out.update(self.picked_faces)  # descriptors
         return out  # values

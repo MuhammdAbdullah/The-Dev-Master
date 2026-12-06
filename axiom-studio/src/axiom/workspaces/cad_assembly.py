@@ -95,11 +95,11 @@ class AssemblyMixin:  # methods added to the CAD workspace
         if len(names) < 2:  # need two
             self.ctx.report("Warning", "Mate: insert at least two components first.", "cad")  # explain
             return False  # stop
-        values = self._ask_assembly("mate", {"@component": names})  # dialog
-        return bool(values) and self.add_mate(values["kind"], values["a"], values["b"], values["gap"])  # add
+        values = self._ask_assembly("mate", {"@component": names, "@selected": self.mate_selection})  # dialog; its Use selected button reads the 3D selection
+        return bool(values) and self.add_mate(values["kind"], values["a"], values["b"], values["gap"], values.get("face_a"), values.get("face_b"))  # add
 
-    def add_mate(self, kind: str, a: str, b: str, gap: float = 0.0) -> bool:  # position mate: b moves relative to a
-        mate = asm.Mate(kind, a, b, gap)  # new mate
+    def add_mate(self, kind: str, a: str, b: str, gap: float = 0.0, face_a: dict | None = None, face_b: dict | None = None) -> bool:  # position mate: b moves relative to a (face_to_face also takes the picked faces)
+        mate = asm.Mate(kind, a, b, gap, face_a, face_b)  # new mate
         self.assembly.mates.append(mate)  # keep it
         if not self._refresh_assembly():  # does not solve
             self.assembly.mates.remove(mate)  # undo
