@@ -204,7 +204,7 @@ def test_dialog_starts_from_the_stored_values(page, qtbot):  # editing shows wha
     assert tool == "extrude"  # add mode
     dlg = fui.FeatureDialog(tool, [s.name for s in page.sketches], [], page, fui.initial_values(tool, f.p))  # editing form
     qtbot.addWidget(dlg)  # cleanup
-    assert dlg.values() == {"sketch": "Sketch 1", "depth": 12.0, "z0": 0.0}  # stored values
+    assert dlg.values() == {"sketch": "Sketch 1", "depth": 12.0, "z0": 0.0, "direction": "normal"}  # stored values
     assert fui.tool_of("extrude", {"mode": "cut"}) == "cut" and fui.tool_of("revolve", {"mode": "cut"}) == "revolved_cut"  # cut modes map to their tools
 
 

@@ -25,8 +25,8 @@ class Field:  # one input in a feature dialog
 
 # kind -> (title, mode, fields). Mode is "add" or "cut" for extrude and revolve, "" otherwise.
 SPECS: dict[str, tuple[str, str, list[Field]]] = {  # what each tool asks for
-    "extrude": ("Extrude (boss)", "add", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("depth", "Depth", "mm", 10.0, low=0.01), Field("z0", "Start height", "mm", 0.0)]),  # add material
-    "cut": ("Extruded cut", "cut", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("depth", "Depth", "mm", 5.0, low=0.01), Field("z0", "Start height (bottom of the cut)", "mm", 0.0)]),  # remove material
+    "extrude": ("Extrude (boss)", "add", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("depth", "Depth", "mm", 10.0, low=0.01), Field("z0", "Start height", "mm", 0.0), Field("direction", "Direction", "choice", "normal", ("normal", "flip", "both"))]),  # add material
+    "cut": ("Extruded cut", "cut", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("depth", "Depth", "mm", 5.0, low=0.01), Field("z0", "Start height (bottom of the cut)", "mm", 0.0), Field("direction", "Direction", "choice", "normal", ("normal", "flip", "both"))]),  # remove material
     "revolve": ("Revolve", "add", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("axis", "Axis", "choice", "y", ("x", "y")), Field("angle", "Angle", "deg", 360.0, low=1.0, high=360.0)]),  # revolve a profile
     "revolved_cut": ("Revolved cut", "cut", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("axis", "Axis", "choice", "y", ("x", "y")), Field("angle", "Angle", "deg", 360.0, low=1.0, high=360.0)]),  # revolve a cut
     "hole": ("Hole", "", [Field("x", "X", "mm", 0.0), Field("y", "Y", "mm", 0.0), Field("d", "Diameter", "mm", 4.0, low=0.01), Field("depth", "Depth (0 = through)", "mm", 0.0, low=0.0),  # drill

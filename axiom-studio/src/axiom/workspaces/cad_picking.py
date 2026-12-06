@@ -194,4 +194,12 @@ class PickMixin:  # methods added to the CAD workspace
             menu.addAction("Clear selection", self.view.clear_selection)  # works
         if len(self.view.selection) >= 2:  # two picks
             menu.addAction("Measure picked", self.measure_picks)  # works
+        faces = [p for p in self.view.selection if p.key == "part" and p.kind == "face"]  # picked faces of the part
+        if len(faces) == 1:  # one face: reference plane or sketch on it
+            menu.addAction("Plane on picked face", self.plane_on_picked_face)  # associative plane
+            menu.addAction("Sketch on picked face", self.sketch_on_picked_face)  # plane and sketch
+        if len(self.view.selection) == 3:  # three picks
+            menu.addAction("Plane through 3 picked points", self.plane_through_picked_points)  # associative plane
+        if len([p for p in self.view.selection if p.key == "part"]) == 1:  # a cylinder or an edge
+            menu.addAction("Axis through picked edge or cylinder", self.axis_from_picked)  # associative axis
         menu.addSeparator()  # planned below
