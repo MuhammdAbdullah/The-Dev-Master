@@ -157,3 +157,6 @@ def test_setup_window_opens_offscreen(qtbot, monkeypatch, tmp_path):  # the wind
     monkeypatch.setattr(QApplication, "exec", lambda self: 0)  # do not block in the event loop
     assert axiom_setup.window() == 0  # builds and returns
     qtbot.waitUntil(lambda: (tmp_path / "local" / "Axiom Studio" / "engine-check.json").exists(), timeout=10000)  # background check wrote its report
+    qtbot.waitUntil(lambda: all(th.isFinished() for th, _ in axiom_setup.window.threads), timeout=10000)  # let the worker thread end (a running QThread at exit aborts the process on Windows)
+    for th, _ in axiom_setup.window.threads:  # each thread
+        th.wait(5000)  # fully stopped

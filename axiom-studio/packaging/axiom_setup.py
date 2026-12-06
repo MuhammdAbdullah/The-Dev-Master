@@ -104,6 +104,7 @@ def window(auto_wsl: bool = False) -> int:  # the set-up window (auto_wsl: start
     lay.addWidget(box)  # add the section
     lay.addWidget(QLabel("Engines are tools for engineering estimates. Nothing here is a safety or compliance certification."))  # standing disclaimer
     threads = []  # keep threads alive while they run
+    window.threads = threads  # visible to tests, so they can wait for background work before Qt shuts down
 
     def start(job, on_done):  # run a job in a thread
         th = QThread()  # thread

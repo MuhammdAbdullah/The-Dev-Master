@@ -168,7 +168,10 @@ jobs:
           # No screen on the runner
           QT_QPA_PLATFORM: offscreen
         # Run them
-        run: python -m pytest -q -rs packaging/tests
+        run: |
+          python -X faulthandler -m pytest -q -rs packaging/tests
+          "pytest exit code: $LASTEXITCODE"
+          exit $LASTEXITCODE
       # Start every bundled Windows engine on this real Windows machine (WSL 2 cannot run on hosted runners)
       - name: Engine self-check (bundled engines)
         # Inside the app folder
