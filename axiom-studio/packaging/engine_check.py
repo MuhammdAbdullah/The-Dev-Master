@@ -69,7 +69,7 @@ def load_manifest(folder: Path | None = None) -> dict:  # read engines.json (bun
 
 def run_and_match(cmd: list[str], expect: str, timeout: float = 60) -> tuple[str, str]:  # run a program and look for the expected text
     try:  # the program may be missing or hang
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)  # run it, capture both streams
+        proc = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout, creationflags=NO_WINDOW)  # run it with no input, capture both streams
     except FileNotFoundError:  # program not there
         return "missing", "program not found"  # report
     except subprocess.TimeoutExpired:  # hung
