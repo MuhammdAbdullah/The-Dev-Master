@@ -107,7 +107,7 @@ class PickMixin:  # methods added to the CAD workspace
             if not descs:  # nothing to use
                 self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: no {f.pick}s are selected. Click {f.pick}s on the part in the 3D view first (Ctrl+click for several), or choose a rule.", "cad")  # explain
                 return False  # stop
-            if f.pick == "face" and tool == "hole" and len(descs) != 1:  # one place only
+            if f.pick == "face" and tool in ("hole", "hole_wizard", "dome", "thicken", "wrap") and len(descs) != 1:  # one place only
                 self.ctx.report("Warning", "Hole: select exactly one flat face to drill into.", "cad")  # explain
                 return False  # stop
             params["picked"] = descs  # stored with the feature

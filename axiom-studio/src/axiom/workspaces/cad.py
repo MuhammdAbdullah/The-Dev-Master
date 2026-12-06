@@ -29,6 +29,7 @@ from .cad_properties import PropertiesMixin  # custom properties
 from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
 from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
+from .cad_features_more import MoreFeaturesMixin  # wave-2 part features
 from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
@@ -47,6 +48,8 @@ RIBBON = {  # command tabs in the familiar order
                  ("Extruded cut", "cut", "feat_cut", ""), ("Hole", "hole", "feat_hole", ""), ("Revolved cut", "revolve", "feat_revolved_cut", ""),  # remove material
                  ("Fillet", "fillet", "feat_fillet", ""), ("Chamfer", "chamfer", "feat_chamfer", ""), ("Linear pattern", "pattern", "feat_linear_pattern", ""), ("Circular pattern", "cpattern", "feat_circular_pattern", ""),  # finishing
                  ("Rib", "rib", "feat_rib", ""), ("Draft", "draft", "feat_draft", ""), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
+                 ("Hole wizard", "hole", "feat_hole_wizard", ""), ("Thread", "hole", "feat_thread", ""), ("Variable fillet", "fillet", "feat_fillet_var", ""), ("Face fillet", "fillet", "feat_fillet_face", ""), ("Full round fillet", "fillet", "feat_fillet_full", ""),  # wave 2: holes, threads, fillets
+                 ("Chamfer 2 distances", "chamfer", "feat_chamfer2", ""), ("Chamfer distance-angle", "chamfer", "feat_chamfer_da", ""), ("Dome", "shell", "feat_dome", ""), ("Wrap", "extrude", "feat_wrap", ""), ("Move/copy body", "mirror", "feat_move_body", ""),  # chamfers, dome, wrap, bodies
                  ("Reference plane", "plane", "ref_plane_tool", ""), ("Reference axis", "constraint", "ref_axis_tool", ""), ("Reference point", "constraint", "ref_point_tool", ""), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", ""), ("Appearance", "appearance", "appearance_tool", "")],  # working tools
     "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Sketch on plane", "sketch", "sketch_on_plane", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
                ("Arc", "arc", "tool_arc", ""), ("3-point arc", "arc", "tool_arc3", ""), ("Spline", "spline", "tool_spline", ""),  # arcs and fit-point spline
@@ -62,9 +65,9 @@ RIBBON = {  # command tabs in the familiar order
                 ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
     "Sheet metal": [("Base flange", "extrude", "sm_base_flange", ""), ("Edge flange", "plane", "sm_edge_flange", ""), ("Hem", "fillet", "sm_hem", ""), ("Jog", "chamfer", None, "Two opposite bends that offset a flange"), ("Sketched bend", "sketch", None, "Bend along a sketched line"), ("Flatten", "plane", "sm_flatten", "Flat pattern and DXF"), ("Corner relief", "cut", "sm_corner_relief", "")],  # sheet metal
     "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
-    "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
-    "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
-    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
+    "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", "feat_thicken", "")],  # surfaces
+    "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", "feat_scale", "")],  # molds
+    "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", "feat_split", ""), ("Combine", "mate", "feat_combine", "")],  # direct edits
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
@@ -77,7 +80,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(MoreFeaturesMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -602,8 +605,8 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
 
     # ---- feature-based part (OpenCASCADE) ------------------------------------------------
     FEATURE_NAMES = {"extrude": "Extrude", "cut": "Cut", "revolve": "Revolve", "revolved_cut": "Revolved cut", "hole": "Hole", "fillet": "Fillet", "chamfer": "Chamfer",  # tree names
-                     "linear_pattern": "Linear pattern", "circular_pattern": "Circular pattern", "mirror": "Mirror", "shell": "Shell", "loft": "Loft", "sweep": "Sweep", "rib": "Rib", "draft": "Draft"}  # more names
-    ADDERS = ("extrude", "revolve", "hole", "loft", "sweep", "rib")  # feature kinds a pattern or mirror can repeat
+                     "linear_pattern": "Linear pattern", "circular_pattern": "Circular pattern", "mirror": "Mirror", "shell": "Shell", "loft": "Loft", "sweep": "Sweep", "rib": "Rib", "draft": "Draft", **fui.MORE_NAMES}  # more names
+    ADDERS = ("extrude", "revolve", "hole", "hole_wizard", "loft", "sweep", "rib")  # feature kinds a pattern or mirror can repeat
 
     def _part_file(self):  # where the feature history is saved
         return self.ctx.project.path("cad/part.json")  # path
@@ -624,7 +627,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         return f"{base} {n}"  # free name
 
     def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts())  # form
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts(), extra=self._feature_extra())  # form
         return dlg.values() if dlg.exec() else None  # values or cancel
 
     def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
@@ -637,7 +640,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         if fui.SPECS[tool][2][1:2] and fui.SPECS[tool][2][1].choices == ("@sketch",) and len(self.sketches) < 2:  # loft and sweep need two sketches
             self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: draw two sketches first (for example the profile and the path).", "cad")  # explain
             return False  # stop
-        if tool in ("fillet", "chamfer", "hole", "shell", "draft") and not self.features:  # needs a body
+        if (tool in ("fillet", "chamfer", "hole", "shell", "draft") or tool in fui.NEEDS_BODY) and not self.features:  # needs a body
             self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: build a body first (sketch, then Extrude).", "cad")  # explain
             return False  # stop
         if tool in ("linear_pattern", "circular_pattern", "mirror") and not any(f.kind in self.ADDERS for f in self.features):  # nothing to repeat
@@ -735,6 +738,8 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         return cfgs.apply(base, self.active_config())  # as seen by the active configuration
 
     def _freeze_sketches(self, params: dict) -> bool:  # replace sketch names in a dialog result by copies of the sketches (keeping the names); False if one is missing
+        if not self._freeze_refs(params):  # reference axes and points become numbers; '(none)' sketch choices are dropped
+            return False  # one is missing
         for key in ("sketch", "sketch_b"):  # profile, and path or second profile
             if key not in params:  # not used by this tool
                 continue  # next
@@ -759,7 +764,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts(), extra=self._feature_extra())  # form with stored values
         return dlg.exec() and self.update_feature(index, dlg.values())  # apply
 
     def update_feature(self, index: int, values: dict) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build
@@ -867,6 +872,8 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
 
     @staticmethod
     def _feature_label(f) -> str:  # tree row text with the key size
+        if f.kind in fui.MORE_NAMES:  # wave-2 features (their parameters have other types, so they are labelled apart)
+            return f"{f.name} ({MoreFeaturesMixin._more_label(f)})" + (" [suppressed]" if f.suppressed else "")  # row
         p = f.p  # parameters
         extra = {"extrude": f"{p.get('depth', 0):g} mm", "revolve": f"{p.get('angle', 360):g}°", "hole": f"Ø{p.get('d', 0):g}", "fillet": f"R{p.get('size', 0):g}",  # sizes
                  "chamfer": f"{p.get('size', 0):g} mm", "linear_pattern": f"{p.get('count', 0)} x {p.get('source', '')}", "circular_pattern": f"{p.get('count', 0)} x {p.get('source', '')}",  # patterns

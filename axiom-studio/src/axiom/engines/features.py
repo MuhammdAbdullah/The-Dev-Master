@@ -41,7 +41,10 @@ def bbox(shape) -> tuple[float, float, float, float, float, float]:  # xmin, ymi
     from OCP.Bnd import Bnd_Box  # box
     from OCP.BRepBndLib import BRepBndLib  # bounding box of a shape
     box = Bnd_Box()  # container
-    _s(BRepBndLib, "Add")(shape, box)  # fill it
+    try:  # the tight box: the plain one is loose around curved and helical surfaces (it uses their control points), which broke 'top face' tests after a thread
+        _s(BRepBndLib, "AddOptimal")(shape, box, False, False)  # exact for planes, cylinders, B-splines
+    except Exception:  # noqa: BLE001  older wheels
+        _s(BRepBndLib, "Add")(shape, box)  # loose box
     lo, hi = box.CornerMin(), box.CornerMax()  # corners (Bnd_Box.Get() cannot be converted to Python in OCP 8)
     return (lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z())  # six numbers
 
@@ -301,14 +304,18 @@ def _tool_sweep(p: dict):  # solid made by moving the profile along a plan-view 
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
     z0 = float(p.get("z0", 0.0))  # path height
     pts = _open_chain(Sketch.from_dict(p["sketch_b"]))  # path points
+    plane = Sketch.from_dict(p["sketch_b"]).placement()  # the path sketch's plane (Top = plan view, as before)
+    wp = [plane.to_world(x, y, z0) for x, y in pts]  # path points in the world
     mp = BRepBuilderAPI_MakePolygon()  # path wire
-    for x, y in pts:  # each point
-        mp.Add(gp_Pnt(x, y, z0))  # add
-    (x0, y0), (x1, y1) = pts[0], pts[1]  # first segment
-    length = math.hypot(x1 - x0, y1 - y0)  # its length
-    tx, ty = (x1 - x0) / length, (y1 - y0) / length  # direction along the path
+    for q in wp:  # each point
+        mp.Add(gp_Pnt(*q))  # add
+    t = (wp[1][0] - wp[0][0], wp[1][1] - wp[0][1], wp[1][2] - wp[0][2])  # first segment
+    ln = math.sqrt(t[0] ** 2 + t[1] ** 2 + t[2] ** 2)  # its length
+    t = (t[0] / ln, t[1] / ln, t[2] / ln)  # direction along the path
+    up = plane.normal  # profile 'up' is the plane normal
+    left = (up[1] * t[2] - up[2] * t[1], up[2] * t[0] - up[0] * t[2], up[0] * t[1] - up[1] * t[0])  # up x tangent: sideways
     place = gp_Trsf()  # profile plane -> world
-    place.SetTransformation(gp_Ax3(gp_Pnt(x0, y0, z0), gp_Dir(tx, ty, 0), gp_Dir(-ty, tx, 0)))  # world -> profile system
+    place.SetTransformation(gp_Ax3(gp_Pnt(*wp[0]), gp_Dir(*t), gp_Dir(*left)))  # world -> profile system
     place = place.Inverted()  # profile system -> world: u along the left normal, v up, normal along the path
     solids = []  # one per profile outline
     for face in sketch_faces(_sketch_of(p), 0.0):  # each outline
@@ -349,7 +356,7 @@ def _tool_rib(p: dict):  # thin wall standing on each line of the sketch
     return _union(walls)  # one tool
 
 
-def _tool_hole(p: dict, top_z: float):  # drill, counterbore or countersink cutter at (x, y) from the top face down
+def _tool_hole(p: dict, top_z: float, over: float = 1.0):  # drill, counterbore or countersink cutter at (x, y) from the top face down
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder  # primitives
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # geometry
     x, y, d = float(p["x"]), float(p["y"]), float(p["d"])  # position and diameter
@@ -358,7 +365,7 @@ def _tool_hole(p: dict, top_z: float):  # drill, counterbore or countersink cutt
         raise FeatureError("Hole diameter must be greater than zero")  # clear error
     z_bot = top_z - (depth if depth else 1e4)  # bottom of the drill
     up = gp_Dir(0, 0, 1)  # drill direction
-    tool = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, z_bot), up), d / 2, top_z - z_bot + 1).Shape()  # drill, sticking out of the top
+    tool = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, z_bot), up), d / 2, top_z - z_bot + over).Shape()  # drill, sticking out of the top by 'over'
     kind = p.get("type", "plain")  # style
     if kind == "counterbore":  # flat-bottomed recess
         cd, cdepth = float(p["cbore_d"]), float(p["cbore_depth"])  # size
@@ -455,9 +462,11 @@ def _face_at(shape, which: str):  # the planar face that is highest ('top') or l
 def build(features: list[Feature]):  # rebuild the part from its history; returns the final shape
     shape = None  # body so far
     tools: dict[str, tuple[str, object]] = {}  # name -> (mode, tool solid) for patterns and mirror
+    done: list[Feature] = []  # features applied so far (the shell may need to replay them)
     for ft in features:  # in order
         if ft.suppressed:  # skipped
             continue  # next
+        tools["\0hist"] = ("hist", list(done))  # history before this feature
         try:  # wrap errors with the feature name
             shape = _apply(ft, shape, tools)  # one step
         except FeatureError as exc:  # our own clear error
@@ -466,6 +475,7 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
             raise FeatureError(f"{ft.name}: the CAD kernel could not build this feature ({type(exc).__name__}: {exc})") from exc  # name it
         if shape is None or shape.IsNull():  # kernel returned nothing
             raise FeatureError(f"{ft.name}: the result is empty")  # clear error
+        done.append(ft)  # applied
     if shape is None:  # no features
         raise FeatureError("The part has no features yet")  # clear error
     return shape  # final
@@ -474,8 +484,13 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
 def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     p, kind = ft.p, ft.kind  # shorthand
     if kind in ("extrude", "revolve", "loft", "sweep", "rib"):  # add or remove material from sketches
-        tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid, in sketch coordinates
-        tool = _place(tool, _sketch_of(p))  # on the sketch's plane
+        if kind == "revolve" and p.get("ref_axis"):  # about a reference axis: the tool comes out in world coordinates
+            from .features_more import revolve_about_axis  # new tool
+            tool = revolve_about_axis(p)  # revolved profile
+        else:  # in sketch coordinates, then moved onto the sketch's plane
+            tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid, in sketch coordinates
+            if not (kind == "sweep" and not Sketch.from_dict(p["sketch_b"]).placement().is_top()):  # a sweep along a path on another plane is already in the world
+                tool = _place(tool, _sketch_of(p))  # on the sketch's plane
         mode = p.get("mode", "add")  # add or cut
         if shape is None:  # first feature must add
             if mode != "add":  # nothing to cut from
@@ -487,10 +502,16 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     if shape is None:  # everything else needs a body
         raise FeatureError("Add a base feature (extrude or revolve) first")  # clear error
     if kind == "hole":  # drilled hole
-        top = bbox(shape)[5]  # top of the part
-        tool = _tool_hole_on_face(p, shape) if p.get("face") == "picked" else _tool_hole(p, float(p.get("top_z", top)))  # cutter
+        from .features_more import hole_tool  # plane-aware placement
+        tool = hole_tool(p, shape)  # cutter: from the top, a picked face or a sketch plane
         tools[ft.name] = ("cut", tool)  # remember
         return _cut(shape, tool)  # drill
+    if kind in ("hole_wizard", "thread", "scale", "move_body", "split", "combine", "dome", "thicken", "wrap"):  # newer tools live in features_more
+        from .features_more import apply as apply_more  # dispatcher
+        return apply_more(ft, shape, tools)  # result
+    if kind in ("fillet", "chamfer") and p.get("variant"):  # variable, face, full round, two-distance, distance-angle
+        from . import features_more as fm  # variants
+        return fm.fillet_variant(shape, p) if kind == "fillet" else fm.chamfer_variant(shape, p)  # result
     if kind in ("fillet", "chamfer"):  # round or bevel edges
         from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet  # builders
         size = float(p["size"])  # radius or distance
@@ -548,25 +569,9 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         if not draft.IsDone():  # failed
             raise FeatureError(f"draft of {angle:g} degrees does not fit this part (angle too large, or walls that meet curved faces)")  # clear error
         return draft.Shape()  # result
-    if kind == "shell":  # hollow out, open at the top or bottom face
-        from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid  # hollowing
-        t = float(p["thickness"])  # wall thickness
-        if t <= 0:  # nonsense
-            raise FeatureError("Wall thickness must be greater than zero")  # clear error
-        if p.get("open") == "picked":  # faces clicked in the 3D view
-            from .picking import Topology  # numbering
-            topo = Topology(shape)  # explore
-            opened = [topo.face_shapes[i] for i in picked_indices(shape, p.get("picked"), "face")]  # picked faces
-        else:  # highest or lowest flat face
-            opened = [_face_at(shape, p.get("open", "top"))]  # the face
-        faces = _shape_list(opened)  # faces to open
-        maker = BRepOffsetAPI_MakeThickSolid()  # builder
-        maker.MakeThickSolidByJoin(shape, faces, -t, 1e-3)  # walls grow inward
-        maker.Build()  # run
-        if not maker.IsDone():  # failed
-            blind = any(mode == "cut" for mode, _tool in tools.values())  # something was already cut: pockets and blind holes are what the kernel cannot hollow out
-            raise FeatureError(f"shell of {t:g} mm does not fit (walls too thick for the geometry?)" + (". If the part already has pockets or blind holes, put the Shell before them: the CAD kernel cannot hollow out a part with those." if blind else ""))  # clear error
-        return maker.Shape()  # result
+    if kind == "shell":  # hollow out, open at the top or bottom face (or picked faces); with pockets or blind holes see features_more.shell_apply
+        from .features_more import shell_apply  # shell with fallback
+        return shell_apply(ft, shape, tools)  # result
     raise FeatureError(f"Unknown feature kind '{kind}'")  # clear error
 
 
