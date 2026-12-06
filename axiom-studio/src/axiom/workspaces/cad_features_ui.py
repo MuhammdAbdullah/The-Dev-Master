@@ -6,6 +6,7 @@ from dataclasses import dataclass  # records
 
 from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
 
+from .cad_units_ui import MmSpinBox  # length box in the active unit system
 from ..engines.assembly import MATE_KINDS  # assembly mate names
 from ..engines.fasteners import KINDS as FASTENER_KINDS, SIZES as FASTENER_SIZES  # fastener library choices
 from ..engines.features import EDGE_RULES  # fillet and chamfer edge rules
@@ -153,7 +154,7 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
                 w.setRange(int(f.low), int(f.high))  # limits
                 w.setValue(int(f.default))  # start
             else:  # number with unit
-                w = QDoubleSpinBox()  # number
+                w = MmSpinBox() if f.kind == "mm" else QDoubleSpinBox()  # lengths follow the unit system (MMGS, IPS, CGS); angles stay in degrees
                 w.setDecimals(3)  # precision
                 w.setRange(f.low, f.high)  # limits
                 w.setSuffix(" mm" if f.kind == "mm" else "°")  # unit

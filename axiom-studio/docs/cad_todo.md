@@ -34,6 +34,12 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Rollback bar**: Right-click a feature: Roll back to here, Roll forward. Later features are greyed and not built. No draggable bar; new features can only be added at the end.
 - [~] **Rebuild errors list**: Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.
 - [~] **Version history with compare**: The part is snapshotted into the project history folder on every change; Evaluate > Version history lists them and shows a text diff of the feature lists (added, removed, changed numbers, suppressed, order). No graphical compare and no restore button yet.
+- [~] **Undo and redo of CAD edits**: Ctrl+Z / Ctrl+Y through the project Command system: features (add, edit, suppress, delete, rollback), sketch edits, components, mates, reference geometry, configurations, units, templates. Each step restores a snapshot and rebuilds the solid, so redo gives the same volume. Not undoable: sheet metal parts, colours, hidden bodies.
+- [~] **Scripting API and macro console**: Python API (axiom.cad_api.CadApi) that calls the same methods as the UI: sketches, features, edit, suppress, delete, assembly, mates, configurations, export, drawings. Macro recorder writes feature, sketch, assembly and settings edits as API calls; macros are saved in cad/macros/, run as one undo step and are rolled back if they fail. Macros are user code run in-process with the user rights and are NOT sandboxed (a warning is shown). Edits that use clicked faces or edges cannot be replayed exactly; appearance, sheet metal and view changes are not recorded.
+- [~] **Unit systems (MMGS, IPS, CGS)**: Status bar selector; dialogs, the sketch size box, extrude depth and the mass line convert (inch = 25.4 mm, lb = 453.59237 g). The model is always stored in mm. Not converted: the RB-1 chassis parameter panel, labels on the sketch canvas and exported drawings.
+- [~] **Part, assembly and drawing templates**: New from template sets units, material, sheet format and part properties (8 built-in, plus your own saved in cad/templates/). Templates carry no features, sketches or title block artwork.
+- [~] **In-app help, F1, What's this and tour**: Searchable help panel with 26 markdown topics (docs/help/cad/), F1 over a ribbon button, a one-click What's this mode and a 9-step tour. The limits shown in each topic are read live from this Roadmap. No screenshots or videos; tools without a page show an honest fallback.
+- [~] **Ribbon and shortcut customisation, quick-access toolbar**: Tools > Customize: hide ribbon tools, pick tools for the quick-access bar (with Undo, Redo, Save), bind keys to any CAD command through the central shortcut registry (clashes refused). Saved per project. No drag-and-drop ribbon layout, no new tabs, no user-defined buttons; hidden tools stay reachable from command search.
 
 ## View
 
@@ -72,12 +78,13 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Measure distances and angles**: Smallest distance between two components, with the closest points; or pick two faces or edges in the 3D view for the smallest distance, the distance between the click points and the angle (two flat faces: between outward normals and interior angle; two straight edges: acute angle). No vertex snapping, radius or diameter readout, or persistent measurement annotations yet.
 - [~] **Interference detection**: Same check as in Assembly: overlap volume per pair, reported in the Problems tab.
 - [ ] **Curvature display**: 
+- [~] **Design checks (wall, hole, fillet, hole-to-edge, drawing)**: Editable rules in cad/rules.json: minimum wall thickness (rays from flat faces), hole diameter, fillet radius, hole-to-edge distance, drawing dimensions on, required title block fields. Findings go to the Problems tab. Curved walls, tapers, threads and variable fillets are not judged; an engineering aid, not a manufacturing sign-off.
 
 ## Side panels
 
 - [x] **Roadmap**: This list.
 - [x] **File explorer (project CAD files)**: Lists the project's cad folder.
-- [~] **Design library**: The fastener library only. Saved personal parts and templates are planned.
+- [~] **Design library**: The fastener library only. Saved personal parts are planned (document templates exist, see Interface).
 - [~] **Appearances**: A colour for the chassis, the feature part and each component: material presets or any colour, saved with the project, listed in the Display tab. Colour only: no textures, shine, transparency or decals; not per face.
 - [x] **Custom properties**: Name/value pairs (Part number, Vendor, Description, Cost and your own) for the part, chassis and each component, saved in cad/properties.json. They appear in the Documents BOM (Mechanical lines) and the part number is used on the CAD part drawing. Text only: no cost roll-up, no property-driven drawing notes.
 - [ ] **Simulation advisor**: 
@@ -102,4 +109,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 43 partly, 7 planned.
+Totals: 17 work, 50 partly, 7 planned.

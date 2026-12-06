@@ -289,6 +289,15 @@ m("show_component", "Show component under the pointer", "Shift+Tab", "Assembly")
 m("mouse_rotate", "Rotate", "Middle-drag", "Mouse", "mouse", builtin=True)  # MMB
 m("mouse_pan", "Pan", "Ctrl+middle-drag", "Mouse", "mouse")  # Ctrl+MMB
 m("mouse_zoom", "Zoom about the pointer", "Wheel", "Mouse", "mouse", builtin=True)  # wheel
+m("help", "Help for the tool under the pointer", "F1", "Help", method="context_help", origin="axiom", note="the key list overlay stays on Ctrl+/")  # F1 opens the CAD help page of the ribbon button
+m("whats_this", "What's this? (click a tool to read about it)", "Shift+F1", "Help", method="toggle_whats_this", origin="axiom")  # help mode
+m("help_topics", "Help topics and search", "", "Help", method="show_help", origin="axiom")  # help panel
+m("tour", "Getting-started tour", "", "Help", method="start_tour", origin="axiom")  # tour
+m("macro_console", "Macro console", "", "Macros", method="show_macros", origin="axiom")  # macro panel
+m("macro_record", "Record or stop recording a macro", "", "Macros", method="toggle_recording", origin="axiom")  # recorder
+m("design_checks", "Run design checks", "", "Checks", method="show_checks", origin="axiom")  # rules
+m("customize", "Customize ribbon, quick access and keys", "", "Interface", method="customize_tool", origin="axiom")  # dialog
+m("new_template", "New from template", "", "Model", method="new_from_template_tool", origin="axiom")  # templates
 
 # ---------------------------------------------------------------- Analysis: simulation study keys (Axiom)
 a = _set("analysis")  # analysis helper

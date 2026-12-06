@@ -30,6 +30,9 @@ from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
 from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
 from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
+from .cad_undo import UndoMixin  # undo and redo of CAD edits through the project Command system
+from .cad_platform import PlatformMixin  # units, templates, macros, help, design checks, ribbon and shortcut customisation
+from .cad_units_ui import MmSpinBox  # length box that follows the unit system
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -65,11 +68,14 @@ RIBBON = {  # command tabs in the familiar order
     "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
     "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
     "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
+    "Tools": [("New from template", "component", "new_from_template_tool", ""), ("Save as template", "library", "save_template_tool", ""), ("Units", "dimension", "units_tool", ""),  # documents and units
+              ("Macro console", "params", "show_macros", ""), ("Record macro", "rebuild", "toggle_recording", ""),  # scripting
+              ("Design checks", "check", "show_checks", ""), ("Help", "annotation", "show_help", ""), ("What's this", "annotation", "toggle_whats_this", ""), ("Tour", "annotation", "start_tour", ""), ("Customize", "params", "customize_tool", "")],  # checks, help, customising
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
 # Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
-RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4), "Tools": (3, 5, 9)}  # tab -> indexes
 
 RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
                 " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed
@@ -77,10 +83,11 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(PlatformMixin, UndoMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
+        self._platform_early()  # units, undo wrappers, macro API (before any widget or signal is made)
         self.params = self._load_params()  # chassis parameters
         self.result: cad.CadResult | None = None  # last build
         self.board_offset_z = 0.0  # where the PCB sits
@@ -135,6 +142,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             self._after_part_change('Loaded')  # draw it
         elif self.sm_shape is not None:  # saved sheet metal part only
             self._redraw()  # draw it
+        self._platform_ready()  # undo baseline, quick-access toolbar, tools panel, shortcuts
 
     # ---- layout pieces -------------------------------------------------------------------
     def _build_ribbon(self) -> QWidget:  # command ribbon: big buttons, tabs underneath
@@ -308,7 +316,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.sel_label.setWordWrap(True)  # wrap
         col.addWidget(self.sel_label)  # add
         form = QFormLayout()  # sizes
-        self.dim_value = QDoubleSpinBox()  # smart dimension value
+        self.dim_value = MmSpinBox()  # smart dimension value (follows the unit system)
         self.dim_value.setRange(0.01, 10000)  # mm
         self.dim_value.setDecimals(2)  # precision
         self.dim_value.setSuffix(" mm")  # unit
@@ -320,7 +328,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         apply = QPushButton("Apply dimension")  # drive the size
         apply.clicked.connect(self.apply_dimension)  # wire
         col.addWidget(apply)  # add
-        self.depth = QDoubleSpinBox()  # extrude depth
+        self.depth = MmSpinBox()  # extrude depth (follows the unit system)
         self.depth.setRange(0.1, 2000)  # mm
         self.depth.setValue(10.0)  # default
         self.depth.setSuffix(" mm")  # unit
@@ -407,7 +415,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.status = QLabel(f"Engine: {cad.backend_name() or 'none found'}")  # engine line (kept for older callers)
         self.editing = QLabel("Editing part: Chassis (RB-1)")  # what is being edited
         self.pick_status = QLabel("")  # what is picked or hovered in the 3D view (area, length, type, measurements)
-        units = QLabel("MMGS (mm, g, s)")  # unit system
+        units = self._units_widget()  # unit system selector (MMGS, IPS, CGS)
         for w in (self.status, self.editing, self.pick_status):  # left side
             status.addWidget(w)  # add
             status.addSpacing(24)  # gap
@@ -818,7 +826,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         text = "No features yet."  # label
         if self.part_shape is not None:  # a body exists
             m = ftr.mass_props(self.part_shape, self._part_density())  # volume, mass, inertia
-            text = f"Part (features): volume {m.volume_mm3 / 1000:.2f} cm³, mass {m.mass_kg * 1000:.1f} g ({self.material.currentText()}), CoM {m.com_mm[0]:.1f}, {m.com_mm[1]:.1f}, {m.com_mm[2]:.1f} mm. {ftr.LIMITS}"  # numbers with limits
+            text = self._part_text(m)  # numbers with limits, in the active unit system
             out = self.ctx.project.path("cad")  # folder
             out.mkdir(parents=True, exist_ok=True)  # make it
             cad.occt_write_step(self.part_shape, out / "part.step")  # STEP for other tools
