@@ -43,7 +43,7 @@ def test_weldment_workflow_cut_list_bom_and_reload(page):
     rows = wdm.cut_list(page.weldment, page.wd_built)
     shs = [r for r in rows if r.profile.startswith("SHS")]
     assert sorted((r.length, r.quantity) for r in shs) == [(440.0, 2), (640.0, 2)]  # centre-line 400 / 600 plus 40 mm for the long points
-    assert shs[0].mass_each == pytest.approx(444 * (600 if shs[0].length > 600 else 400) * 7850e-9, rel=1e-6)
+    assert shs[0].mass_each == pytest.approx(wdm.profile_area('SHS 40x40x3') * (600 if shs[0].length > 600 else 400) * 7850e-9, rel=1e-6)
     csv = page.ctx.project.path("cad/cut_list.csv").read_text()
     assert "SHS 40x40x3" in csv and "Fillet welds (1)" in csv
     assert page.wd_cut_list()
@@ -56,7 +56,9 @@ def test_weldment_workflow_cut_list_bom_and_reload(page):
     assert any(t.startswith("Weldment (5 members") for t in texts)
     from axiom.engines import drawing_bom
     bom = wdm.bom_rows_from_file(page.ctx.project.path("cad/weldment.json"), 3)
-    assert bom and bom[0].item == 3 and sum(r.quantity for r in bom) == 5 and isinstance(bom[0], drawing_bom.BomRow)
+    parts = [r for r in bom if not r.designation.startswith('Fillet welds')]
+    assert bom and bom[0].item == 3 and sum(r.quantity for r in parts) == 5 and isinstance(bom[0], drawing_bom.BomRow)
+    assert len(bom) == len(parts) + 1 and 'weld metal' in bom[-1].designation  # the weld line with its length and metal mass
 
 
 def test_trim_extend_and_gusset_through_the_page(page):
@@ -139,3 +141,16 @@ def test_combine_with_sheet_metal_body(page):
     assert ftr.volume(page.combined_shape) == pytest.approx(12000 + 9000 - 6000, rel=1e-9)
     assert page.ctx.project.path("cad/combined.step").exists()
     assert not page.combine_bodies("union", "nothing")
+
+
+def test_weld_bead_is_drawn_and_listed_through_the_page(page):
+    assert page.add_wd_members("SHS 40x40x3", None, [(-500, 0, 0), (500, 0, 0)])
+    assert page.add_wd_members("SHS 20x20x2", None, [(0, 0, 0), (0, 400, 0)])
+    before = ftr.volume(page.wd_built.shape)
+    assert page.add_wd_weld("Member2", "Member1", 4.0, None, False, "top")
+    bw = page.wd_built.welds[0]
+    assert bw.shape is not None and bw.volume == pytest.approx(0.5 * 16 * 12, rel=1e-9) and bw.length == pytest.approx(12.0)
+    assert ftr.volume(page.wd_built.shape) == pytest.approx(before + 96.0, rel=1e-6)  # the bead is in the viewport body
+    csv = page.ctx.project.path("cad/cut_list.csv").read_text()
+    assert "Fillet welds (1)" in csv and "drawn" in csv
+    assert "96 mm3" in page.wd_summary()

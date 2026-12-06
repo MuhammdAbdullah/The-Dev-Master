@@ -64,11 +64,11 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
         rows = rows if rows is not None else wdm.cut_list(self.weldment, self.wd_built)  # cut list
         mass = sum(r.total_mass for r in rows)  # kg
         stock = sum(r.total_length for r in rows)  # mm
-        weld = wdm.weld_summary(self.weldment.welds)  # welds
+        weld = wdm.weld_summary(self.weldment.welds, self.wd_built.welds if self.wd_built else None)  # welds (measured on the drawn beads where there are any)
         text = f"{len(self.weldment.members)} members in {len(rows)} cut lengths, {stock / 1000:.3f} m of stock, about {mass:.2f} kg"  # numbers
         if weld["count"]:  # welds
-            text += f"; {weld['count']} fillet welds, {weld['length']:.0f} mm, {weld['mass'] * 1000:.1f} g of weld metal"  # more
-        return text + ". Profiles have sharp corners (1 to 4 % light), so check mass against your supplier's table."  # honest
+            text += f"; {weld['count']} fillet welds, {weld['length']:.0f} mm, {weld['volume']:.0f} mm3 = {weld['mass'] * 1000:.1f} g of weld metal ({weld['drawn']} drawn as solids)"  # more
+        return text + ". Profiles use catalogue corner radii (areas within 0.5 % of the printed tables); check mass against your supplier's table."  # honest
 
     def _wd_need(self, name: str) -> bool:  # most tools need members first
         if self.weldment is None or not self.weldment.members:  # none
@@ -172,11 +172,11 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
         if not self._wd_need("Fillet bead"):  # members first
             return False  # stop
         names = self._wd_members()  # names
-        values = self._ask_form("Fillet bead (weld annotation)", [("a", "First member", "choice", names[0], names), ("b", "Second member", "choice", names[-1], names), ("size", "Leg size", "mm", 4.0, ()), ("length", "Length (0 = all round the first member)", "mm", 0.0, ()), ("both", "Both sides", "bool", False, ())],
-                                "Weld metal is counted as 0.5 x size x size x length; no weld strength is calculated.")  # dialog
-        return bool(values) and self.add_wd_weld(values["a"], values["b"], values["size"], values["length"] or None, values["both"])  # add
+        values = self._ask_form("Fillet bead (weld annotation)", [("a", "First member", "choice", names[0], names), ("b", "Second member", "choice", names[-1], names), ("side", "Draw the bead on", "choice", "all", wdm.SIDES), ("size", "Leg size", "mm", 4.0, ()), ("length", "Length (0 = the whole side, or all round)", "mm", 0.0, ()), ("both", "Both sides (second pass counted, not drawn)", "bool", False, ())],
+                                "The bead is drawn as a solid where the end of one member meets the face of the other (tee and butt joints with a flat contact face); metal volume is measured on the solid. Mitres and round-tube saddles stay annotations (0.5 x size x size x length). No weld strength is calculated.")  # dialog
+        return bool(values) and self.add_wd_weld(values["a"], values["b"], values["size"], values["length"] or None, values["both"], values["side"])  # add
 
-    def add_wd_weld(self, a: str, b: str, size: float, length: float | None = None, both_sides: bool = False) -> bool:  # fillet weld annotation
+    def add_wd_weld(self, a: str, b: str, size: float, length: float | None = None, both_sides: bool = False, side: str = "all") -> bool:  # fillet weld: a solid bead where the joint allows it, otherwise an annotation
         if not self._wd_need("Fillet bead"):  # members first
             return False  # stop
         new = self._wd_copy()  # copy
@@ -188,8 +188,12 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
                 length = wdm._loop_perimeter(wdm.profile_loops(ma.profile)[0])  # outline of the first member
         except ftr.FeatureError as exc:  # refused
             return self._wd_fail("Fillet bead", exc)  # message
-        new.welds.append(wdm.Weld(a, b, float(size), float(length), bool(both_sides)))  # add
-        return self._wd_commit(new, f"fillet weld {size:g} mm x {length:.0f} mm between {a} and {b}")  # build
+        new.welds.append(wdm.Weld(a, b, float(size), float(length), bool(both_sides), side))  # add
+        if not self._wd_commit(new, f"fillet weld {size:g} mm between {a} and {b}"):  # build, draw
+            return False  # refused
+        bw = self.wd_built.welds[-1]  # the new weld
+        self.ctx.log(f"Weld {a}/{b}: {bw.length:.1f} mm of bead, {bw.volume:.0f} mm3 = {bw.mass * 1000:.2f} g of weld metal; {bw.note or 'annotation'}.")  # numbers
+        return True  # done
 
     def wd_cut_list(self) -> bool:  # ribbon Weldments > Cut list: write the CSV and print the table
         if not self._wd_need("Cut list"):  # members first
@@ -235,4 +239,4 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
         for g in wm.gussets:  # gussets
             QTreeWidgetItem(top, [f"Gusset {g.leg_a:g} x {g.leg_b:g} x {g.thickness:g} mm ({g.member_a}, {g.member_b})"])  # row
         for w in wm.welds:  # welds
-            QTreeWidgetItem(top, [f"Fillet weld {w.size:g} mm x {w.length:.0f} mm ({w.member_a}, {w.member_b})"])  # row
+            QTreeWidgetItem(top, [f"Fillet weld {w.size:g} mm, {w.side} ({w.member_a}, {w.member_b})"])  # row
