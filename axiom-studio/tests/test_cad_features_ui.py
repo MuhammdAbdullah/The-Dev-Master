@@ -249,3 +249,97 @@ def test_section_dialog_starts_in_the_middle(page, qtbot):  # sensible defaults
     assert dlg.values() == ("y", 0.0, "below")  # centre of the y range
     dlg.axis.setCurrentText("z")  # change plane
     assert dlg.values()[1] == 5.0  # centre of the z range
+
+
+# ---- assembly -------------------------------------------------------------------------
+def two_plates(page, mate_gap=0.0):  # a plate part inserted twice, the second mated on top of the first
+    plate(page)  # 40 x 30 x 10
+    assert page.add_component("Part (features)")  # Part-1
+    assert page.add_component("Part (features)", x=0, y=0, z=0)  # Part-2, at first on top of Part-1
+    assert page.add_mate("rest_on", "Part-1", "Part-2", mate_gap)  # on top of it
+
+
+def test_assembly_ribbon_tools_work_and_the_rest_stay_planned(page):  # honest ribbon
+    for name in ("Insert component", "Mate", "Interference", "Measure"):  # built
+        assert page.tool_buttons[name].isEnabled(), name  # works
+    for name in ("Explode editor", "Fasteners", "Motion study"):  # not built
+        assert not page.tool_buttons[name].isEnabled() and "Planned" in page.tool_buttons[name].text(), name  # tagged
+
+
+def test_insert_mate_interference_and_clearance(page):  # the whole assembly flow with hand-calculated numbers
+    plate(page)  # 40 x 30 x 10
+    assert page.add_component("Part (features)")  # Part-1
+    assert page.add_component("Part (features)")  # Part-2 in the same place
+    hits = page.interference_tool()  # identical plates overlap completely
+    assert len(hits) == 1 and hits[0].volume_mm3 == pytest.approx(12000, rel=1e-6)  # whole plate
+    assert page.add_mate("rest_on", "Part-1", "Part-2", 0.0)  # Part-2 onto Part-1
+    assert page.assembly.find("Part-2").z == pytest.approx(10.0, abs=1e-5)  # one plate thickness up
+    assert page.interference_tool() == []  # touching only
+    assert page.measure_clearance("Part-1", "Part-2").distance_mm == pytest.approx(0.0, abs=1e-6)  # no gap
+    assert page.add_mate("rest_on", "Part-1", "Part-2", 2.0)  # second mate: 2 mm gap (solved after the first)
+    assert page.measure_clearance("Part-1", "Part-2").distance_mm == pytest.approx(2.0, abs=1e-6)  # gap
+    assert page.add_mate("rest_on", "Part-1", "Part-2", -3.0)  # sink it 3 mm
+    hits = page.interference_tool()  # check again
+    assert len(hits) == 1 and hits[0].volume_mm3 == pytest.approx(40 * 30 * 3, rel=1e-6)  # overlap volume
+    assert any("overlap" in m and "3600" in m for _l, m in page.reports)  # reported in Problems
+    assert len(page.view.bodies) == 2  # both components drawn
+
+
+def test_assembly_is_saved_listed_and_editable(page):  # files, tree and right-click actions
+    two_plates(page)  # two plates
+    from axiom.engines import assembly as asm  # engine
+    saved = asm.load_assembly(page.ctx.project.path("cad/assembly.json"))  # file
+    assert [c.name for c in saved.components] == ["Part-1", "Part-2"] and len(saved.mates) == 1  # saved
+    rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree rows
+    assert any(r.startswith("Assembly (2 components, 1 mates)") for r in rows)  # listed
+    assert page.move_component("Part-2", x=100.0)  # slide it sideways (the mate only controls z)
+    assert page.assembly.find("Part-2").x == pytest.approx(100.0)  # moved
+    assert page.interference_tool() == []  # still clear
+    assert page.remove_component("Part-1")  # take the first away
+    assert [c.name for c in page.assembly.components] == ["Part-2"] and page.assembly.mates == []  # its mate went too
+
+
+def test_assembly_follows_the_part(page):  # edit the part, the mated component moves with it
+    two_plates(page)  # Part-2 on top of Part-1
+    assert page.update_feature(0, {"sketch": "Sketch 1", "depth": 20.0, "z0": 0.0})  # twice as thick
+    assert page.assembly.find("Part-2").z == pytest.approx(20.0, abs=1e-5)  # still on top
+    assert page.interference_tool() == []  # still touching only
+
+
+def test_assembly_tools_explain_what_is_missing(page):  # friendly warnings, no dialog
+    drawn = page.sketches[:]  # keep the sketches for later
+    page.sketches.clear()  # nothing drawn
+    assert not page.insert_component()  # nothing to insert
+    assert not page.mate_tool()  # fewer than two
+    assert page.interference_tool() == [] and page.clearance_tool() is None  # fewer than two
+    assert not page.add_component("STEP file: nothing.step")  # unknown source
+    page.sketches.extend(drawn)  # draw them again
+    plate(page)  # a part now exists
+    assert not page.add_mate("rest_on", "Nope", "Nada", 0.0)  # unknown components
+    assert page.assembly.mates == []  # nothing kept
+    texts = " ".join(m for _l, m in page.reports)  # everything reported
+    assert "nothing to insert" in texts and "at least two" in texts and "not found" in texts  # explained
+
+
+def test_assembly_dialogs_have_sensible_defaults(page, qtbot):  # forms for insert, mate, measure
+    sources = ["Part (features)", "Chassis (RB-1)"]  # example choices
+    d = fui.FeatureDialog("component", [], [], page, None, {"@source": sources})  # insert
+    qtbot.addWidget(d)  # cleanup
+    assert d.values()["source"] == "Part (features)" and d.values()["z"] == 0.0 and set(d.values()) == {"source", "x", "y", "z", "rx", "ry", "rz"}  # fields
+    d = fui.FeatureDialog("mate", [], [], page, None, {"@component": ["A", "B"]})  # mate
+    qtbot.addWidget(d)  # cleanup
+    assert d.values() == {"kind": "rest_on", "a": "A", "b": "A", "gap": 0.0}  # defaults
+    d = fui.FeatureDialog("clearance", [], [], page, None, {"@component": ["A", "B"]})  # measure
+    qtbot.addWidget(d)  # cleanup
+    assert set(d.values()) == {"a", "b"}  # fields
+
+
+def test_ribbon_insert_asks_then_adds(page, monkeypatch):  # the real click path with the dialog replaced
+    plate(page)  # a part to insert
+    monkeypatch.setattr(page, "_ask_assembly", lambda tool, extra: {"source": "Part (features)", "x": 50.0, "y": 0.0, "z": 0.0, "rx": 0.0, "ry": 0.0, "rz": 90.0})  # user fills the form
+    page.tool_buttons["Insert component"].click()  # ribbon
+    c = page.assembly.find("Part-1")  # inserted
+    assert (c.x, c.rz) == (50.0, 90.0)  # as asked
+    monkeypatch.setattr(page, "_ask_assembly", lambda tool, extra: None)  # user cancels
+    page.tool_buttons["Insert component"].click()  # ribbon again
+    assert len(page.assembly.components) == 1  # nothing added

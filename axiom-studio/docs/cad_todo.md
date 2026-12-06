@@ -47,10 +47,10 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [~] **Place the PCB on the chassis**: Board outline on 8 mm standoffs; components not shown in 3D yet.
 - [x] **Check PCB mounting holes against the board**: Warns when the hole pitch does not fit the board.
-- [ ] **Insert components**: 
-- [ ] **Mates (coincident, concentric, distance, angle)**: FreeCAD Assembly solver.
+- [~] **Insert components**: Insert the feature part, the RB-1 chassis or any STEP file in the cad folder, with a position and rotation; saved in cad/assembly.json. Components cannot be edited in place yet.
+- [~] **Mates (coincident, concentric, distance, angle)**: Position mates with a gap: rest on, under, beside (x or y), centre, flush bottom; solved in order. No concentric or angle mates, no face picking, no solver for loops.
 - [~] **Exploded view**: Exploded drawing with an explode slider; no step-by-step explode editor yet.
-- [ ] **Interference and clearance check**: 
+- [~] **Interference and clearance check**: Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.
 - [ ] **Fasteners library (screws, nuts, standoffs)**: 
 - [ ] **Motion study timeline**: Robot motion runs in the Robotics workspace (Gazebo).
 
@@ -67,8 +67,8 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## Evaluate
 
 - [x] **Mass properties**: 
-- [ ] **Measure distances and angles**: Needs picking in the 3D view.
-- [ ] **Interference detection**: 
+- [~] **Measure distances and angles**: Smallest distance between two components, with the closest points. Angles and picking points or faces in the 3D view are planned.
+- [~] **Interference detection**: Same check as in Assembly: overlap volume per pair, reported in the Problems tab.
 - [ ] **Curvature display**: 
 
 ## Side panels
@@ -100,4 +100,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 13 work, 24 partly, 28 planned.
+Totals: 13 work, 29 partly, 23 planned.

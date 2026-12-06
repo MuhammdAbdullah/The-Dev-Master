@@ -17,6 +17,7 @@ from ..ui.cad_icons import make_icon  # Axiom's own ribbon icons
 from ..engines import sketch as sk  # Axiom sketches and extrude
 from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
 from . import cad_features_ui as fui  # feature dialogs
+from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -36,9 +37,9 @@ RIBBON = {  # command tabs in the familiar order
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
                ("Relations", "constraint", None, "Horizontal, vertical, coincident, equal, tangent"), ("Arc", "arc", None, ""), ("Spline", "spline", None, ""),  # planned drawing tools
                ("Trim", "trim", None, ""), ("Offset", "offset", None, ""), ("Mirror entities", "mirror", None, "")],  # planned editing tools
-    "Assembly": [("Insert component", "component", None, "Add more parts"), ("Mate", "mate", None, "Coincident, concentric, distance, angle"),  # planned
+    "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", None, "Screws, nuts, standoffs"), ("Motion study", "robot", None, "Timeline")],  # working
-    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", None, "Distances and angles"), ("Interference", "interference", None, "Clash check"), ("Curvature", "stress", None, "Curvature display"),  # inspect
+    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "clearance_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
                  ("Section view", "section", "section_view", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section view", "detail", None, "FreeCAD TechDraw"), ("Detail view", "detail", None, "FreeCAD TechDraw"),  # views
                 ("Smart dimension", "dimension", None, "Dimensions from the model"), ("GD&T", "annotation", None, "Geometric tolerances"), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_drawings", ""),  # annotation
@@ -52,7 +53,7 @@ RIBBON = {  # command tabs in the familiar order
 }  # end of ribbon
 
 
-class Workspace(WorkspaceWidget):  # Mechanical CAD
+class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -85,6 +86,9 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.canvas_layout.addWidget(self.view_stack, 1)  # fill
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
+        self._init_assembly()  # saved components and mates
+        self.interference_result: list = []  # last interference check
+        self.last_clearance = None  # last distance measurement
         self.part_shape = None  # result of the feature history
         self.rollback: int | None = None  # rollback bar: build only features up to this index (None = all)
         self.section: tuple[str, float, str] | None = None  # section view: (axis, position, side kept)
@@ -755,12 +759,16 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
             self.ctx.project.model.files["part_step"] = "cad/part.step"  # remember
             self.ctx.log(f"{what}: part rebuilt, {m.mass_kg * 1000:.1f} g.")  # console
         self.part_label.setText(text)  # show it
+        if self.assembly.components:  # the part may be a component
+            self._refresh_assembly(quiet=True)  # follow the change
         self._redraw()  # picture
         self._refresh_tree()  # tree
         self.ctx.project.dirty = True  # unsaved change
 
     def _redraw(self) -> None:  # draw the chassis (when built), the board, legacy extrudes and the feature part
         self.view.clear()  # new picture
+        if self._draw_assembly():  # an assembly replaces the single-part picture
+            return  # drawn
         if self.result is not None:  # chassis built
             self.view.add_body(cad.read_stl(self.result.stl), "#F5A524")  # chassis in the CAD hue
             self.place_board(quiet=True)  # keep the board on top
@@ -791,6 +799,9 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
 
     def _tree_menu(self, pos) -> None:  # right-click on a feature row: suppress, unsuppress, delete
         item = self.tree.itemAt(pos)  # row under the mouse
+        if item is not None and item.data(0, ROLE_COMPONENT):  # an assembly component
+            self._component_menu(item.data(0, ROLE_COMPONENT), self.tree.viewport().mapToGlobal(pos))  # its menu
+            return  # done
         index = item.data(0, Qt.UserRole) if item is not None else None  # feature number
         if index is None:  # not a feature
             return  # nothing
@@ -923,6 +934,7 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
             item = QTreeWidgetItem(root, [text])  # row
             for kid in kids:  # its sketch
                 QTreeWidgetItem(item, [kid])  # child row
+        self._add_assembly_rows(root)  # components and mates
         for text, kids, index in feat_rows:  # feature history rows (right-click: suppress, delete)
             item = QTreeWidgetItem(root, [text])  # row
             item.setData(0, Qt.UserRole, index)  # which feature
