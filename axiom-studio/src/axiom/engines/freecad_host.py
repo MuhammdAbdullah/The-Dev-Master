@@ -1,4 +1,4 @@
-"""Runs INSIDE FreeCADCmd (FreeCAD's own Python). Reads a job from AXIOM_JOB, builds geometry, writes result JSON. Not tested in the cloud (FreeCAD not installed there)."""  # module purpose
+"""Runs INSIDE FreeCADCmd (FreeCAD's own Python). Reads a job from AXIOM_JOB, builds geometry, writes result JSON. Tested with FreeCAD 1.1 / 26.3 from conda-forge."""  # module purpose
 
 import json  # job and result files
 import os  # environment
@@ -42,7 +42,9 @@ def chassis(job):  # parametric RB-1 chassis as a FreeCAD document
     body = doc.addObject("Part::Cut", "Chassis")  # plate minus cutters
     body.Base, body.Tool = plate, tools  # operands
     doc.recompute()  # build
-    shape = body.Shape  # final solid
+    shape = body.Shape  # result of the cut (FreeCAD 1.x returns a Compound here, which has no inertia matrix)
+    solids = shape.Solids  # the solid(s) inside it
+    shape = solids[0] if len(solids) == 1 else solids[0].fuse(solids[1:])  # one solid for mass and inertia (found in the first real FreeCAD run)
     out = job["out_dir"]  # output folder
     step, stl, fcstd = f"{out}/chassis.step", f"{out}/chassis.stl", f"{out}/chassis.FCStd"  # output files
     shape.exportStep(step)  # STEP

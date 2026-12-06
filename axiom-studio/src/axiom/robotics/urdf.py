@@ -96,7 +96,8 @@ LAUNCH = '''"""Launch RB-1 in Gazebo Harmonic with robot_state_publisher and a c
 import os  # paths
 from ament_index_python.packages import get_package_share_directory  # find this package
 from launch import LaunchDescription  # launch API
-from launch.actions import IncludeLaunchDescription  # include gz launch
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription  # launch argument and gz launch
+from launch.substitutions import LaunchConfiguration  # value of a launch argument
 from launch.launch_description_sources import PythonLaunchDescriptionSource  # python launch files
 from launch_ros.actions import Node  # ROS nodes
 
@@ -104,11 +105,12 @@ from launch_ros.actions import Node  # ROS nodes
 def generate_launch_description():  # entry point used by ros2 launch
     share = get_package_share_directory("{name}")  # this package
     urdf = open(os.path.join(share, "urdf", "{robot}.urdf")).read()  # robot description
-    gz = IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py")), launch_arguments={{"gz_args": "-r empty.sdf"}}.items())  # empty world
+    flags = DeclareLaunchArgument("gz_flags", default_value="-r", description="Gazebo flags; use '-r -s' for no window (headless, CI)")  # Gazebo options
+    gz = IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py")), launch_arguments={{"gz_args": [LaunchConfiguration("gz_flags"), " empty.sdf"]}}.items())  # empty world
     rsp = Node(package="robot_state_publisher", executable="robot_state_publisher", parameters=[{{"robot_description": urdf, "use_sim_time": True}}])  # publishes TF
     spawn = Node(package="ros_gz_sim", executable="create", arguments=["-topic", "robot_description", "-name", "{robot}", "-z", "0.05"])  # put the robot in the world
     bridge = Node(package="ros_gz_bridge", executable="parameter_bridge", arguments=["/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist", "/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry", "/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model", "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"])  # topics between ROS 2 and Gazebo
-    return LaunchDescription([gz, rsp, spawn, bridge])  # everything
+    return LaunchDescription([flags, gz, rsp, spawn, bridge])  # everything
 '''  # launch file
 
 

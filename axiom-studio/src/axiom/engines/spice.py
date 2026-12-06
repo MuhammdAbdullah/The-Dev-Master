@@ -724,7 +724,10 @@ def _run_cli(cmd: list[str], netlist: str, workdir: Path, engine: str, backend: 
         raise SimulationError(f"{engine} did not finish within {timeout:g} s.", str(exc.stdout or "")) from exc  # honest error
     log = (proc.stdout or "") + (proc.stderr or "")  # engine output
     if not raw.exists() or raw.stat().st_size == 0:  # no results written
-        raise SimulationError(f"{engine} produced no results (exit code {proc.returncode}). See the Console.", log)  # honest error
+        lines = [l.strip() for l in log.splitlines()]  # engine output lines
+        hit = next((i for i, l in enumerate(lines) if "error" in l.lower()), None)  # first line that mentions an error
+        reason = (" " + " ".join(x for x in lines[hit:hit + 2] if x)) if hit is not None else ""  # that line plus the next (Xyce puts the reason there)
+        raise SimulationError(f"{engine} produced no results (exit code {proc.returncode}).{reason} See the Console.", log)  # honest error
     if re.search(r"not a valid .* ignored!|Error on line", log, re.IGNORECASE):  # engine skipped a circuit line
         raise SimulationError(f"{engine} rejected a circuit line. See the Console for the line.", log)  # honest error
     plots = parse_raw(raw.read_bytes())  # read the raw file
@@ -741,6 +744,51 @@ def _cli_version(exe: str, flag: str, pattern: str, fallback: str) -> str:  # re
         return fallback  # plain name
     m = re.search(pattern, out)  # find the number
     return f"{fallback} {m.group(1)}" if m else fallback  # tidy text
+
+
+XYCE_LIMITS = "Xyce saves node voltages and source currents only; use ngspice for I() probes on other parts. "  # honest note shown with Xyce results
+
+
+def xyce_netlists(text: str) -> list[str]:  # Xyce runs one analysis per netlist and has no SW model: one translated netlist per analysis
+    net = Netlist(text)  # parse
+    body = []  # netlist lines without analyses
+    for line in net.lines:  # each line
+        m = re.match(r"\s*\.model\s+(\S+)\s+sw\s*\((.*)\)\s*$", line, re.IGNORECASE)  # ngspice voltage switch model
+        if m:  # translate to Xyce's VSWITCH
+            params = dict((k.lower(), v) for k, v in re.findall(r"(\w+)\s*=\s*([^\s,)]+)", m.group(2)))  # name=value pairs
+            vt = parse_value(params.get("vt", "0"))  # threshold
+            vh = abs(parse_value(params.get("vh", "0"))) or 0.01  # hysteresis; Xyce needs VON > VOFF, so a small band when none is given
+            line = f".model {m.group(1)} VSWITCH(RON={params.get('ron', '1')} ROFF={params.get('roff', '1e12')} VON={vt + vh:g} VOFF={vt - vh:g})"  # same switch in Xyce words
+        if line.strip().lower().startswith(_ANALYSIS_DIRECTIVES):  # analysis lines are added back one at a time
+            continue  # skip here
+        if line.strip().lower().startswith(".options savecurrents"):  # ngspice-only option
+            continue  # skip
+        body.append(line)  # keep
+    analyses = net.analyses()  # every analysis asked for
+    out = []  # one netlist per analysis
+    for a in analyses:  # each analysis
+        lines = list(body)  # copy
+        end = [i for i, l in enumerate(lines) if l.strip().lower() == ".end"]  # position of .end
+        lines.insert(end[0] if end else len(lines), a)  # this analysis only
+        out.append("\n".join(lines))  # one netlist
+    return out  # list
+
+
+def run_xyce(exe: str, text: str, workdir: Path, timeout: float) -> SimResult:  # every analysis in turn, results merged into one SimResult
+    version = _cli_version(exe, "-v", r"Xyce\s+(?:Release\s+)?(\d+\.\d+(?:\.\d+)?|DEVELOPMENT)", "Xyce")  # label such as "Xyce 7.10"
+    plots, logs, elapsed = [], [], 0.0  # merged results
+    for net in xyce_netlists(text):  # each analysis
+        kind = Netlist(net).analyses()[0].split()[0].lower().lstrip(".")  # op, dc, ac, tran, noise
+        res = _run_cli([exe, "-r", "{raw}", "{cir}"], net, workdir, version, "xyce", timeout)  # run it
+        for p in res.plots:  # each plot
+            if kind == "op" and p.kind == "dc":  # Xyce writes an operating point as a one-point DC plot
+                p.kind, p.scale = "op", None  # relabel (checked against real Xyce)
+        plots += res.plots  # keep
+        logs.append(res.log)  # keep
+        elapsed += res.elapsed  # add up
+    result = SimResult(plots, version, "xyce", log="\n".join(logs), netlist=text, elapsed=elapsed)  # merged
+    result.limits = XYCE_LIMITS + result.limits  # honest note
+    return result  # done
 
 
 # ----------------------------------------------------------------------------- engine facade
@@ -806,8 +854,7 @@ class SpiceEngine:  # the one object workspaces use to simulate
             exe = find_xyce()  # program path
             if not exe:  # missing
                 raise SimulationError("Xyce not found. Install Xyce or choose ngspice.")  # honest error
-            result = _run_cli([exe, "-r", "{raw}", "{cir}"], text, self.workdir,  # run it
-                              _cli_version(exe, "-v", r"(\d+\.\d+)", "Xyce"), "xyce", self.timeout)  # version and backend
+            result = run_xyce(exe, text, self.workdir, self.timeout)  # one Xyce run per analysis, results merged
         else:  # unknown name
             raise SimulationError(f"Unknown backend {backend!r}. Choose one of {', '.join(BACKENDS)}.")  # honest error
         result.netlist = text  # exactly what ran
