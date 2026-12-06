@@ -247,8 +247,21 @@ def test_hopsan_press_reaches_stroke_and_relief_holds(tmp_path):  # 10 t press m
     sizing = fluid.size_hydraulic_press(fluid.parse_brief("10 t press, 100 mm stroke, 5 s cycle"))  # sizing
     res = hopsan.run(HOPSAN, hopsan.write_hmf(press.hopsan_model(sizing), tmp_path / "p.hmf"), tmp_path / "out")  # real run
     assert res.time and res.time[-1] > 1.0, res.log[-1500:]  # simulated
-    pos = next((v for k, v in res.series.items() if k.startswith("Ram#") and k.endswith("#Position")), None)  # ram position
+    pos = res.series.get("Ram#P2#Position")  # ram travel (P2; Hopsan's P1 position is the negative of it)
     assert pos is not None, sorted(res.series)[:40]  # variable present
-    assert max(pos) == pytest.approx(0.1, rel=0.05)  # the ram reaches the 100 mm stroke end
-    pres = next((v for k, v in res.series.items() if k.startswith("PumpLine#") and k.endswith("#Pressure")), None)  # pump pressure
-    assert pres is not None and max(pres) < sizing.relief_bar * 1e5 * 1.15  # relief valve caps the pressure (15 % for its override)
+    peaks = {k: (round(min(v), 4), round(max(v), 4)) for k, v in res.series.items() if k.endswith(("#Position", "#Pressure"))}  # min/max of every position and pressure, for the failure message
+    assert max(pos) == pytest.approx(0.1, rel=0.05), peaks  # the ram reaches the 100 mm stroke end
+    pres = res.series.get("Pump#P2#Pressure")  # pump outlet pressure (the multiport line volume logs no single-port value)
+    assert pres is not None, sorted(res.series)  # variable present
+    assert max(pres) < sizing.relief_bar * 1e5 * 1.15, peaks  # relief valve caps the pressure (15 % for its override)
+
+
+# ---- openEMS Python choice ------------------------------------------------------------------------------------
+def test_openems_python_prefers_setting_then_bundled_wsl(tmp_path, monkeypatch):  # which interpreter runs the openEMS script
+    monkeypatch.setenv("AXIOM_ENGINES_DIR", str(tmp_path / "engines"))  # empty bundle folder
+    assert openems.default_python("C:/py/python.exe") == "C:/py/python.exe"  # the Settings value always wins
+    assert openems.default_python(None) == sys.executable  # nothing bundled: this Python
+    wsl = tmp_path / "engines" / "wsl" / "bin" / "python3.cmd"  # installer's WSL wrapper
+    wsl.parent.mkdir(parents=True)  # folders
+    wsl.write_text("@echo off\n", encoding="utf-8")  # stand-in file
+    assert openems.default_python("") == str(wsl)  # bundled WSL Python is used when the setting is empty

@@ -5,6 +5,9 @@ shift  # the rest are its arguments
 if [ -f /opt/ros/jazzy/setup.bash ]; then  # ROS 2 installed
   source /opt/ros/jazzy/setup.bash  # load ROS 2 Jazzy and Gazebo
 fi  # end ROS 2
+if [ -f /opt/solvers/env.sh ]; then  # solvers built from source (openEMS, Elmer, FastHenry2, SU2)
+  source /opt/solvers/env.sh  # their PATH and libraries
+fi  # end solvers
 for rc in /usr/share/openfoam/etc/bashrc /usr/lib/openfoam/openfoam*/etc/bashrc; do  # possible OpenFOAM environment files
   if [ -f "$rc" ]; then  # this one exists
     source "$rc" >/dev/null 2>&1 || true  # load it (OpenFOAM's bashrc can return non-zero harmlessly)

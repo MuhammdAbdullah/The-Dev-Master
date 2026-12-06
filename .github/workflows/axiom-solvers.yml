@@ -2,8 +2,13 @@
 name: Axiom Studio solvers
 # When to run
 on:
-  # Manual only, to save Actions minutes (long solver builds plus a Windows job)
-  # Run by hand from the Actions tab
+  # Pull requests that change the solver tests or this file (the repository is public, so runs are free)
+  pull_request:
+    # Only into the app branch
+    branches: [axiom-studio]
+    # Only these paths (long solver builds plus a Windows job)
+    paths: ["axiom-studio/tests/test_solvers.py", ".github/workflows/axiom-solvers.yml"]
+  # Run by hand from the Actions tab (GitHub lists it there once it has run at least once)
   workflow_dispatch:
 # A newer run on the same branch cancels the older one
 concurrency:
@@ -48,7 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglu1-mesa \
-            ngspice gmsh calculix-ccx gfortran cmake build-essential libblas-dev liblapack-dev \
+            ngspice libngspice0 openfoam gmsh calculix-ccx gfortran cmake build-essential libblas-dev liblapack-dev \
             libtinyxml-dev libhdf5-dev libboost-all-dev libcgal-dev libvtk9-dev libfparser-dev
       # Re-use the solvers built by an earlier run when their sources have not changed
       - name: Cache built solvers
@@ -144,7 +149,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # Commands
         run: |
-          gh release download -R Hopsan/hopsan --pattern '*bookworm_amd64.deb' -D /tmp/hopsan
+          gh api "repos/Hopsan/hopsan/releases/latest" --jq '.assets[].name' | tee /tmp/hopsan-assets.txt
+          deb=$(grep -m1 -E 'noble.*amd64\.deb$' /tmp/hopsan-assets.txt || grep -m1 -E 'jammy.*amd64\.deb$' /tmp/hopsan-assets.txt || grep -m1 -E 'bookworm_amd64\.deb$' /tmp/hopsan-assets.txt)
+          gh release download -R Hopsan/hopsan --pattern "$deb" -D /tmp/hopsan
+          if dpkg-deb -f /tmp/hopsan/*.deb Depends | grep -q libicu72; then
+            icu=$(curl -s https://deb.debian.org/debian/pool/main/i/icu/ | grep -o 'libicu72_[^"]*_amd64\.deb' | sort -u | tail -1)
+            curl -sSLo /tmp/hopsan/$icu https://deb.debian.org/debian/pool/main/i/icu/$icu
+          fi
           sudo apt-get install -y /tmp/hopsan/*.deb
           dpkg -L hopsan | grep -m1 '/hopsancli$' | xargs dirname >> "$GITHUB_PATH"
       # Which engines were found (for the log)
@@ -155,18 +166,29 @@ jobs:
         run: '"$pythonLocation/bin/python" -c "from axiom.engines.discovery import discover_engines; [print(f''{e.id:12} {e.path}'') for e in discover_engines()]"'
       # Golden tests and the other tests that use these engines
       - name: Solver tests
-        # Inside the ROS 2 environment so ros2, colcon and gz work
-        shell: bash -el {0}
         # App folder
         working-directory: axiom-studio
         # No screen
         env:
           # Qt without a display
           QT_QPA_PLATFORM: offscreen
-        # Run them
+        # Plain shell so the PATH set by earlier steps is kept (a login shell resets it)
         run: |
-          micromamba run -n ros "$pythonLocation/bin/python" -m pytest -q -rs --durations=15 tests/test_solvers.py tests/test_kicad.py tests/test_cad_robot.py tests/test_fluid.py tests/test_analysis.py tests/test_spice.py
-  # Windows: the solvers the installer ships natively
+          "$pythonLocation/bin/python" -m pytest -q -rs --durations=15 tests/test_solvers.py tests/test_kicad.py tests/test_cad_robot.py tests/test_fluid.py tests/test_analysis.py tests/test_spice.py -k "not ros2"
+      # The ROS 2 test needs the ROS environment activated around the app's Python
+      - name: ROS 2 test
+        # Run even when the main solver tests failed
+        if: ${{ !cancelled() }}
+        # App folder
+        working-directory: axiom-studio
+        # No screen
+        env:
+          # Qt without a display
+          QT_QPA_PLATFORM: offscreen
+        # Run only the ROS test inside the ROS environment
+        run: |
+          "$MAMBA_EXE" run -r "$MAMBA_ROOT_PREFIX" -n ros "$pythonLocation/bin/python" -m pytest -q -rs tests/test_solvers.py -k ros2
+
   windows:
     # Main target system
     runs-on: windows-latest
@@ -187,7 +209,7 @@ jobs:
           # Python version
           python-version: "3.12"
       # Official Windows builds from their GitHub releases
-      - name: Hopsan, SU2 and Elmer
+      - name: Hopsan
         # Downloads (each may fail on its own; the matching test then skips and says so)
         continue-on-error: true
         # Token for the public release downloads
@@ -199,11 +221,8 @@ jobs:
           gh release download -R Hopsan/hopsan --pattern 'Hopsan-*-win64-zip.zip' -D $env:TEMP\hopsan
           Expand-Archive (Get-ChildItem $env:TEMP\hopsan\*.zip)[0].FullName -DestinationPath C:\Hopsan
           $cli = (Get-ChildItem C:\Hopsan -Recurse -Filter hopsancli.exe)[0]; echo $cli.DirectoryName >> $env:GITHUB_PATH
-          gh release download -R su2code/SU2 --pattern 'SU2-*-win64.zip' -D $env:TEMP\su2
-          Expand-Archive (Get-ChildItem $env:TEMP\su2\*.zip)[0].FullName -DestinationPath C:\SU2
-          $su2 = (Get-ChildItem C:\SU2 -Recurse -Filter SU2_CFD.exe)[0]; echo $su2.DirectoryName >> $env:GITHUB_PATH
-      # Elmer's Windows release (installer or zip, whichever the release has)
-      - name: Elmer
+      # SU2's Windows release (asset names change between versions, so pick from the list)
+      - name: SU2
         # Optional
         continue-on-error: true
         # Token
@@ -212,9 +231,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # PowerShell
         run: |
-          gh release download -R ElmerCSC/elmerfem --pattern '*indows*' -D $env:TEMP\elmer
-          Get-ChildItem $env:TEMP\elmer
-          $f = (Get-ChildItem $env:TEMP\elmer)[0]
+          $su2a = gh api "repos/su2code/SU2/releases?per_page=5" --jq '.[].assets[] | [.name, .browser_download_url] | @tsv' | ForEach-Object { ,($_ -split "`t") }
+          $su2a | ForEach-Object { Write-Host "SU2 asset: $($_[0])" }
+          $pick = $su2a | Where-Object { $_[0] -match 'win' -and $_[0] -notmatch 'mpi' -and $_[0] -match '\.zip$' } | Select-Object -First 1
+          New-Item -ItemType Directory -Force $env:TEMP\su2 | Out-Null; Invoke-WebRequest $pick[1] -OutFile $env:TEMP\su2\su2.zip
+          Expand-Archive $env:TEMP\su2\su2.zip -DestinationPath C:\SU2
+          $su2 = (Get-ChildItem C:\SU2 -Recurse -Filter SU2_CFD.exe)[0]; echo $su2.DirectoryName >> $env:GITHUB_PATH
+      # Elmer's Windows builds (GitHub releases only hold source; binaries are on the Elmer mirror at funet)
+      - name: Elmer
+        # Optional
+        continue-on-error: true
+        # PowerShell
+        run: |
+          $base = 'https://www.nic.funet.fi/pub/sci/physics/elmer/bin/windows/'
+          $names = (Invoke-WebRequest $base -UseBasicParsing).Links.href | Where-Object { $_ -match '(?i)\.(zip|exe)$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
+          $names | ForEach-Object { Write-Host "Elmer file: $_" }
+          $pick = ($names | Where-Object { $_ -match '(?i)nompi' -and $_ -match '(?i)\.zip$' } | Select-Object -Last 1)
+          if (-not $pick) { $pick = ($names | Where-Object { $_ -match '(?i)\.zip$' } | Select-Object -Last 1) }
+          New-Item -ItemType Directory -Force $env:TEMP\elmer | Out-Null; $f = Join-Path $env:TEMP\elmer $pick; Invoke-WebRequest ($base + $pick) -OutFile $f; $f = Get-Item $f
           if ($f.Extension -eq '.zip') { Expand-Archive $f.FullName -DestinationPath C:\Elmer } else { Start-Process $f.FullName -ArgumentList '/S','/D=C:\Elmer' -Wait }
           $s = (Get-ChildItem C:\Elmer -Recurse -Filter ElmerSolver.exe)[0]; echo $s.DirectoryName >> $env:GITHUB_PATH
       # The app and gmsh (meshes for SU2)
