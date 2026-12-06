@@ -45,7 +45,7 @@ def put_def(opts: dict, d: dd.DrawingDef) -> dict:
 
 
 # ---- text commands (used by the ribbon prompts) --------------------------------------------------------------
-COMMANDS = ("section AXIS AT", "offset AXIS AT1,AT2,.. BREAK1,.. (screen u)", "half AXIS AT MID left|right", "aligned AXIS AT PX,PY ANGLE MID", "aux NX,NY,NZ [from Front]",
+COMMANDS = ("section AXIS AT", "offset AXIS AT1,AT2,.. BREAK1,.. (screen u)", "half AXIS AT MID left|right", "aligned AXIS AT PX,PY[,PZ] ANGLE MID [ROTAXIS x|y|z]", "aux NX,NY,NZ [from Front]",
             "iso hidden|visible|shaded", "detail VIEW U V RADIUS ZOOM", "break VIEW u|v FROM TO [GAP]", "brokenout VIEW U0,V0,U1,V1 DEPTH", "scale VIEWID VALUE", "move VIEWID X Y")  # help text
 
 
@@ -72,8 +72,13 @@ def apply_view_command(d: dd.DrawingDef, text: str) -> str:  # change the defini
             dd.add_view(d, {"kind": "section", "style": "half", "axis": a[0].lower(), "at": float(a[1]), "mid": float(a[2]), "side": a[3] if len(a) > 3 else "left"})
             return "half section"
         if cmd == "aligned":
-            px, py = _floats(a[2])
-            dd.add_view(d, {"kind": "section", "style": "aligned", "axis": a[0].lower(), "at": float(a[1]), "pivot": [px, py], "angle": float(a[3]), "mid": float(a[4])})
+            pv = _floats(a[2])
+            if len(pv) not in (2, 3):
+                raise ValueError("the pivot is PX,PY or PX,PY,PZ")
+            spec = {"kind": "section", "style": "aligned", "axis": a[0].lower(), "at": float(a[1]), "pivot": pv, "angle": float(a[3]), "mid": float(a[4])}
+            if len(a) > 5:
+                spec["rot_axis"] = a[5].lower()
+            dd.add_view(d, spec)
             return "aligned section"
         if cmd == "aux":
             n = _floats(a[0])

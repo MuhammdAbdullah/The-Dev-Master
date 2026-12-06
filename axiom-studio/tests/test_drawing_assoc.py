@@ -30,11 +30,13 @@ def test_iso286_deviations_match_the_standard_tables(size, code, up, lo):
 
 def test_iso286_js_and_errors():
     assert std.deviations(25, "js6") == pytest.approx((0.0065, -0.0065))  # IT6 = 13 um, half each side
-    for bad in ("P7", "z6", "H4", "H12", "H", "7H"):
+    for bad in ("A7", "z6", "H17", "H", "7H", "N9", "M9"):
         with pytest.raises(ValueError):
             std.deviations(25, bad)
     with pytest.raises(ValueError):
-        std.deviations(600, "H7")
+        std.deviations(3200, "H7")
+    with pytest.raises(ValueError):
+        std.deviations(600, "H5")  # IT5 is not tabulated above 500 mm
 
 
 def test_fit_limits_clearance_transition_interference():
@@ -84,7 +86,7 @@ def test_frame_has_full_title_block_revisions_and_projection_symbol():
     t = texts(s)
     for want in ("ACME", "Bracket", "BR-1", "A3", "1:2", "C", "1 of 2", "AL 6061", "MA", "ISO 2768-m", "REV", "DESCRIPTION", "First issue", "Hole moved", "DRAWN", "CHECKED", "APPROVED", "MATERIAL", "PROJECTION (first angle)"):
         assert want in t, want
-    assert x0 == pytest.approx(13.0) and x1 == pytest.approx(407.0) and y1 < 297 - 10 - 2 - 3 * 5.0 and y0 > 10 + 7 * 8  # free area clears border, 7-row title block and the 3-row revision table
+    assert x0 == pytest.approx(13.0) and x1 == pytest.approx(407.0) and y1 < 297 - 10 - 2 - 3 * 5.0 and y0 > 10 + 49  # free area clears border, 6-row ISO 7200 title block and the 3-row revision table
     assert ents(s, "circle", "SYMBOLS")  # projection symbol has its circles
     assert any(getattr(e, "layer", "") == "FRAME" for e in s.entities)
 
@@ -350,8 +352,8 @@ def test_aux_view_of_a_cube_along_a_face_diagonal_and_inclined_face():
 def test_isometric_shaded_area_and_hidden_lines():
     cube = ft.build([ft.Feature("extrude", "C", {"sketch": rect(0, 0, 10, 10), "depth": 10})])
     v = sec.iso_view(cube, "shaded")
-    area = sum(abs(sum(p[i][0] * p[(i + 1) % 3][1] - p[(i + 1) % 3][0] * p[i][1] for i in range(3))) / 2 for p, _g in v.fills)
-    assert area == pytest.approx(math.sqrt(3) * 100, rel=1e-6)  # three faces, each 100 cos(54.74 deg) = 100 / sqrt(3)
+    area = sum(abs(sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p)))) / 2 for p, _g in v.fills)
+    assert area == pytest.approx(math.sqrt(3) * 100, rel=0.01)  # depth buffer rectangles (500 samples across): three faces, each 100 cos(54.74 deg) = 100 / sqrt(3)
     assert all(0 <= g <= 1 for _p, g in v.fills)
     e = v.extent()
     assert (e[2] - e[0]) == pytest.approx(10 * math.sqrt(2), abs=1e-6)  # hexagon width = a sqrt(2)

@@ -142,6 +142,13 @@ class DrawingMixin:  # ribbon Drawing tab actions
             d.hole_callouts = bool(callouts)
         return self._def_edit(change, "hole table and callouts")
 
+    def drawing_set_threads(self, recognise: bool = False, specs: list | None = None) -> bool:  # thread callouts: typed specs ([{"thread": "M3", "centre": [x, y, z]}]) and/or tap-drill recognition
+        def change(d):
+            d.recognise_threads = bool(recognise)
+            if specs is not None:
+                d.hole_specs = [dict(s) for s in specs]
+        return self._def_edit(change, "thread callouts")
+
     # ---- ribbon buttons -------------------------------------------------------------
     def drawing_view_tool(self) -> bool:  # ribbon Drawing > Drawing view
         text = self._ask_text("Drawing view", "Command: " + "; ".join(dstore.COMMANDS), "iso shaded")  # prompt

@@ -8,6 +8,8 @@ import math  # geometry
 from dataclasses import dataclass, field
 
 from . import drawing_gdt as gdt  # feature control frames
+from . import drawing_hatch as hatch  # material hatch
+from . import drawing_layout as lay_out  # label placement
 from . import drawing_refs as refs  # references and holes
 from . import drawing_sections as sec  # section variants, break, iso
 from . import drawing_std as std  # fits, sheets, title block
@@ -18,7 +20,7 @@ from .features import FeatureError, bbox  # solid helpers
 from .manufacturing import Sheet  # drawing sheet
 
 LIMITS_DEF = ("The drawing is rebuilt from the solid each time; dimensions and symbols stay attached to model points and circles that are still found within the snap distance, otherwise they are listed as dangling and drawn in red at their last place. "
-              "Auto-placement of dimension lines is simple (no collision avoidance): drag views and change offsets to tidy a sheet. Not a certified manufacturing drawing.")  # honest note
+              "Dimension texts avoid each other and parallel dimension lines are stacked at 7 mm (they do not avoid view linework): drag views and change offsets to tidy a sheet. Not a certified manufacturing drawing.")  # honest note
 
 VIEWSET = dict(dvw.VIEWSET, **{"Back": ((0, 1, 0), (-1, 0, 0)), "Bottom": ((0, 0, -1), (1, 0, 0))})  # name -> (toward viewer, screen x)
 GRID = {"first": {"Front": (0, 1), "Left side": (1, 1), "Top": (0, 0)}, "third": {"Top": (0, 1), "Front": (0, 0), "Right side": (1, 0)}}  # primary views' cells (col, row), row 1 above row 0
@@ -41,7 +43,9 @@ class DrawingDef:  # everything needed to rebuild a drawing
     auto_dims: bool = True  # overall sizes and hole positions from the model
     zones: bool = True
     hole_table: dict | None = None  # {"view": "Top"} adds tags and a table
-    hole_callouts: bool = False  # one "4x Ø3.4 THRU" note per group of equal holes instead of single diameters
+    hole_callouts: bool = False  # one "4x Ø3.4 THRU" note per group of equal holes instead of single diameters (plus "CBORE Ø8 x 3 DEEP" or "CSK Ø8 x 90" for counterbores and countersinks, "M3x0.5 THRU" for threads)
+    hole_specs: list = field(default_factory=list)  # threads the solid does not carry: [{"thread": "M3", "centre": [x, y, z]}] or [{"thread": "M3", "diameter": 2.5}]
+    recognise_threads: bool = False  # call a hole tapped when its diameter equals the coarse metric tap drill (M3 2.5, M4 3.3, M5 4.2, M6 5, M8 6.8, M10 8.5, M12 10.2)
     snap_tol: float = 3.0  # mm: how far a reference may move and still re-attach
     bbox: list | None = None  # model extent at the last build (used to re-attach references)
 
@@ -121,14 +125,42 @@ def _axes(spec: dict):  # (normal, xdir) of a view spec
 def _section_data(shape, spec: dict, name: str) -> dvw.ViewData:
     style, axis = spec.get("style", "plain"), spec["axis"]
     if style == "plain":
+        if spec.get("per_body"):  # compound of bodies: each its own hatch region
+            return sec.section_by_bodies(shape, axis, float(spec["at"]), name, spec.get("materials"), spec.get("material"))
         return dvw.section_view(shape, axis, float(spec["at"]), name)
     if style == "offset":
         return sec.offset_section(shape, axis, [float(a) for a in spec["ats"]], [float(b) for b in spec["breaks"]], name)
     if style == "half":
         return sec.half_section(shape, axis, float(spec["at"]), float(spec["mid"]), spec.get("side", "left"), name)
     if style == "aligned":
-        return sec.aligned_section(shape, axis, float(spec["at"]), tuple(spec["pivot"]), float(spec["angle"]), float(spec["mid"]), name)
+        return sec.aligned_section(shape, axis, float(spec["at"]), tuple(spec["pivot"]), float(spec["angle"]), float(spec["mid"]), name, spec.get("rot_axis", "z"))
     raise FeatureError("Section style must be plain, offset, half or aligned")
+
+
+def _volume(shape) -> float:  # volume of a solid or compound, mm3
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from .features import _s
+    props = GProp_GProps()
+    _s(BRepGProp, "VolumeProperties")(shape, props)
+    return props.Mass()
+
+
+def _draw_hatch(sheet: Sheet, vd, pitch: float, to_uv, material: str | None) -> None:  # hatch of a section view: one pattern per region, in the material's style
+    regions = vd.regions or [{"loops": vd.loops, "material": material, "angle": None, "spacing": 1.0}]
+    for r in regions:
+        for kind, x1, y1, x2, y2 in hatch.primitives(r["loops"], pitch, r.get("material") or material, r.get("angle"), r.get("spacing", 1.0)):
+            a, b = to_uv(x1, y1), to_uv(x2, y2)
+            if kind == "line":
+                sheet.line(*a, *b)
+            elif kind == "dash":
+                for seg in dashed([a, b]):
+                    sheet.line(*seg)
+            elif kind == "chain":
+                for seg in sym.chain_line(a, b, 6.0, 1.0, 0.6):
+                    sheet.line(*seg)
+            elif kind == "dot":
+                sheet.circle(a[0], a[1], 0.22)
 
 
 def _make_piece(shape, spec: dict, letter: str) -> dict:  # linework and mapping of one view
@@ -279,11 +311,18 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
     info.setdefault("title", d.title or "CAD part")
     info.setdefault("number", d.number or "MFG-CAD")
     info.setdefault("size", d.fmt)
+    if "mass" not in info and "weight" not in info:  # estimate from the solid's volume and the density of the named material
+        try:
+            m = hatch.mass_kg(_volume(shape), info.get("material"))
+        except Exception:
+            m = None
+        if m is not None:
+            info["mass"] = f"{m:.3g} (calc.)"
     info["rev"] = d.revisions[-1].get("rev", "A") if d.revisions else info.get("rev", "A")
     info.setdefault("sheet", "1 of 1")
     probe = Sheet("p", "p", width=w, height=h)
     ax0, ay0, ax1, ay1 = std.draw_frame(probe, d.fmt, info, projection, dvw.LIMITS_VIEWS + " " + LIMITS_DEF, d.revisions, d.zones)
-    holes = refs.find_holes(shape, feat)
+    holes = refs.mark_threads(refs.find_holes(shape, feat), d.hole_specs, d.recognise_threads)
     table_rows: list[dict] = []
     if d.hole_table:
         vname = d.hole_table.get("view", "Top")
@@ -296,7 +335,7 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
         for k, hole in enumerate([x for x in holes if x["axis"] == axis_letter]):
             u, v = refs._project(hole["centre"], xd, yd)
             table_rows.append({"tag": std.zone_letters(26)[k % 24] + (str(k // 24 + 1) if k >= 24 else ""), "x": u - umin, "y": v - vmin, "diameter": hole["diameter"],
-                               "note": "THRU" if hole["through"] else (f"DEEP {hole['depth']:g}" if hole["depth"] else ""), "uv": (u, v), "view": vname, "hole": hole})
+                               "note": ((hole["thread"] + " ") if hole.get("thread") else "") + {"cbore": "CBORE ", "csk": "CSK "}.get(hole.get("style"), "") + ("THRU" if hole["through"] else (f"DEEP {hole['depth']:g}" if hole["depth"] else "")), "uv": (u, v), "view": vname, "hole": hole})
         ay1 -= (len(table_rows) + 1) * 5.0 + 6.0
     pad = 24.0 if d.auto_dims else 14.0
     area_w, area_h = ax1 - ax0 - 16, ay1 - ay0 - 14
@@ -345,6 +384,7 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
     # ---- draw the frame for real -----
     std.draw_frame(sheet, d.fmt, info, projection, dvw.LIMITS_VIEWS + " " + LIMITS_DEF, d.revisions, d.zones)
     sheet.scale = info["scale"]
+    lay_out.attach(sheet, (ax0, ay0, ax1, ay1))  # dimension texts avoid each other
     layout: dict = {}
     # ---- draw views -----
     for pid in order:
@@ -389,8 +429,7 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
                 for x1, y1, x2, y2 in vd.hatch:
                     sheet.line(*tr((x1, y1)), *tr((x2, y2)))
             else:
-                for x1, y1, x2, y2 in dvw.hatch_segments(vd.loops, pitch):
-                    sheet.line(*to_uv(x1, y1), *to_uv(x2, y2))
+                _draw_hatch(sheet, vd, pitch, to_uv, p["spec"].get("material") or d.info.get("material"))
         if p["kind"] == "detail":
             sheet.layer = "OUTLINE"
             sheet.circle(mid[0], mid[1], p["radius"] * p["zoom"] * s)
@@ -505,6 +544,9 @@ def _draw_cut_line(sheet: Sheet, p: dict, pieces: dict, layout: dict, feat, by_n
                 for lo, hi, a in strips:
                     ya, yb = max(lo, ys), min(hi, ye)
                     pts3 += [(a, ya), (a, yb)]
+        elif style == "aligned" and (spec.get("rot_axis", "z") != "z" or len(spec["pivot"]) != 2):  # bend line other than vertical: only the main plane is drawn, the bend is not
+            at = float(spec["at"])
+            pts3 = [(xs, at), (xe, at)] if axis == "y" else [(at, ys), (at, ye)]
         elif style == "aligned":
             px, py = spec["pivot"]
             at, ang = float(spec["at"]), float(spec["angle"])
@@ -675,7 +717,7 @@ def _auto_dimensions(sheet: Sheet, d: DrawingDef, shape, feat, holes, pieces, la
         rr = hole["diameter"] / 2 * lay["scale"]
         if not d.hole_callouts:
             sheet.layer = "DIM"
-            sheet.text(cs[0] + rr + 2.5, cs[1] + 1, f"Ø{_fmt_val(hole['diameter'])}", 3.0)
+            sym.place_text(sheet, cs[0] + rr + 2.5, cs[1] + 1, "\n".join(sym.hole_callout_lines(dict(hole, count=1, through=hole["through"]))), 3.0, {"slide": (0.0, 1.0), "push": (1.0, 0.0), "attach": (cs[0] + rr, cs[1])})
         sym.centre_mark(sheet, cs[0], cs[1], rr)
         i = count.get(vname, 0)
         count[vname] = i + 1
@@ -698,19 +740,18 @@ def _hole_callouts(sheet: Sheet, holes: list, layout: dict, by_name: dict, feat)
         if pc is None or pc["id"] not in layout:
             continue
         lay = layout[pc["id"]]
-        first = next(h for h in holes if h["axis"] == g["axis"] and abs(h["diameter"] - g["diameter"]) < 1e-6)
+        first = next(h for h in holes if h["axis"] == g["axis"] and abs(h["diameter"] - g["diameter"]) < 1e-6 and h.get("style", "plain") == g["style"] and h.get("thread") == g["thread"])
         cs = lay["to3"](first["centre"])
         rr = g["diameter"] / 2 * lay["scale"]
         x0, y0, x1, y1 = lay["bbox"]
-        text = sym.hole_callout_text(g["count"], g["diameter"], g["through"], g["depth"])
+        text = "\n".join(sym.hole_callout_lines(g))
         tx, ty = x1 + 6, cs[1] + 10
         sheet.layer = "DIM"
         a = math.atan2(ty - cs[1], tx - cs[0])
         tip = (cs[0] + rr * math.cos(a), cs[1] + rr * math.sin(a))
         sheet.line(*tip, tx, ty)
         sym.arrow(sheet, *tip, -math.cos(a), -math.sin(a), 3.0)
-        sheet.layer = "TEXT"
-        sheet.text(tx + 1, ty - 1, text, 3.0)
+        sym.place_text(sheet, tx + 1, ty - 1, text, 3.0, {"slide": (0.0, -1.0), "push": (1.0, 0.0), "attach": (tx, ty)})
     sheet.layer = "OUTLINE"
 
 
