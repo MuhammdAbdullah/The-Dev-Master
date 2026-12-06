@@ -53,11 +53,11 @@ A feature-by-feature review of LTspice, Altium Designer, SOLIDWORKS, Factory I/O
 
 Today the 3D view is a preview of the 2D kinematic scene: 16 part types drawn as stand-in boxes, orbit/zoom only, no physics. Full plan with the open engine for each step: "Factory 3D in depth" in [PAID_TOOL_GAPS.md](PAID_TOOL_GAPS.md). Order:
 
-1. GPU renderer (Qt Quick 3D) with lighting, shadows and instancing.
+1. **In progress (build thread started 6 December 2026): real physics and a game engine for full 3D.** Godot 4.6 (MIT) embedded inside the Axiom window through LibGodot, Jolt physics (built into Godot) on a fixed tick locked to the PLC clock, lighting, shadows and instancing. The 2D kinematic model stays as the fast fallback and for automated tests.
 2. 3D scene model (x, y, z poses, levels); the 2D view becomes its top-down projection.
 3. Edit in 3D: catalogue drag and drop, snapping, gizmo, copy/paste, undo.
 4. Camera modes: orbit, fly, first-person, bookmarks, follow item, hide/x-ray.
-5. Rigid-body physics (pybullet or Jolt) stepped with the PLC scan: tipping, stacking, friction.
+5. Physics behaviour on every part (comes with step 1): tipping, stacking, friction on belts and rollers.
 6. Real part models drawn in Axiom CAD, exported as glTF.
 7. Heavy-load parts (rollers, curves, chain transfer, turntable).
 8. Light-load parts (curved and inclined belts, gates, sorters, aligners).
@@ -72,7 +72,7 @@ Today the 3D view is a preview of the 2D kinematic scene: 16 part types drawn as
 17. 20 ready training scenes with checks (Learn mode).
 18. Run controls: step, time scale, counters, record and replay.
 19. Drivers: PLCSIM Advanced via OPC UA, EtherNet/IP adapter (OpENer), PROFINET device (p-net), ADS, USB I/O.
-20. SDK and local REST API; glTF scene export and video capture; VR through OpenXR later.
+20. SDK and local REST API; glTF scene export and video capture; VR through Godot's OpenXR later.
 
 ## Items carried from each workspace
 

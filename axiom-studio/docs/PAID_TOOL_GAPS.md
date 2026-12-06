@@ -172,13 +172,15 @@ The plan for a full Factory I/O-class 3D scene was thin, so it is set out here. 
 
 The ordered plan below starts with the items everything else depends on.
 
+**First item, in progress (build thread started 6 December 2026):** real physics and a game engine for full 3D, which covers items 1 and 5 below.
+
 | # | Item | What Factory I/O does | Open route (licence) | Axiom today |
 | --- | --- | --- | --- | --- |
-| 1 | Real 3D renderer | GPU scene with lighting, shadows, materials, smooth 60 fps with hundreds of parts | Qt Quick 3D in PySide6 (GPL-3.0), instanced meshes | Partial (flat-shaded mesh view) |
+| 1 | Real 3D renderer | GPU scene with lighting, shadows, materials, smooth 60 fps with hundreds of parts | Godot 4.6 game engine (MIT) embedded in the Axiom window through LibGodot (supported on Windows since 4.6); Axiom stays the one app | Partial (flat-shaded mesh view) |
 | 2 | 3D-native scene model | Parts placed in x, y, z with rotation, heights and stacking levels | Extend `factory_sim.Scene` to 3D poses; keep the 2D view as a top-down projection | Missing (2D layout only) |
-| 3 | Edit in 3D | Drag parts from a catalogue, snap conveyor ends together, move and rotate gizmo, copy and paste, multi-select, undo | Own editor on Qt Quick 3D picking | Partial (edit in 2D only) |
-| 4 | Camera modes | Orbit, fly, first-person walk, camera bookmarks, follow an item, hide or x-ray parts | Qt Quick 3D cameras | Partial (orbit, top, iso) |
-| 5 | Rigid-body physics | Boxes tip, fall, collide, stack on pallets; friction on belts and rollers; fixed step synced to the PLC scan | Bullet through pybullet (zlib) or Jolt (MIT, used by Open Industry Project) | Missing |
+| 3 | Edit in 3D | Drag parts from a catalogue, snap conveyor ends together, move and rotate gizmo, copy and paste, multi-select, undo | Own editor on Godot picking and gizmos | Partial (edit in 2D only) |
+| 4 | Camera modes | Orbit, fly, first-person walk, camera bookmarks, follow an item, hide or x-ray parts | Godot cameras | Partial (orbit, top, iso) |
+| 5 | Rigid-body physics | Boxes tip, fall, collide, stack on pallets; friction on belts and rollers; fixed step synced to the PLC scan | Jolt Physics (MIT), built into Godot and its default 3D engine since 4.6; fixed physics tick locked to the PLC clock | Missing |
 | 6 | Real part models | Detailed conveyors, rollers, stations with moving parts and textures | Models drawn in Axiom CAD, exported as glTF 2.0 (open), level of detail | Missing (stand-ins) |
 | 7 | Heavy-load parts | Roller conveyors, curves, chain transfer, turntable, roller stop, loading conveyor | Own parts on physics | Missing |
 | 8 | Light-load parts | Curved and inclined belts, belt gates, spur conveyors, pivot arm and pop-up wheel sorters, aligners, stop blades | Own parts on physics | Partial (straight belt, pusher, stopper) |
@@ -195,10 +197,10 @@ The ordered plan below starts with the items everything else depends on.
 | 19 | I/O and tags | Tag list per scene, drag a tag to a driver point, forcing, analogue scaling | Shared signal model | Built |
 | 20 | Drivers | S7 (incl. PLCSIM), Logix, Micro800, MicroLogix, LOGO!, Modbus client/server, OPC DA/UA, Advantech USB I/O, CODESYS, MHJ | Snap7 (LGPL-3.0), pycomm3 (MIT), own Modbus, asyncua (LGPL-3.0), pyads (MIT), OpENer EtherNet/IP adapter (BSD-style), p-net PROFINET device (GPL-3.0) | Partial (S7, Modbus, OPC UA, AB client; no PLCSIM link, no USB I/O) |
 | 21 | SDK and web API | Control the scene from your own program | Own Python API and local REST server | Missing |
-| 22 | VR | Not offered by Factory I/O; offered by some paid digital-twin tools | OpenXR (Apache-2.0) through Qt Quick 3D Xr (GPL-3.0) | Missing (later) |
+| 22 | VR | Not offered by Factory I/O; offered by some paid digital-twin tools | Godot's built-in OpenXR support (MIT, Khronos OpenXR loader Apache-2.0) | Missing (later) |
 | 23 | Export | Screenshots | STEP (done), glTF 2.0 scene export, video capture | Partial (STEP) |
 
-Accuracy limits stay on screen: physics results are for logic testing and training, not for machine safety or cycle-time guarantees.
+Engine choice (user decision, 6 December 2026): full 3D and physics run on a game engine. Godot 4.6 fits best: MIT licence, Jolt physics built in, native glTF import, OpenXR for VR, and LibGodot lets Axiom host it inside its own window instead of opening another program. The 2D kinematic model stays as the fast fallback and for automated tests. Python talks to the Godot scene through a small GDExtension bridge, with the PLC clock as the master. Accuracy limits stay on screen: physics results are for logic testing and training, not for machine safety or cycle-time guarantees.
 
 ## EPLAN Electric P8 (electrical drawings and panel design)
 
@@ -429,7 +431,7 @@ Ordered by how often engineers, electricians and students use each feature in th
 * [ ] Problems list that jumps to the faulty object; visible undo history list
 * [ ] Properties panel that edits many selected objects at once; zoom to selection, named views, unit switch (mm / inch / mil)
 
-- [ ] Factory 3D foundation, items 1 to 5 of the Factory 3D plan: GPU renderer, 3D scene model, editing in 3D, camera modes, rigid-body physics — Factory I/O; everything else in the factory plan builds on these
+- [ ] In progress: real physics and a game engine for full factory 3D (Godot 4.6 embedded in Axiom, Jolt physics locked to the PLC clock), then items 2 to 4 of the Factory 3D plan (3D scene model, editing in 3D, camera modes) — Factory I/O; everything else in the factory plan builds on these
 
 ### Tier 2: weekly use
 
