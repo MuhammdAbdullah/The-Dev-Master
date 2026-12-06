@@ -417,12 +417,15 @@ def sheet_pdf(sheets: list[Sheet], path: Path) -> Path:  # PDF through Qt's PDF 
     from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen  # Qt drawing
     writer = QPdfWriter(str(path))  # PDF file
     writer.setResolution(300)  # dots per inch
-    writer.setPageSize(QPageSize(QPageSize.A3))  # A3
+    from PySide6.QtCore import QSizeF  # custom page size
+    size_of = lambda sh: QPageSize(QSizeF(min(sh.width, sh.height), max(sh.width, sh.height)), QPageSize.Millimeter)  # portrait size, turned to landscape below; page exactly the size of the sheet (ISO A3, ANSI A to D)
+    writer.setPageSize(size_of(sheets[0]) if sheets else QPageSize(QPageSize.A3))  # first page
     writer.setPageOrientation(QPageLayout.Landscape)  # landscape
     writer.setPageMargins(QMarginsF(0, 0, 0, 0))  # full sheet
     painter = QPainter(writer)  # start drawing
     for n, sheet in enumerate(sheets):  # each sheet
         if n:  # second sheet onwards
+            writer.setPageSize(size_of(sheet))  # this sheet's size
             writer.newPage()  # new page
         k = writer.width() / sheet.width  # device units per mm
         h = sheet.height  # for flipping
