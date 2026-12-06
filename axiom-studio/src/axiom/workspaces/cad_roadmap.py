@@ -21,13 +21,13 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Sketch', 'Relations (horizontal, vertical, coincident, equal, tangent)', PLANNED, "Needs a constraint solver (FreeCAD's planegcs)."),  # relations
     RoadmapItem('Sketch', 'Arc and spline', PLANNED, ''),  # arc and spline
     RoadmapItem('Sketch', 'Trim, extend, offset, mirror entities', PLANNED, ''),  # trim, extend, offset, mirror entities
-    RoadmapItem('Part modelling', 'Parametric part from dimensions', PARTIAL, 'Only the RB-1 chassis with a fixed set of parameters; Rebuild works.'),  # parametric part from dimensions
-    RoadmapItem('Part modelling', 'Extrude and extruded cut from your own sketch', PARTIAL, 'Extrude works as a new body from closed outlines; extruded cut and merging with other bodies are planned.'),  # extrude and extruded cut from your own sketch
-    RoadmapItem('Part modelling', 'Fillet and chamfer', PARTIAL, 'Chassis only: corner fillet on the plate and a 45 degree lead-in on the mounting holes (OpenCASCADE fillet; FreeCAD and OCP backends). Picking any edge in the 3D view is planned.'),  # fillet and chamfer
-    RoadmapItem('Part modelling', 'Hole tool (tapped, counterbore, countersink)', PARTIAL, 'Chassis board holes: plain, counterbore or 90 degree countersink with their own sizes. Tapped (threaded) holes and holes placed on any face are planned.'),  # hole tool
-    RoadmapItem('Part modelling', 'Linear and circular patterns, mirror', PLANNED, ''),  # linear and circular patterns, mirror
-    RoadmapItem('Part modelling', 'Revolve, sweep, loft', PLANNED, ''),  # revolve, sweep, loft
-    RoadmapItem('Part modelling', 'Shell, rib, draft', PLANNED, ''),  # shell, rib, draft
+    RoadmapItem('Part modelling', 'Parametric part from dimensions', PARTIAL, 'The RB-1 chassis with its parameters, plus a feature-history part you build from sketches (suppress, delete from the tree; saved in cad/part.json). Dimensions of history features are edited by deleting and re-adding for now.'),  # parametric part from dimensions
+    RoadmapItem('Part modelling', 'Extrude and extruded cut from your own sketch', PARTIAL, 'Exact OpenCASCADE solids: extrude and extruded cut merge with the part, circles are true circles. Sketches are on the Top plane (start height is adjustable); no mid-plane or two-direction extrude, no draft.'),  # extrude and extruded cut from your own sketch
+    RoadmapItem('Part modelling', 'Fillet and chamfer', PARTIAL, 'Any part: edges are picked by rule (vertical, top, bottom, top outline, bottom outline, all, horizontal), not yet by clicking in the 3D view. Also the chassis corner fillet and hole chamfer.'),  # fillet and chamfer
+    RoadmapItem('Part modelling', 'Hole tool (tapped, counterbore, countersink)', PARTIAL, 'Holes at any x, y on the top face: plain, blind, counterbore, countersink, plus the chassis board holes. Tapped (threaded) holes and holes on other faces are planned.'),  # hole tool
+    RoadmapItem('Part modelling', 'Linear and circular patterns, mirror', PARTIAL, 'Repeat an extrude, cut, revolve or hole: linear (x, y, z spacing), circular (about a vertical axis) and mirror (x, y or z plane). Patterns of faces and bodies are planned.'),  # linear and circular patterns, mirror
+    RoadmapItem('Part modelling', 'Revolve, sweep, loft', PARTIAL, 'Revolve and revolved cut work (any angle, about the sketch x or y axis). Sweep and loft are planned.'),  # revolve, sweep, loft
+    RoadmapItem('Part modelling', 'Shell, rib, draft', PARTIAL, 'Shell works (open top or bottom). It must come before pockets and blind holes (a kernel limit, the message says so). Rib and draft are planned.'),  # shell, rib, draft
     RoadmapItem('Part modelling', 'Reference planes, axes and points', PLANNED, 'Default planes and origin are listed in the tree but cannot be picked yet.'),  # reference planes, axes and points
     RoadmapItem('Part modelling', 'Materials and mass properties', DONE, 'Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.'),  # materials and mass properties
     RoadmapItem('Part modelling', 'Equations and global variables', PARTIAL, 'Chassis parameters act as variables; no equations between them yet.'),  # equations and global variables
@@ -37,7 +37,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Interface', 'Right-click shortcut menu in the 3D view', PARTIAL, 'Views, display style and fit work; other entries planned.'),  # right-click shortcut menu in the 3d view
     RoadmapItem('Interface', 'Mouse-gesture wheel', PLANNED, 'Right-drag gesture menu.'),  # mouse-gesture wheel
     RoadmapItem('Interface', 'Rollback bar', PLANNED, 'Drag to edit earlier features.'),  # rollback bar
-    RoadmapItem('Interface', 'Rebuild errors list', PARTIAL, 'Rebuild errors go to the Problems tab; no per-feature list yet.'),  # rebuild errors list
+    RoadmapItem('Interface', 'Rebuild errors list', PARTIAL, 'Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.'),  # rebuild errors list
     RoadmapItem('Interface', 'Version history with compare', PLANNED, 'Project history folder exists; no CAD compare view yet.'),  # version history with compare
     RoadmapItem('View', 'Shaded 3D view with orbit, zoom, standard views', DONE, "Axiom's own simple viewer."),  # shaded 3d view with orbit, zoom, standard views
     RoadmapItem('View', 'Display styles (shaded, wireframe)', DONE, 'Shaded with edges and hidden-lines-removed are planned.'),  # display styles

@@ -1,0 +1,97 @@
+"""Parameter dialog shared by the feature tools of the Mechanical CAD ribbon (Extrude, Cut, Revolve, Hole, Fillet, Chamfer, patterns, Mirror, Shell). One table describes every tool's fields, so the dialog, the defaults and the tests all read the same source."""  # module purpose
+
+from __future__ import annotations  # allow modern type hints
+
+from dataclasses import dataclass  # records
+
+from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
+
+from ..engines.features import EDGE_RULES  # fillet and chamfer edge rules
+
+
+@dataclass  # plain record
+class Field:  # one input in a feature dialog
+    key: str  # parameter name stored in the feature
+    label: str  # shown to the user
+    kind: str  # "mm", "deg", "int", "choice"
+    default: object  # starting value
+    choices: tuple = ()  # for kind == "choice"; "@sketch" and "@source" are filled from the part
+    low: float = -10000.0  # smallest value
+    high: float = 10000.0  # largest value
+
+
+# kind -> (title, mode, fields). Mode is "add" or "cut" for extrude and revolve, "" otherwise.
+SPECS: dict[str, tuple[str, str, list[Field]]] = {  # what each tool asks for
+    "extrude": ("Extrude (boss)", "add", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("depth", "Depth", "mm", 10.0, low=0.01), Field("z0", "Start height", "mm", 0.0)]),  # add material
+    "cut": ("Extruded cut", "cut", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("depth", "Depth", "mm", 5.0, low=0.01), Field("z0", "Start height (bottom of the cut)", "mm", 0.0)]),  # remove material
+    "revolve": ("Revolve", "add", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("axis", "Axis", "choice", "y", ("x", "y")), Field("angle", "Angle", "deg", 360.0, low=1.0, high=360.0)]),  # revolve a profile
+    "revolved_cut": ("Revolved cut", "cut", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("axis", "Axis", "choice", "y", ("x", "y")), Field("angle", "Angle", "deg", 360.0, low=1.0, high=360.0)]),  # revolve a cut
+    "hole": ("Hole", "", [Field("x", "X", "mm", 0.0), Field("y", "Y", "mm", 0.0), Field("d", "Diameter", "mm", 4.0, low=0.01), Field("depth", "Depth (0 = through)", "mm", 0.0, low=0.0),  # drill
+                          Field("type", "Type", "choice", "plain", ("plain", "counterbore", "countersink")), Field("cbore_d", "Counterbore diameter", "mm", 8.0, low=0.01), Field("cbore_depth", "Counterbore depth", "mm", 3.0, low=0.01), Field("csink_d", "Countersink diameter", "mm", 8.0, low=0.01)]),  # styles
+    "fillet": ("Fillet", "", [Field("size", "Radius", "mm", 2.0, low=0.01), Field("edges", "Edges", "choice", "vertical", EDGE_RULES)]),  # round edges
+    "chamfer": ("Chamfer", "", [Field("size", "Distance", "mm", 1.0, low=0.01), Field("edges", "Edges", "choice", "top", EDGE_RULES)]),  # bevel edges
+    "linear_pattern": ("Linear pattern", "", [Field("source", "Feature to repeat", "choice", "", ("@source",)), Field("count", "Copies (with the original)", "int", 3, low=2, high=500), Field("dx", "Spacing X", "mm", 10.0), Field("dy", "Spacing Y", "mm", 0.0), Field("dz", "Spacing Z", "mm", 0.0)]),  # rows
+    "circular_pattern": ("Circular pattern", "", [Field("source", "Feature to repeat", "choice", "", ("@source",)), Field("count", "Copies (with the original)", "int", 4, low=2, high=500), Field("angle", "Total angle", "deg", 360.0, low=1.0, high=360.0), Field("cx", "Axis X", "mm", 0.0), Field("cy", "Axis Y", "mm", 0.0)]),  # round an axis
+    "mirror": ("Mirror", "", [Field("source", "Feature to mirror", "choice", "", ("@source",)), Field("plane", "Mirror plane", "choice", "x", ("x", "y", "z")), Field("at", "Plane position", "mm", 0.0)]),  # mirror
+    "shell": ("Shell", "", [Field("thickness", "Wall thickness", "mm", 2.0, low=0.01), Field("open", "Open face", "choice", "top", ("top", "bottom"))]),  # hollow out
+}
+
+KIND_OF = {"cut": "extrude", "revolved_cut": "revolve"}  # tools that are the same feature kind in cut mode
+
+
+def defaults(tool: str) -> dict:  # starting values of a tool, without the part-dependent choices
+    return {f.key: f.default for f in SPECS[tool][2]}  # key -> default
+
+
+def make_params(tool: str, values: dict) -> tuple[str, dict]:  # (feature kind, parameters) from dialog values
+    title, mode, _fields = SPECS[tool]  # spec
+    kind = KIND_OF.get(tool, tool)  # extrude/revolve kinds carry a mode
+    params = dict(values)  # copy
+    if mode:  # extrude or revolve
+        params["mode"] = mode  # add or cut
+    if kind == "hole" and not params.get("depth"):  # 0 means through
+        params.pop("depth", None)  # engine treats a missing depth as through
+    return kind, params  # ready for Feature
+
+
+class FeatureDialog(QDialog):  # asks for one feature's parameters
+    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None):  # build the form
+        super().__init__(parent)  # base
+        self.tool = tool  # which tool
+        title, _mode, fields = SPECS[tool]  # spec
+        self.setWindowTitle(title)  # heading
+        col = QVBoxLayout(self)  # stacked
+        form = QFormLayout()  # rows
+        self.widgets: dict[str, object] = {}  # input per field
+        for f in fields:  # each field
+            if f.kind == "choice":  # drop-down
+                w = QComboBox()  # picker
+                items = list(sketches if f.choices == ("@sketch",) else sources if f.choices == ("@source",) else f.choices)  # real choices
+                w.addItems([str(i) for i in items])  # fill
+                if str(f.default) in [str(i) for i in items]:  # preset
+                    w.setCurrentText(str(f.default))  # select it
+            elif f.kind == "int":  # whole number
+                w = QSpinBox()  # counter
+                w.setRange(int(f.low), int(f.high))  # limits
+                w.setValue(int(f.default))  # start
+            else:  # number with unit
+                w = QDoubleSpinBox()  # number
+                w.setDecimals(3)  # precision
+                w.setRange(f.low, f.high)  # limits
+                w.setSuffix(" mm" if f.kind == "mm" else "°")  # unit
+                w.setValue(float(f.default))  # start
+            self.widgets[f.key] = w  # keep it
+            form.addRow(f.label, w)  # row
+        col.addLayout(form)  # add
+        if any(f.choices in (("@sketch",), ("@source",)) for f in fields) and not (sketches or sources):  # nothing to pick from
+            col.addWidget(QLabel("Nothing to pick yet: draw a sketch first (Sketch tab), or add a feature to repeat."))  # hint
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)  # OK and Cancel
+        buttons.accepted.connect(self.accept)  # OK
+        buttons.rejected.connect(self.reject)  # Cancel
+        col.addWidget(buttons)  # add
+
+    def values(self) -> dict:  # what the user entered
+        out = {}  # result
+        for key, w in self.widgets.items():  # each input
+            out[key] = w.currentText() if isinstance(w, QComboBox) else w.value()  # text or number
+        return out  # values

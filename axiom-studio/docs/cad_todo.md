@@ -12,13 +12,13 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 ## Part modelling
 
-- [~] **Parametric part from dimensions**: Only the RB-1 chassis with a fixed set of parameters; Rebuild works.
-- [~] **Extrude and extruded cut from your own sketch**: Extrude works as a new body from closed outlines; extruded cut and merging with other bodies are planned.
-- [~] **Fillet and chamfer**: Chassis only: corner fillet on the plate and a 45 degree lead-in on the mounting holes (OpenCASCADE fillet; FreeCAD and OCP backends). Picking any edge in the 3D view is planned.
-- [~] **Hole tool (tapped, counterbore, countersink)**: Chassis board holes: plain, counterbore or 90 degree countersink with their own sizes. Tapped (threaded) holes and holes placed on any face are planned.
-- [ ] **Linear and circular patterns, mirror**: 
-- [ ] **Revolve, sweep, loft**: 
-- [ ] **Shell, rib, draft**: 
+- [~] **Parametric part from dimensions**: The RB-1 chassis with its parameters, plus a feature-history part you build from sketches (suppress, delete from the tree; saved in cad/part.json). Dimensions of history features are edited by deleting and re-adding for now.
+- [~] **Extrude and extruded cut from your own sketch**: Exact OpenCASCADE solids: extrude and extruded cut merge with the part, circles are true circles. Sketches are on the Top plane (start height is adjustable); no mid-plane or two-direction extrude, no draft.
+- [~] **Fillet and chamfer**: Any part: edges are picked by rule (vertical, top, bottom, top outline, bottom outline, all, horizontal), not yet by clicking in the 3D view. Also the chassis corner fillet and hole chamfer.
+- [~] **Hole tool (tapped, counterbore, countersink)**: Holes at any x, y on the top face: plain, blind, counterbore, countersink, plus the chassis board holes. Tapped (threaded) holes and holes on other faces are planned.
+- [~] **Linear and circular patterns, mirror**: Repeat an extrude, cut, revolve or hole: linear (x, y, z spacing), circular (about a vertical axis) and mirror (x, y or z plane). Patterns of faces and bodies are planned.
+- [~] **Revolve, sweep, loft**: Revolve and revolved cut work (any angle, about the sketch x or y axis). Sweep and loft are planned.
+- [~] **Shell, rib, draft**: Shell works (open top or bottom). It must come before pockets and blind holes (a kernel limit, the message says so). Rib and draft are planned.
 - [ ] **Reference planes, axes and points**: Default planes and origin are listed in the tree but cannot be picked yet.
 - [x] **Materials and mass properties**: Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.
 - [~] **Equations and global variables**: Chassis parameters act as variables; no equations between them yet.
@@ -31,7 +31,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Right-click shortcut menu in the 3D view**: Views, display style and fit work; other entries planned.
 - [ ] **Mouse-gesture wheel**: Right-drag gesture menu.
 - [ ] **Rollback bar**: Drag to edit earlier features.
-- [~] **Rebuild errors list**: Rebuild errors go to the Problems tab; no per-feature list yet.
+- [~] **Rebuild errors list**: Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.
 - [ ] **Version history with compare**: Project history folder exists; no CAD compare view yet.
 
 ## View
@@ -100,4 +100,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 13 work, 19 partly, 33 planned.
+Totals: 13 work, 22 partly, 30 planned.

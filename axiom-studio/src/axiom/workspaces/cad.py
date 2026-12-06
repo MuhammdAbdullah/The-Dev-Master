@@ -15,6 +15,8 @@ from ..engines import cad, kicad  # CAD engine and board reader
 from ..robotics import urdf  # robot link update
 from ..ui.cad_icons import make_icon  # Axiom's own ribbon icons
 from ..engines import sketch as sk  # Axiom sketches and extrude
+from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
+from . import cad_features_ui as fui  # feature dialogs
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -25,10 +27,10 @@ STANDARD_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0),
 
 # Ribbon: tab -> list of (label, icon kind, method name or None when planned, roadmap note)
 RIBBON = {  # command tabs in the familiar order
-    "Features": [("Extrude", "extrude", "extrude_sketch", ""), ("Revolve", "revolve", None, "Revolve a sketch"), ("Sweep", "sweep", None, "Sweep along a path"), ("Loft", "loft", None, "Loft between profiles"),  # add material
-                 ("Extruded cut", "cut", None, "Cut with a sketch"), ("Hole", "hole", None, "Tapped, counterbore and countersink holes"), ("Revolved cut", "revolve", None, "Revolve a cut"),  # remove material
-                 ("Fillet", "fillet", None, "Round edges"), ("Chamfer", "chamfer", None, "Bevel edges"), ("Linear pattern", "pattern", None, "Copy in rows"), ("Circular pattern", "cpattern", None, "Copy round an axis"),  # finishing
-                 ("Rib", "rib", None, "Add a rib"), ("Draft", "draft", None, "Add draft"), ("Shell", "shell", None, "Hollow out"), ("Mirror", "mirror", None, "Mirror features"),  # more
+    "Features": [("Extrude", "extrude", "extrude_sketch", ""), ("Revolve", "revolve", "feat_revolve", ""), ("Sweep", "sweep", None, "Sweep along a path"), ("Loft", "loft", None, "Loft between profiles"),  # add material
+                 ("Extruded cut", "cut", "feat_cut", ""), ("Hole", "hole", "feat_hole", ""), ("Revolved cut", "revolve", "feat_revolved_cut", ""),  # remove material
+                 ("Fillet", "fillet", "feat_fillet", ""), ("Chamfer", "chamfer", "feat_chamfer", ""), ("Linear pattern", "pattern", "feat_linear_pattern", ""), ("Circular pattern", "cpattern", "feat_circular_pattern", ""),  # finishing
+                 ("Rib", "rib", None, "Add a rib"), ("Draft", "draft", None, "Add draft"), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
                  ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", "")],  # working tools
     "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
@@ -82,9 +84,15 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.view_stack.addWidget(self.sketch_view)  # page 1: sketch
         self.canvas_layout.addWidget(self.view_stack, 1)  # fill
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
+        self.features = ftr.load_features(self._part_file())  # saved feature history
+        self.part_shape = None  # result of the feature history
+        if self.features and self._ocp_ok():  # rebuild the saved part
+            self._rebuild_part(quiet=True)  # shape
         self.canvas_layout.addWidget(self._build_bottom())  # Model / Motion study tabs and status bar
         self.splitter.setSizes([260, 0, 940, 0, 350])  # starting widths (hidden skeleton panels get none)
         self._refresh_tree()  # planes and origin even before a build
+        if self.part_shape is not None:  # saved part
+            self._after_part_change('Loaded')  # draw it
 
     # ---- layout pieces -------------------------------------------------------------------
     def _build_ribbon(self) -> QWidget:  # command ribbon: big buttons, tabs underneath
@@ -156,6 +164,8 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.tree = QTreeWidget()  # feature tree (replaces the base tree)
         self.tree.setHeaderHidden(True)  # no header, like the familiar tool
         self.tree.setIndentation(16)  # room for arrows
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click on features
+        self.tree.customContextMenuRequested.connect(self._tree_menu)  # suppress, delete
         pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._properties_page()),  # working pages
                  ("config", "Configurations: planned", self._planned_page("Configurations (variants of one part) are planned. See the Roadmap.")),  # planned
                  ("display", "Display manager: planned", self._planned_page("Display manager (appearances and decals) is planned. See the Roadmap."))]  # planned
@@ -229,6 +239,10 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         self.mass_label.setObjectName("Mono")  # mono numbers
         self.mass_label.setWordWrap(True)  # wrap
         col.addWidget(self.mass_label)  # add
+        self.part_label = QLabel("No features yet.")  # mass of the feature part
+        self.part_label.setObjectName("Mono")  # mono numbers
+        self.part_label.setWordWrap(True)  # wrap
+        col.addWidget(self.part_label)  # add
         col.addStretch(1)  # push up
         return page  # page
 
@@ -499,6 +513,9 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
             self.ctx.report("Warning", "Draw a sketch first (Sketch tab, then Rectangle or Circle)", "cad")  # explain
             return  # stop
         depth = self.depth.value()  # depth
+        if self._ocp_ok():  # exact solid with booleans
+            self._extrude_as_feature(sketch, depth)  # feature history
+            return  # done
         try:  # closed outline needed
             res = sk.extrude(sketch, depth)  # mesh and volume
         except ValueError as exc:  # open sketch
@@ -524,6 +541,167 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
             except ValueError:  # no longer closed
                 continue  # skip
             self.view.add_body(res.triangles, "#9AA4B1", (shift, 0.0, 0.0))  # grey body
+
+    # ---- feature-based part (OpenCASCADE) ------------------------------------------------
+    FEATURE_NAMES = {"extrude": "Extrude", "cut": "Cut", "revolve": "Revolve", "revolved_cut": "Revolved cut", "hole": "Hole", "fillet": "Fillet", "chamfer": "Chamfer",  # tree names
+                     "linear_pattern": "Linear pattern", "circular_pattern": "Circular pattern", "mirror": "Mirror", "shell": "Shell"}  # more names
+
+    def _part_file(self):  # where the feature history is saved
+        return self.ctx.project.path("cad/part.json")  # path
+
+    @staticmethod
+    def _ocp_ok() -> bool:  # the feature engine needs the OpenCASCADE wheel
+        try:  # installed?
+            import OCP  # noqa: F401  OpenCASCADE bindings
+        except ImportError:  # missing
+            return False  # no
+        return True  # yes
+
+    def _new_feature_name(self, tool: str) -> str:  # "Hole 1", "Hole 2", ...
+        base, used = self.FEATURE_NAMES[tool], {f.name for f in self.features}  # taken names
+        n = 1  # counter
+        while f"{base} {n}" in used:  # taken
+            n += 1  # next
+        return f"{base} {n}"  # free name
+
+    def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in ("extrude", "revolve", "hole")], self)  # form
+        return dlg.values() if dlg.exec() else None  # values or cancel
+
+    def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
+        if not self._ocp_ok():  # kernel missing
+            self.ctx.report("Warning", "Feature tools need the OpenCASCADE kernel (pip install cadquery-ocp); the installer includes it.", "cad")  # explain
+            return False  # stop
+        if fui.SPECS[tool][2][0].choices == ("@sketch",) and not self.sketches:  # needs a sketch
+            self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: draw a closed sketch first (Sketch tab, then Rectangle or Circle).", "cad")  # explain
+            return False  # stop
+        if tool in ("fillet", "chamfer", "hole", "shell") and not self.features:  # needs a body
+            self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: build a body first (sketch, then Extrude).", "cad")  # explain
+            return False  # stop
+        if tool in ("linear_pattern", "circular_pattern", "mirror") and not any(f.kind in ("extrude", "revolve", "hole") for f in self.features):  # nothing to repeat
+            self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: add a feature to repeat first.", "cad")  # explain
+            return False  # stop
+        values = self._ask_params(tool)  # dialog
+        return bool(values) and self.add_feature(tool, values)  # add it
+
+    def feat_extrude(self) -> bool: return self._start_feature("extrude")  # ribbon: Extrude
+    def feat_cut(self) -> bool: return self._start_feature("cut")  # ribbon: Extruded cut
+    def feat_revolve(self) -> bool: return self._start_feature("revolve")  # ribbon: Revolve
+    def feat_revolved_cut(self) -> bool: return self._start_feature("revolved_cut")  # ribbon: Revolved cut
+    def feat_hole(self) -> bool: return self._start_feature("hole")  # ribbon: Hole
+    def feat_fillet(self) -> bool: return self._start_feature("fillet")  # ribbon: Fillet
+    def feat_chamfer(self) -> bool: return self._start_feature("chamfer")  # ribbon: Chamfer
+    def feat_linear_pattern(self) -> bool: return self._start_feature("linear_pattern")  # ribbon: Linear pattern
+    def feat_circular_pattern(self) -> bool: return self._start_feature("circular_pattern")  # ribbon: Circular pattern
+    def feat_mirror(self) -> bool: return self._start_feature("mirror")  # ribbon: Mirror
+    def feat_shell(self) -> bool: return self._start_feature("shell")  # ribbon: Shell
+
+    def add_feature(self, tool: str, values: dict) -> bool:  # add one feature to the history and rebuild; False when it does not build
+        kind, params = fui.make_params(tool, values)  # feature kind and parameters
+        if "sketch" in params:  # the dialog gives a sketch name; the feature stores the sketch itself so it survives later edits
+            sketch = next((s for s in self.sketches if s.name == params["sketch"]), None)  # find it
+            if sketch is None:  # gone
+                self.ctx.report("Warning", f"Sketch '{params['sketch']}' not found", "cad")  # explain
+                return False  # stop
+            params["sketch"] = sketch.to_dict()  # frozen copy
+            params["sketch_name"] = sketch.name  # for the tree
+        feature = ftr.Feature(kind, self._new_feature_name(tool), params)  # new step
+        try:  # build before keeping it
+            shape = ftr.build(self.features + [feature])  # whole history
+        except ftr.FeatureError as exc:  # does not build
+            self.ctx.report("Error", f"CAD: {exc}", "cad")  # Problems tab
+            return False  # history unchanged
+        self.features.append(feature)  # keep it
+        self.part_shape = shape  # result
+        self._after_part_change(feature.name)  # save and redraw
+        return True  # done
+
+    def set_suppressed(self, index: int, suppressed: bool) -> bool:  # turn a feature off or on and rebuild
+        old = self.features[index].suppressed  # remember
+        self.features[index].suppressed = suppressed  # change
+        if not self._rebuild_part():  # does not build without/with it
+            self.features[index].suppressed = old  # put it back
+            self._rebuild_part(quiet=True)  # restore the shape
+            return False  # failed
+        self._after_part_change(self.features[index].name)  # save and redraw
+        return True  # done
+
+    def delete_feature(self, index: int) -> bool:  # remove a feature and rebuild
+        gone = self.features.pop(index)  # take it out
+        if self.features and not self._rebuild_part():  # later features need it
+            self.features.insert(index, gone)  # put it back
+            self._rebuild_part(quiet=True)  # restore the shape
+            return False  # failed
+        if not self.features:  # empty part
+            self.part_shape = None  # nothing to show
+        self._after_part_change(gone.name)  # save and redraw
+        return True  # done
+
+    def _rebuild_part(self, quiet: bool = False) -> bool:  # rebuild the shape from the history
+        if not self.features:  # nothing
+            self.part_shape = None  # empty
+            return True  # fine
+        try:  # build
+            self.part_shape = ftr.build(self.features)  # shape
+        except ftr.FeatureError as exc:  # failed
+            if not quiet:  # tell the user
+                self.ctx.report("Error", f"CAD: {exc}", "cad")  # Problems tab
+            return False  # failed
+        return True  # ok
+
+    def _part_density(self) -> float:  # kg/m^3 of the selected material
+        return cad.DENSITIES.get(self.material.currentText(), 1240.0)  # density
+
+    def _after_part_change(self, what: str) -> None:  # save, redraw, update numbers
+        ftr.save_features(self._part_file(), self.features)  # history file
+        text = "No features yet."  # label
+        if self.part_shape is not None:  # a body exists
+            m = ftr.mass_props(self.part_shape, self._part_density())  # volume, mass, inertia
+            text = f"Part (features): volume {m.volume_mm3 / 1000:.2f} cm³, mass {m.mass_kg * 1000:.1f} g ({self.material.currentText()}), CoM {m.com_mm[0]:.1f}, {m.com_mm[1]:.1f}, {m.com_mm[2]:.1f} mm. {ftr.LIMITS}"  # numbers with limits
+            out = self.ctx.project.path("cad")  # folder
+            out.mkdir(parents=True, exist_ok=True)  # make it
+            cad.occt_write_step(self.part_shape, out / "part.step")  # STEP for other tools
+            cad.occt_write_stl(self.part_shape, out / "part.stl")  # STL for the viewport
+            self.ctx.project.model.files["part_step"] = "cad/part.step"  # remember
+            self.ctx.log(f"{what}: part rebuilt, {m.mass_kg * 1000:.1f} g.")  # console
+        self.part_label.setText(text)  # show it
+        self._redraw()  # picture
+        self._refresh_tree()  # tree
+        self.ctx.project.dirty = True  # unsaved change
+
+    def _redraw(self) -> None:  # draw the chassis (when built), the board, legacy extrudes and the feature part
+        self.view.clear()  # new picture
+        if self.result is not None:  # chassis built
+            self.view.add_body(cad.read_stl(self.result.stl), "#F5A524")  # chassis in the CAD hue
+            self.place_board(quiet=True)  # keep the board on top
+        self._show_extrudes()  # bodies made by the older mesh extrude
+        if self.part_shape is not None:  # feature part
+            shift = (self.params.length / 2 + 40.0) if self.result is not None else 0.0  # beside the chassis, not inside it
+            self.view.add_body(cad.read_stl(self.ctx.project.path("cad/part.stl")), "#9AA4B1", (shift, 0.0, 0.0))  # grey body
+
+    def _extrude_as_feature(self, sketch, depth: float) -> None:  # the Extrude button of the sketch page, as a solid feature
+        if self.add_feature("extrude", {"sketch": sketch.name, "depth": depth, "z0": 0.0}):  # build it
+            self.exit_sketch()  # back to 3D
+
+    @staticmethod
+    def _feature_label(f) -> str:  # tree row text with the key size
+        p = f.p  # parameters
+        extra = {"extrude": f"{p.get('depth', 0):g} mm", "revolve": f"{p.get('angle', 360):g}°", "hole": f"Ø{p.get('d', 0):g}", "fillet": f"R{p.get('size', 0):g}",  # sizes
+                 "chamfer": f"{p.get('size', 0):g} mm", "linear_pattern": f"{p.get('count', 0)} x {p.get('source', '')}", "circular_pattern": f"{p.get('count', 0)} x {p.get('source', '')}",  # patterns
+                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm"}.get(f.kind, "")  # more
+        return f"{f.name} ({extra})" + (" [suppressed]" if f.suppressed else "")  # row
+
+    def _tree_menu(self, pos) -> None:  # right-click on a feature row: suppress, unsuppress, delete
+        item = self.tree.itemAt(pos)  # row under the mouse
+        index = item.data(0, Qt.UserRole) if item is not None else None  # feature number
+        if index is None:  # not a feature
+            return  # nothing
+        menu = QMenu(self.tree)  # menu
+        f = self.features[index]  # feature
+        menu.addAction("Unsuppress" if f.suppressed else "Suppress", lambda: self.set_suppressed(index, not f.suppressed))  # toggle
+        menu.addAction("Delete", lambda: self.delete_feature(index))  # remove
+        menu.popup(self.tree.viewport().mapToGlobal(pos))  # show it
+        self._last_tree_menu = menu  # keep for tests
 
     def _show_task_pane(self, index: int) -> None:  # switch the right task pane
         if index == 1:  # File explorer
@@ -631,11 +809,18 @@ class Workspace(WorkspaceWidget):  # Mechanical CAD
         used = {ex["sketch"] for ex in getattr(self, "extrudes", [])}  # sketches consumed by an extrude
         for ex in getattr(self, "extrudes", []):  # extrudes from your own sketches
             rows.append((f"{ex['name']} ({ex['depth']:g} mm)", [ex["sketch"]]))  # feature with its sketch
+        feat_rows = [(self._feature_label(f), [f.p.get("sketch_name")] if f.p.get("sketch_name") else [], i) for i, f in enumerate(getattr(self, "features", []))]  # feature history, in build order
+        used |= {f.p["sketch_name"] for f in getattr(self, "features", []) if f.p.get("sketch_name")}  # sketches consumed by a feature
         for sketch in getattr(self, "sketches", []):  # sketches not yet extruded
             if sketch.name not in used:  # free sketch
                 rows.append((f"{sketch.name} ({len(sketch.entities)} entities)", []))  # row
         for text, kids in rows:  # each row
             item = QTreeWidgetItem(root, [text])  # row
+            for kid in kids:  # its sketch
+                QTreeWidgetItem(item, [kid])  # child row
+        for text, kids, index in feat_rows:  # feature history rows (right-click: suppress, delete)
+            item = QTreeWidgetItem(root, [text])  # row
+            item.setData(0, Qt.UserRole, index)  # which feature
             for kid in kids:  # its sketch
                 QTreeWidgetItem(item, [kid])  # child row
         if self.ctx.project.model.files.get("kicad_pcb"):  # a board exists
