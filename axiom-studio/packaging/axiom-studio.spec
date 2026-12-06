@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules  # hook help
 datas = [("../src/axiom/engines/freecad_host.py", "axiom/engines")]  # script run inside FreeCAD
 binaries = []  # extra DLLs
 hidden = collect_submodules("axiom")  # include lazily loaded workspaces
-for package in ("OCP", "gmsh", "snap7", "asyncua", "pypdf", "serial", "keyring", "anthropic"):  # optional engines and libraries loaded at run time
+for package in ("OCP", "gmsh", "snap7", "asyncua", "pypdf", "serial", "keyring", "anthropic", "panda3d", "direct"):  # optional engines and libraries loaded at run time
     try:  # a package may be missing on the build machine
         d, b, h = collect_all(package)  # its data, DLLs and modules
         datas += d  # add data files

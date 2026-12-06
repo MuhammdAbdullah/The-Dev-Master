@@ -12,9 +12,10 @@ import math  # arm angles
 from dataclasses import asdict, dataclass, field  # records
 from typing import Any  # generic values
 
+BELT_Z = 0.8  # belt top height above the floor (m), a common working height; shared by the 3D view and the physics world
 MASS_KG = {"plastic": 0.5, "metal": 2.0}  # box mass by kind, for the scale (placeholder values)
-FIDELITY = "Low"  # fidelity label shown with every result
-LIMITS = "2D kinematic model: no tipping, friction or bounce; ideal sensors; motor and cylinder speeds are constant."  # stated limits
+FIDELITY = "Low"  # fidelity label of the 2D kinematic model
+LIMITS = "2D kinematic model: no tipping, friction or bounce; ideal sensors; motor and cylinder speeds are constant."  # stated limits of the 2D model
 
 
 @dataclass  # one box moving through the cell
@@ -26,6 +27,12 @@ class Box:  # a product
     size: float = 0.2  # side length (m)
     state: str = "free"  # free, held (by the arm), done (in a bin), dropped (fell off)
     where: str = ""  # bin name when done
+    h: float = 0.0  # height (m); 0 = a cube of side size
+    z: float = 0.0  # centre height above the floor (m); set by the physics engine (0 in the 2D model)
+    quat: tuple = (1.0, 0.0, 0.0, 0.0)  # orientation (w, x, y, z) from the physics engine; upright in the 2D model
+
+    def height(self) -> float:  # real height of the box (m)
+        return self.h if self.h > 0 else self.size  # cube when no height is set
 
 
 @dataclass  # base record for every scene part
@@ -33,6 +40,7 @@ class Part:  # anything placed in the scene
     name: str  # unique name
     x: float = 0.0  # position x (m)
     y: float = 0.0  # position y (m)
+    z: float = 0.0  # level above the standard height (m): raises the part in 3D and in physics (the 2D model ignores it)
 
     kind = "part"  # type name for saving
 
@@ -82,6 +90,8 @@ class Emitter(Part):  # drops a new box every period
     pattern: str = "plastic,metal"  # kinds in turn
     enable_tag: str = ""  # BOOL tag that enables it (empty = always)
     max_boxes: int = 0  # stop after this many (0 = no limit)
+    box_size: float = 0.2  # side of the boxes it makes (m)
+    box_height: float = 0.0  # height of the boxes (m); 0 = cubes, more than box_size = tall boxes that can tip
 
     kind = "emitter"  # type name
 
@@ -337,6 +347,10 @@ class RobotArm(Part):  # picks a box at pick, places it at place
     joint_speed: float = 180.0  # top joint speed (degrees per second)
     height: float = 1.0  # height of the arm above the floor (m), for the 3D view
     stroke_z: float = 0.15  # vertical quill stroke (m)
+    place_cols: int = 1  # place pattern: columns along x (palletizing grid; 1 = always the same place point)
+    place_rows: int = 1  # place pattern: rows along y
+    place_pitch: float = 0.25  # place pattern spacing (m), centred on the place point
+    placed: int = 0  # boxes placed so far (picks the next grid slot), state
     phase: str = "home"  # home, to_pick, grip, to_place, release, to_home, done, fault
     t: float = 0.0  # time in the current phase
     holding: int = -1  # box id held (-1 none)
@@ -360,6 +374,12 @@ class RobotArm(Part):  # picks a box at pick, places it at place
 
     def outputs(self) -> dict[str, str]:  # tags written
         return {k: v for k, v in (("busy", self.busy_tag), ("done", self.done_tag), ("fault", self.fault_tag)) if v}  # status
+
+    def place_point(self) -> tuple[float, float]:  # next slot of the place pattern (fills row by row, then starts again on top)
+        cols, rows = max(1, self.place_cols), max(1, self.place_rows)  # grid size
+        k = self.placed % (cols * rows)  # slot number
+        c, r = k % cols, k // cols  # column and row
+        return (self.place_x + (c - (cols - 1) / 2) * self.place_pitch, self.place_y + (r - (rows - 1) / 2) * self.place_pitch)  # slot centre
 
     def home(self) -> tuple[float, float]:  # tool home position (arm folded, pointing up)
         return self.x, self.y + 0.3  # near the base
@@ -424,14 +444,14 @@ class RobotArm(Part):  # picks a box at pick, places it at place
         return f >= 1.0  # finished?
 
     def go_home(self) -> None:  # park at home (reset)
-        self.phase, self.t, self.holding, self.fault, self.tool_z = "home", 0.0, -1, "", 0.0  # state
+        self.phase, self.t, self.holding, self.fault, self.tool_z, self.placed = "home", 0.0, -1, "", 0.0, 0  # state
         q = self.ik(*self.home())  # home joints
         if q is not None:  # reachable
             self.q1, self.q2 = q  # joints
         self.tool_x, self.tool_y = self.fk(self.q1, self.q2)  # tool
 
 
-RUN_STATE = ("pos", "vel", "v", "phase", "t", "holding", "tool_x", "tool_y", "tool_z", "q1", "q2", "fault", "count", "up")  # fields that are simulation state, not layout
+RUN_STATE = ("pos", "vel", "v", "phase", "t", "holding", "tool_x", "tool_y", "tool_z", "q1", "q2", "fault", "count", "up", "placed")  # fields that are simulation state, not layout
 PART_TYPES: dict[str, type[Part]] = {c.kind: c for c in (Conveyor, Emitter, PhotoEye, ProximitySensor, CapacitiveSensor, DistanceSensor, VisionSensor, Scale, Encoder, Stopper, Pusher, Bin, LightTower, Button, RobotArm, LinearAxis)}  # by type name
 
 
@@ -449,6 +469,27 @@ class Scene:  # the whole cell
         self.dropped = 0  # boxes that fell off
         self.collected: dict[str, dict[str, int]] = {}  # bin -> kind -> count
         self._emit_t: dict[str, float] = {}  # emitter -> time since last box
+        self.physics: Any = None  # rigid-body world (engines.factory_physics.PhysicsWorld) or None for the 2D kinematic model
+
+    # ---- physics ----------------------------------------------------------
+    def enable_physics(self, on: bool = True) -> bool:  # switch rigid-body physics on or off; False when the engine is missing
+        if not on:  # back to the 2D kinematic model
+            if self.physics is not None:  # a world exists
+                self.physics.close()  # free it
+            self.physics = None  # kinematic
+            return True  # done
+        from . import factory_physics  # late import: the 2D model works without the physics engine
+        if not factory_physics.available():  # Panda3D (with Bullet) not installed
+            return False  # stay kinematic
+        if self.physics is None:  # first time
+            self.physics = factory_physics.PhysicsWorld(self)  # new world
+        self.physics.rebuild()  # static and kinematic bodies from the layout, boxes from the scene
+        return True  # on
+
+    def fidelity(self) -> tuple[str, str]:  # (fidelity label, limits) of the model now in use
+        if self.physics is not None:  # rigid-body physics
+            return self.physics.FIDELITY, self.physics.LIMITS  # physics labels
+        return FIDELITY, LIMITS  # 2D model labels
 
     # ---- editing ----------------------------------------------------------
     def add(self, part: Part) -> Part:  # place a part
@@ -494,6 +535,8 @@ class Scene:  # the whole cell
                 p.up = p.normally_up  # rest position
             if isinstance(p, Button) and not p.latching:  # momentary button
                 p.pressed = False  # released
+        if self.physics is not None:  # rigid-body world
+            self.physics.rebuild()  # layout may have changed in Edit mode; boxes cleared
         self._write_sensors()  # outputs match the empty scene
 
     # ---- simulation -------------------------------------------------------
@@ -508,7 +551,10 @@ class Scene:  # the whole cell
         self._conveyors(dt)  # belts
         self._arms(dt)  # robot
         self._axes(dt)  # servo axes
-        self._settle()  # bins and falls
+        if self.physics is not None:  # rigid-body physics moves the boxes
+            self.physics.step(dt)  # integrate, then bins and falls from the real 3D positions
+        else:  # 2D kinematic model
+            self._settle()  # bins and falls
         self._write_sensors(dt)  # sensor outputs
 
     def _emitters(self, dt: float) -> None:  # create boxes
@@ -524,7 +570,7 @@ class Scene:  # the whole cell
                 continue  # wait for space
             kinds = [k.strip() for k in e.pattern.split(",") if k.strip()] or ["plastic"]  # pattern
             kind = kinds[self.emitted % len(kinds)]  # next kind
-            self.boxes.append(Box(self.next_id, e.x, e.y, kind))  # new box
+            self.boxes.append(Box(self.next_id, e.x, e.y, kind, size=e.box_size, h=e.box_height))  # new box
             self.next_id += 1  # numbering
             self.emitted += 1  # count
             self._emit_t[e.name] = 0.0  # restart the period
@@ -534,6 +580,8 @@ class Scene:  # the whole cell
             target = p.stroke if self._tag(p.extend_tag) else 0.0  # where the plate goes
             step = p.speed * dt  # travel this tick
             p.pos = min(target, p.pos + step) if p.pos < target else max(target, p.pos - step)  # move
+            if self.physics is not None:  # the plate is a kinematic body in the physics world
+                continue  # boxes are pushed by real contact
             face = p.face_y()  # plate face
             for b in self.boxes:  # boxes in front of the plate
                 if b.state != "free" or abs(b.x - p.x) > (p.plate + b.size) / 2:  # not in the plate's band
@@ -561,8 +609,8 @@ class Scene:  # the whole cell
                 c.v = min(want, c.v + dv) if want > c.v else max(want, c.v - dv)  # ramp towards it
             else:  # instant
                 c.v = want  # follow at once
-            if c.v == 0:  # stopped
-                continue  # nothing moves
+            if c.v == 0 or self.physics is not None:  # stopped, or the physics engine moves boxes by belt friction
+                continue  # nothing moves here
             fwd = c.v > 0  # direction
             riders = sorted((b for b in self.boxes if b.state == "free" and c.on_belt(b)), key=lambda b: -c.along(b.x, b.y)[0] if fwd else c.along(b.x, b.y)[0])  # front box first
             blades = []  # blade positions along this belt that face the boxes
@@ -620,7 +668,7 @@ class Scene:  # the whole cell
                     a.tool_z = 0.0  # up
                     if a.holding == -2:  # empty-handed
                         a.holding = -1  # nothing held
-                    a.phase, a.t = ("to_place", 0.0) if a.begin_move((a.place_x, a.place_y)) else ("fault", 0.0)  # move to place
+                    a.phase, a.t = ("to_place", 0.0) if a.begin_move(a.place_point()) else ("fault", 0.0)  # move to the next place slot
             elif a.phase == "to_place":  # carrying
                 if a.follow():  # arrived
                     a.phase, a.t = "release", 0.0  # release
@@ -631,6 +679,7 @@ class Scene:  # the whole cell
                         if b.id == a.holding:  # found
                             b.state = "free"  # dropped at the place point
                     a.holding = -1  # empty
+                    a.placed += 1  # next slot of the place pattern
                 if a.t >= a.grip_time:  # lifted
                     a.tool_z = 0.0  # up
                     a.phase, a.t = ("to_home", 0.0) if a.begin_move(a.home()) else ("fault", 0.0)  # go home
@@ -687,20 +736,26 @@ class Scene:  # the whole cell
     def _near_emitter(self, b: Box) -> bool:  # boxes appear on top of the emitter
         return any(abs(b.x - e.x) < 0.15 and abs(b.y - e.y) < 0.15 for e in self.of(Emitter))  # close to one
 
+    def _in_band(self, b: Box, p: Part) -> bool:  # is the box at the sensor's working height (always True in the 2D model)
+        if self.physics is None:  # 2D model has no heights
+            return True  # every box counts
+        return abs((b.z - b.height() / 2) - (BELT_Z + p.z)) < 0.12  # box bottom near the belt top the sensor watches
+
     def _write_sensors(self, dt: float = 0.0) -> None:  # sensor and status outputs into tags
+        ph = self.physics  # rigid-body world (raycast sensors) or None
         for p in self.parts.values():  # each part
             if isinstance(p, Conveyor) and p.speed_fb_tag:  # drive speed feedback
                 self.tags[p.speed_fb_tag] = int(round(abs(p.v) / p.speed * 1000)) if p.speed else 0  # 0..1000
             elif isinstance(p, DistanceSensor) and p.tag:  # analog distance
-                d = p.measure(self.boxes)  # metres
+                d = ph.ray_distance(p) if ph is not None else p.measure(self.boxes)  # metres (a real raycast with physics)
                 if p.noise:  # optional measurement error (repeatable pseudo-noise from the clock)
                     d += p.noise * p.range_max * math.sin(self.time * 917.0)  # small error
                 self.tags[p.tag] = int(round(max(0.0, min(1.0, d / p.range_max)) * 1000))  # scaled 0..1000
             elif isinstance(p, VisionSensor) and p.tag:  # box kind as a number
-                seen = [b for b in self.boxes if b.state == "free" and math.hypot(b.x - p.x, b.y - p.y) <= p.reach]  # boxes in view
+                seen = [b for b in self.boxes if b.state == "free" and math.hypot(b.x - p.x, b.y - p.y) <= p.reach and self._in_band(b, p)]  # boxes in view
                 self.tags[p.tag] = p.code_for(seen[0].kind) if seen else 0  # code
             elif isinstance(p, Scale) and p.tag:  # load cell
-                on = [b for b in self.boxes if b.state == "free" and abs(b.x - p.x) <= p.w / 2 and abs(b.y - p.y) <= p.h / 2]  # boxes on the plate
+                on = [b for b in self.boxes if b.state == "free" and abs(b.x - p.x) <= p.w / 2 and abs(b.y - p.y) <= p.h / 2 and self._in_band(b, p)]  # boxes on the plate
                 self.tags[p.tag] = int(round(sum(MASS_KG.get(b.kind, 1.0) for b in on) * 1000))  # grams
             elif isinstance(p, Encoder):  # belt travel counter
                 belt = self.parts.get(p.conveyor)  # its conveyor
@@ -715,10 +770,13 @@ class Scene:  # the whole cell
                     tgt = max(0.0, min(p.stroke, float(self._tag(p.target_tag, 0)) / 1000.0)) if p.target_tag else p.pos  # target
                     self.tags[p.in_pos_tag] = abs(p.pos - tgt) < 0.001 and abs(p.vel) < 1e-6  # settled
             elif isinstance(p, PhotoEye) and p.tag:  # photo-eye
-                blocked = any(b.state != "done" and abs(b.x - p.x) <= b.size / 2 and abs(b.y - p.y) <= p.span / 2 for b in self.boxes)  # beam broken
+                if ph is not None:  # physics: a real ray across the belt
+                    blocked = ph.beam_blocked(p)  # any box body on the beam
+                else:  # 2D model: box square over the beam line
+                    blocked = any(b.state != "done" and abs(b.x - p.x) <= b.size / 2 and abs(b.y - p.y) <= p.span / 2 for b in self.boxes)  # beam broken
                 self.tags[p.tag] = (not blocked) if p.invert else blocked  # output
             elif isinstance(p, ProximitySensor) and p.tag:  # proximity
-                self.tags[p.tag] = any(math.hypot(b.x - p.x, b.y - p.y) <= p.reach + b.size / 2 and (b.kind == "metal" or not p.metal_only) for b in self.boxes if b.state == "free")  # in range
+                self.tags[p.tag] = any(math.hypot(b.x - p.x, b.y - p.y) <= p.reach + b.size / 2 and (b.kind == "metal" or not p.metal_only) and self._in_band(b, p) for b in self.boxes if b.state == "free")  # in range
             elif isinstance(p, Pusher):  # reed switches
                 if p.extended_tag:  # fully out
                     self.tags[p.extended_tag] = p.pos >= p.stroke - 1e-6  # output

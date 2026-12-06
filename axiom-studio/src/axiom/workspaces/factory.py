@@ -25,7 +25,8 @@ from ..engines import factory_3d as f3  # 3D model and STEP export
 from ..engines import factory_sim as fs  # scene model
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
 from .factory_cell import load_factory_cell, session_for  # shared session
-from .factory_view3d import FactoryView3D  # 3D view
+from ..engines.factory_edit import SceneEditor  # edit commands with undo (2D and 3D views)
+from .factory_view3d import FactoryView3D  # simple 3D view (fallback when the game engine cannot start)
 
 COLOURS = {"conveyor": "#4B5563", "emitter": "#38BDF8", "photo_eye": "#FACC15", "proximity": "#A78BFA",  # part colours
            "pusher": "#F97316", "bin": "#334155", "light_tower": "#84CC16", "button": "#F87171", "robot_arm": "#22D3EE",  # more
@@ -35,6 +36,7 @@ PALETTE = [("conveyor", "Belt conveyor"), ("emitter", "Emitter"), ("photo_eye", 
            ("capacitive", "Capacitive sensor"), ("distance", "Distance sensor"), ("vision", "Vision sensor"), ("scale", "Scale"),  # sensors
            ("encoder", "Belt encoder"), ("stopper", "Stopper"), ("pusher", "Pusher"), ("linear_axis", "Servo axis + gripper"),  # actuators
            ("bin", "Bin"), ("robot_arm", "SCARA arm"), ("light_tower", "Stack light"), ("button", "Push button")]  # more
+CAMERA_MODES = [("Orbit", "orbit"), ("Fly", "fly"), ("Walk", "walk"), ("Follow box", "follow")]  # camera choices for the game view
 SPEEDS = [("Real time (1x)", 1.0), ("Half speed (0.5x)", 0.5), ("Double speed (2x)", 2.0), ("Fast (not paced)", 0.0)]  # clock choices
 
 
@@ -66,6 +68,15 @@ def palette_icon(kind: str) -> QIcon:  # our own simple pictures (no vendor art)
         p.drawRect(10, 10, 28, 28)  # square
     p.end()  # done
     return QIcon(pm)  # icon
+
+
+class PaletteList(QListWidget):  # parts catalogue that can be dragged into the 3D view
+    def mimeData(self, items):  # drag data: "axiom-part:<kind>"
+        from PySide6.QtCore import QMimeData  # drag payload
+        data = QMimeData()  # payload
+        if items:  # one part type
+            data.setText("axiom-part:" + items[0].data(Qt.UserRole))  # type name
+        return data  # payload
 
 
 class SceneView(QWidget):  # top-down drawing of the cell
@@ -176,7 +187,7 @@ class SceneView(QWidget):  # top-down drawing of the cell
             tl = self.to_px(b.x - b.size / 2, b.y + b.size / 2)  # top left
             p.fillRect(QRectF(tl.x(), tl.y(), b.size * s, b.size * s), QColor("#9CA3AF" if b.kind == "metal" else "#D97706"))  # metal grey, plastic brown
         p.setPen(QColor("#A9B1BF"))  # footer colour
-        p.drawText(8, self.height() - 8, f"t = {self.scene.time:.1f} s   boxes in: {self.scene.emitted}   dropped: {self.scene.dropped}   Fidelity {fs.FIDELITY}: {fs.LIMITS}")  # status line with limits
+        p.drawText(8, self.height() - 8, f"t = {self.scene.time:.1f} s   boxes in: {self.scene.emitted}   dropped: {self.scene.dropped}   Fidelity {self.scene.fidelity()[0]}" + ("" if self.scene.physics is not None else f": {fs.LIMITS}"))  # status line (physics limits are in the note under the views)
         p.end()  # done
 
     def part_at(self, pos: QPointF) -> str | None:  # part under the mouse
@@ -198,6 +209,7 @@ class SceneView(QWidget):  # top-down drawing of the cell
                 part.pressed = not part.pressed if part.latching else True  # press
         elif name:  # Edit mode: start dragging
             self.drag = name  # drag it
+            self.ws.editor.begin()  # one undo step per drag
         self.ws.show_props(name)  # inspector
         self.update()  # redraw
 
@@ -230,11 +242,13 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         self.running = False  # Edit mode
         self.tree.setHeaderLabel("Parts")  # palette header
         self.tree.hide()  # the picture grid replaces the tree
-        self.palette = QListWidget()  # picture grid
+        self.palette = PaletteList()  # picture grid (drag a part into the 3D view, or double-click)
         self.palette.setViewMode(QListWidget.IconMode)  # grid of pictures
         self.palette.setIconSize(QSize(48, 48))  # picture size
         self.palette.setGridSize(QSize(96, 80))  # cell size
         self.palette.setResizeMode(QListWidget.Adjust)  # wrap
+        self.palette.setDragEnabled(True)  # drag parts into the 3D view
+        self.palette.setMovement(QListWidget.Static)  # items stay in place in the grid
         for kind, title in PALETTE:  # each part type
             item = QListWidgetItem(palette_icon(kind), title)  # picture and name
             item.setData(Qt.UserRole, kind)  # type
@@ -270,22 +284,41 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
             self.speed.addItem(text, val)  # entry
         self.speed.currentIndexChanged.connect(lambda _i: self.session.set_speed(self.speed.currentData()))  # change pacing
         bar.addWidget(self.speed)  # add
+        from PySide6.QtWidgets import QCheckBox  # tick box
+        self.physics_box = QCheckBox("Physics")  # rigid-body physics on or off
+        self.physics_box.setToolTip("Real rigid-body physics (Bullet in the Panda3D engine): boxes fall, tip, collide and stack. Off = 2D kinematic model.")  # explain
+        self.physics_box.setChecked(self.session.physics)  # current choice
+        self.physics_box.toggled.connect(self.set_physics)  # switch
+        bar.addWidget(self.physics_box)  # add
         bar.addStretch(1)  # gap
         from .hardware_link import LinkBadge  # hardware link status (late import: same session module)
         self.link_badge = LinkBadge(self.session)  # hardware status + always-visible Disconnect
         bar.addWidget(self.link_badge)  # right end of the first row
         self.canvas_layout.addLayout(bar)  # first row: run controls
         bar = QHBoxLayout()  # second row: scene and file actions
-        for text, slot in (("Reset", self.reset), ("FC-1 template", self.load_fc1), ("Iso", lambda: self.view3d.set_view("Isometric", -35.0, 25.0)),  # actions
-                           ("Top", lambda: self.view3d.set_view("Top", 0.0, 89.0)), ("Export STEP", self.export_step), ("FreeCAD macro", self.send_to_freecad), ("Save", self.save)):  # more
+        self.editor = SceneEditor(self.session.scene)  # undo history and edit commands shared by both views
+        self.view3d = self._make_view3d()  # game-engine view, or the simple view when the engine cannot start
+        self.game = not isinstance(self.view3d, FactoryView3D)  # True with the game engine
+        for text, slot in (("Reset", self.reset), ("FC-1 template", self.load_fc1), ("Undo", self.undo), ("Redo", self.redo), ("Iso", lambda: self.view3d.set_view("Isometric", -35.0, 25.0)),  # actions
+                           ("Top", lambda: self.view3d.set_view("Top", 0.0, 89.0)), ("Front", lambda: self.view3d.set_view("Front", 0.0, 8.0)), ("Export STEP", self.export_step), ("FreeCAD macro", self.send_to_freecad), ("Save", self.save)):  # more
             b = QPushButton(text)  # button
             b.clicked.connect(slot)  # action
             bar.addWidget(b)  # add
+        if self.game:  # game-engine controls
+            bar.addWidget(QLabel("Camera"))  # label
+            self.camera_pick = QComboBox()  # camera mode
+            for text, mode in CAMERA_MODES:  # each mode
+                self.camera_pick.addItem(text, mode)  # entry
+            self.camera_pick.currentIndexChanged.connect(lambda _i: self.view3d.set_camera_mode(self.camera_pick.currentData()))  # switch
+            bar.addWidget(self.camera_pick)  # add
+            self.xray_btn = QPushButton("X-ray")  # see-through parts
+            self.xray_btn.setCheckable(True)  # toggle
+            self.xray_btn.toggled.connect(self.view3d.set_xray)  # switch
+            bar.addWidget(self.xray_btn)  # add
         bar.addStretch(1)  # push left
         self.canvas_layout.addLayout(bar)  # second row
         self.views = QSplitter(Qt.Horizontal)  # 2D and 3D side by side
         self.view = SceneView(self)  # 2D scene drawing
-        self.view3d = FactoryView3D()  # 3D view of the same scene
         self.views.addWidget(self.view)  # left
         self.views.addWidget(self.view3d)  # right
         self.canvas_layout.addWidget(self.views, 1)  # fill
@@ -313,7 +346,54 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
 
 
 
+    def _make_view3d(self):  # the 3D view: Panda3D game view when it starts, else the simple mesh view
+        from . import factory_game_view as gv  # game view (needs Panda3D)
+        try:  # the engine may be missing or the driver may refuse
+            if gv.can_use():  # engine running
+                v = gv.FactoryGameView(self.editor)  # game view
+                v.on_select = self._select_from_3d  # selection sync
+                v.on_edited = self._edited_in_3d  # layout sync
+                v.on_add = lambda kind, x, y: self.add_part(kind, x, y)  # palette drop
+                return v  # use it
+        except Exception as exc:  # engine trouble: say so and fall back
+            self.ctx.log(f"3D game engine unavailable, using the simple 3D view: {exc}")  # console
+        from ..ui import game_engine as ge  # error text
+        if ge.error():  # why it could not start
+            self.ctx.log(ge.error() + " Using the simple 3D view.")  # console
+        return FactoryView3D()  # fallback
+
+    def _select_from_3d(self, name: str | None) -> None:  # a part was clicked in 3D
+        self.view.selected = name  # same selection in 2D
+        self.show_props(name)  # inspector
+        self.view.update()  # redraw 2D
+
+    def _edited_in_3d(self) -> None:  # layout changed in 3D (move, rotate, level, delete, paste, undo)
+        self.ctx.project.dirty = True  # unsaved
+        self.view.update()  # 2D follows
+        self.show_props(self.view3d.selected if self.game else self.view.selected)  # inspector shows new values
+        self.view.selected = self.view3d.selected if self.game else self.view.selected  # same selection
+
+    def undo(self) -> None:  # Undo button / Ctrl+Z
+        if self.editor.undo():  # changed
+            self.ctx.project.dirty = True  # unsaved
+            self.refresh()  # redraw
+
+    def redo(self) -> None:  # Redo button / Ctrl+Y
+        if self.editor.redo():  # changed
+            self.ctx.project.dirty = True  # unsaved
+            self.refresh()  # redraw
+
+    def set_physics(self, on: bool) -> None:  # Physics tick box
+        self.session.physics = on  # remember the choice
+        if self.running:  # switch the live scene now
+            if not self.session.apply_physics() and on:  # engine missing
+                self.note.setText("Physics engine (Panda3D with Bullet) is not installed; using the 2D model.")  # explain
+        self.refresh()  # redraw
+
     def refresh(self) -> None:  # redraw everything from the session
+        self.editor.rebind(self.session.scene)  # the session may have loaded another scene
+        if self.game:  # run state for clicks
+            self.view3d.running = self.running  # buttons in Run, editing in Edit
         rows = self.session.scene.tag_list()  # tags
         self.tag_table.setRowCount(len(rows))  # rows
         for r, (tag, direction, _part, _role) in enumerate(rows):  # each tag
@@ -347,16 +427,21 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         except ValueError:  # bad number
             self.ctx.report("Error", f"{part.name}.{field_name}: {text} is not valid", "factory")  # report
             return  # keep the old value
+        self.editor.begin()  # one undo step
         setattr(part, field_name, value)  # store
         self.ctx.project.dirty = True  # unsaved
         self.refresh()  # redraw
 
-    def add_part(self, kind: str) -> fs.Part:  # place a new part from the palette
-        n = 1  # number suffix
-        while f"{kind}_{n}" in self.session.scene.parts:  # unique name
-            n += 1  # next
-        part = fs.PART_TYPES[kind](f"{kind}_{n}", 1.0 + 0.3 * n, 1.0)  # new part near the top left
-        self.session.scene.add(part)  # add
+    def add_part(self, kind: str, x: float | None = None, y: float | None = None) -> fs.Part:  # place a new part from the palette (at x, y when dropped in 3D)
+        self.editor.begin()  # one undo step
+        if x is not None and y is not None:  # dropped at a point
+            part = self.editor.add(kind, x, y)  # snapped to the grid
+        else:  # double-click: near the top left
+            n = 1  # number suffix
+            while f"{kind}_{n}" in self.session.scene.parts:  # unique name
+                n += 1  # next
+            part = fs.PART_TYPES[kind](f"{kind}_{n}", 1.0 + 0.3 * n, 1.0)  # new part
+            self.session.scene.add(part)  # add
         self.ctx.project.dirty = True  # unsaved
         self.refresh()  # redraw
         return part  # the part
@@ -422,7 +507,8 @@ class Workspace(WorkspaceWidget):  # the factory scene workspace
         self.session.advance(self.timer.interval() / 1000.0)  # due ticks (fast mode: half a second of simulated time)
         pace = self.session.pacer.stats.summary() if self.session.pacer is not None else "Fast mode: not paced to the wall clock."  # timing line
         who = "real hardware (" + self.session.link.mode.upper() + ")" if self.session.link.active else "the PLC simulator"  # who drives the scene
-        self.note.setText(f"Running on {who}. {pace} 3D: {f3.LIMITS_3D}")  # status with the stated limits
+        fid, lim = self.session.scene.fidelity()  # model in use
+        self.note.setText(f"Running on {who}. {pace} Scene model: fidelity {fid}. {lim} 3D: {f3.LIMITS_3D}")  # status with the stated limits
         self._after_step()  # faults and redraw
 
     def advance(self, seconds: float = 0.05) -> None:  # run a fixed amount of simulated time (tests, single-step)

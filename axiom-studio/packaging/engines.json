@@ -331,6 +331,20 @@
       ]
     }
   ],
+  "python_engines": [
+    {
+      "id": "panda3d",
+      "title": "Panda3D 1.10 game engine with Bullet physics",
+      "version": "1.10.16",
+      "licence": "BSD-3-Clause (bundled Bullet physics: zlib)",
+      "homepage": "https://www.panda3d.org",
+      "source": "https://github.com/panda3d/panda3d/tree/v1.10.16",
+      "used_by": "Factory scene: GPU 3D view, rigid-body physics, raycast sensors",
+      "required": true,
+      "pip": "panda3d==1.10.16",
+      "import_check": "panda3d.bullet"
+    }
+  ],
   "wsl": {
     "id": "wsl",
     "distro": "AxiomStudio",

@@ -16,8 +16,8 @@ from pathlib import Path  # file paths
 from . import factory_sim as fs  # scene model
 from .step_writer import Solid, box, cylinder, prism, write_step  # solids and the STEP writer
 
-BELT_Z = 0.8  # belt top height above the floor (m), a common working height
-LIMITS_3D = "3D stand-in shapes generated from the 2D layout; not real device models."  # stated limits
+BELT_Z = fs.BELT_Z  # belt top height above the floor (m), shared with the physics world
+LIMITS_3D = "3D stand-in shapes generated from the scene layout; not real device models."  # stated limits
 
 Tri = tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]  # one triangle
 
@@ -60,17 +60,55 @@ def _belt_rect(c: fs.Conveyor) -> tuple[float, float, float, float]:  # conveyor
     return c.x - c.width / 2, c.y, c.width, c.length  # along y
 
 
-def bodies(scene: fs.Scene, include_boxes: bool = True) -> list[Body]:  # every solid of the cell, as it is now
+def _lift(solid: Solid, dz: float) -> Solid:  # move a solid up by dz millimetres (part levels)
+    return Solid(solid.name, [[(x, y, z + dz) for x, y, z in face] for face in solid.faces])  # shifted copy
+
+
+def rotate_point(q: tuple[float, float, float, float], v: tuple[float, float, float]) -> tuple[float, float, float]:  # rotate a vector by a unit quaternion (w, x, y, z)
+    w, qx, qy, qz = q  # parts
+    tx, ty, tz = 2 * (qy * v[2] - qz * v[1]), 2 * (qz * v[0] - qx * v[2]), 2 * (qx * v[1] - qy * v[0])  # t = 2 q x v
+    return (v[0] + w * tx + (qy * tz - qz * ty), v[1] + w * ty + (qz * tx - qx * tz), v[2] + w * tz + (qx * ty - qy * tx))  # v + w t + q x t
+
+
+def box_pose(scene: fs.Scene, b: fs.Box) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:  # centre (m) and orientation of a box
+    if scene.physics is not None and b.z > 0:  # real pose from the physics engine
+        return (b.x, b.y, b.z), b.quat  # as simulated
+    h = b.height()  # height
+    z0 = BELT_Z  # 2D model: sits on the belt
+    for a in scene.of(fs.RobotArm):  # held by an arm: rides with the quill
+        if a.holding == b.id:  # this one
+            z0 = BELT_Z + a.z + (a.stroke_z - a.tool_z)  # bottom at the belt top when the quill is fully down
+    for ax in scene.of(fs.LinearAxis):  # held by a gripper axis
+        if ax.holding == b.id:  # this one
+            z0 = BELT_Z + ax.z + 0.02  # just above the belt
+    return (b.x, b.y, z0 + h / 2), (1.0, 0.0, 0.0, 0.0)  # upright
+
+
+def box_solid(name: str, centre: tuple[float, float, float], half: tuple[float, float, float], q: tuple[float, float, float, float]) -> Solid:  # oriented box in millimetres
+    cx, cy, cz = centre  # centre (m)
+    hx, hy, hz = half  # half sizes (m)
+    corners = {}  # corner index -> rotated point (mm)
+    for i, (sx, sy, sz) in enumerate(((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))):  # eight corners
+        rx, ry, rz = rotate_point(q, (sx * hx, sy * hy, sz * hz))  # rotated offset
+        corners[i] = (_mm(cx + rx), _mm(cy + ry), _mm(cz + rz))  # world mm
+    loops = ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))  # faces, counter-clockwise from outside
+    return Solid(name, [[corners[i] for i in loop] for loop in loops])  # six faces
+
+
+def bodies(scene: fs.Scene, include_boxes: bool = True, parts: list[str] | None = None) -> list[Body]:  # every solid of the cell, as it is now (parts: only these)
     out: list[Body] = []  # result
     tags = scene.tags  # live values (lamps)
     for p in scene.parts.values():  # each part
+        if parts is not None and p.name not in parts:  # not asked for
+            continue  # skip
         n = p.name  # short name
+        first = len(out)  # bodies of this part start here (for the level lift)
         if isinstance(p, fs.Conveyor):  # frame, belt and four legs
             x0, y0, lx, ly = _belt_rect(p)  # footprint
             out.append(Body(n, _box(f"{n}_frame", x0, y0, BELT_Z - 0.12, lx, ly, 0.1), "#4B5563"))  # side frame
             out.append(Body(n, _box(f"{n}_belt", x0 + 0.01, y0 + 0.01, BELT_Z - 0.02, lx - 0.02, ly - 0.02, 0.02), "#262B33"))  # belt surface
             for k, (fx, fy) in enumerate(((x0 + 0.05, y0 + 0.02), (x0 + lx - 0.1, y0 + 0.02), (x0 + 0.05, y0 + ly - 0.07), (x0 + lx - 0.1, y0 + ly - 0.07))):  # leg corners
-                out.append(Body(n, _box(f"{n}_leg{k + 1}", fx, fy, 0.0, 0.05, 0.05, BELT_Z - 0.12), "#6B7280"))  # leg
+                out.append(Body(n, _box(f"{n}_leg{k + 1}", fx, fy, -p.z, 0.05, 0.05, BELT_Z - 0.12 + p.z), "#6B7280"))  # leg down to the floor (raised belts get longer legs)
             if p.end_stop:  # stop plate at the far end
                 ex, ey = p.point(p.length, 0.0)  # end point
                 sx, sy = (0.02, p.width) if p.axis == "x" else (p.width, 0.02)  # plate size
@@ -93,7 +131,7 @@ def bodies(scene: fs.Scene, include_boxes: bool = True) -> list[Body]:  # every 
         elif isinstance(p, fs.Encoder):  # small wheel on the belt edge
             out.append(Body(n, _cyl(n, p.x, p.y, BELT_Z - 0.08, 0.03, 0.04), "#F472B6"))  # encoder
         elif isinstance(p, fs.Stopper):  # blade, raised above the belt when up
-            out.append(Body(n, _cbox(n, p.x, p.y, BELT_Z - (0.0 if p.up else 0.06), 0.02, 0.3, 0.07), "#EF4444" if p.up else "#7F1D1D"))  # blade
+            out.append(Body(n, _cbox(n, p.x, p.y, BELT_Z - (0.0 if p.up else 0.085), 0.02, 0.3, 0.07), "#EF4444" if p.up else "#7F1D1D"))  # blade (down: below the belt top)
         elif isinstance(p, fs.Pusher):  # cylinder body, rod and plate
             d = p.direction  # push direction
             body_y = p.y + (0.0 if d < 0 else -0.4)  # body behind the plate
@@ -132,19 +170,23 @@ def bodies(scene: fs.Scene, include_boxes: bool = True) -> list[Body]:  # every 
             ex, ey = p.elbow_point()  # elbow
             out.append(Body(n, _bar(f"{n}_link1", p.x, p.y, ex, ey, 0.12, z, z + 0.08), "#22D3EE"))  # upper arm
             out.append(Body(n, _bar(f"{n}_link2", ex, ey, p.tool_x, p.tool_y, 0.1, z + 0.08, z + 0.15), "#67E8F9"))  # forearm
-            quill_bottom = BELT_Z + 0.25 - p.tool_z  # tool tip height (grip height when lowered)
-            out.append(Body(n, _cyl(f"{n}_quill", p.tool_x, p.tool_y, quill_bottom, 0.025, z + 0.15 - quill_bottom), "#E5E7EB"))  # quill
+            quill_bottom = BELT_Z + 0.2 + p.stroke_z - p.tool_z  # tool tip on the box top (the box rides under the quill)
+            out.append(Body(n, _cyl(f"{n}_quill", p.tool_x, p.tool_y, quill_bottom, 0.025, max(z + 0.15 - quill_bottom, 0.1)), "#E5E7EB"))  # quill (never shorter than 10 cm, so the STEP solid stays valid)
+        if p.z:  # raised to another level
+            for k in range(first, len(out)):  # this part's solids
+                out[k].solid = _lift(out[k].solid, _mm(p.z))  # move up
     if include_boxes:  # products
-        for b in scene.boxes:  # each box
-            z0 = BELT_Z  # on the belt
-            for a in scene.of(fs.RobotArm):  # held by an arm: hangs under the quill
-                if a.holding == b.id:  # this one
-                    z0 = BELT_Z + 0.05 - a.tool_z  # lifted with the quill
-            for ax in scene.of(fs.LinearAxis):  # held by a gripper axis
-                if ax.holding == b.id:  # this one
-                    z0 = BELT_Z + 0.02  # just above the belt
-            out.append(Body("", _cbox(f"box_{b.id}", b.x, b.y, z0, b.size, b.size, b.size), "#9CA3AF" if b.kind == "metal" else "#D97706", product=True))  # box
+        lying = scene.physics.resting_poses() if scene.physics is not None else []  # boxes resting in bins or on the floor (physics only)
+        for b in scene.boxes:  # each box on the line
+            centre, q = box_pose(scene, b)  # where it is
+            out.append(Body("", box_solid(f"box_{b.id}", centre, (b.size / 2, b.size / 2, b.height() / 2), q), box_colour(b), product=True))  # box
+        for b, centre, q in lying:  # each finished box still in the world
+            out.append(Body("", box_solid(f"box_{b.id}", centre, (b.size / 2, b.size / 2, b.height() / 2), q), box_colour(b), product=True))  # box
     return out  # all solids
+
+
+def box_colour(b: fs.Box) -> str:  # display colour of a box by its kind
+    return "#9CA3AF" if b.kind == "metal" else "#D97706"  # grey metal, cardboard brown plastic
 
 
 def triangles(solid: Solid) -> list[Tri]:  # fan triangulation of the planar faces (faces are convex)

@@ -24,6 +24,7 @@ Owned by the packaging thread. The build runs in `.github/workflows/axiom-releas
 | `unpack` | `7z`, `zip` (both via 7-Zip), `nsis` (silent install with `/S /D=<staging folder>`), `none`. |
 | `copies` | What to copy from the unpacked files: `from` `.` = everything, `*` = the single top folder, or a sub-folder; `to` = sub-folder of `engines\<id>`. |
 | `checks` | Self-check: run `exe` (relative to `engines\<id>`) with `args` and look for the regular expression `expect` in its output. `args: null` means "file must exist" (DLLs). |
+| `python_engines` | Engines that come as Python wheels (installed by pip, frozen into the app by PyInstaller, listed in the notices). `import_check` is the module the app imports at start of the workspace that uses it. |
 | `wsl.tools` | Linux programs that get a Windows wrapper `engines\wsl\bin\<tool>.cmd`. |
 | `wsl.checks` | Self-check run inside the distro through `/opt/axiom/run`. |
 

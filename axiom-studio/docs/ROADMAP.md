@@ -51,13 +51,13 @@ A feature-by-feature review of LTspice, Altium Designer, SOLIDWORKS, Factory I/O
 
 ### Factory 3D plan (Factory I/O depth)
 
-Today the 3D view is a preview of the 2D kinematic scene: 16 part types drawn as stand-in boxes, orbit/zoom only, no physics. Full plan with the open engine for each step: "Factory 3D in depth" in [PAID_TOOL_GAPS.md](PAID_TOOL_GAPS.md). Order:
+Engine chosen: **Panda3D 1.10 (BSD-3) with its built-in Bullet physics (zlib)**. It is a pip package, runs inside Axiom's own Factory screen (rendered off-screen and shown in the Qt view), needs no second app, and keeps physics and PLC in one process on one clock. Godot 4.6 (MIT, Jolt physics, new LibGodot embedding) was the other strong option; it was not chosen because embedding needs a custom C++ host and a second scene format, and Qt Quick 3D has no physics of its own. Items 1, 3, 4 and 5 are built (Cloud; Win CI pending; Win PC untested), item 2 is partly built. Full plan: "Factory 3D in depth" in [PAID_TOOL_GAPS.md](PAID_TOOL_GAPS.md). Order:
 
-1. **In progress (build thread started 6 December 2026): real physics and a game engine for full 3D.** Godot 4.6 (MIT) embedded inside the Axiom window through LibGodot, Jolt physics (built into Godot) on a fixed tick locked to the PLC clock, lighting, shadows and instancing. The 2D kinematic model stays as the fast fallback and for automated tests.
-2. 3D scene model (x, y, z poses, levels); the 2D view becomes its top-down projection.
-3. Edit in 3D: catalogue drag and drop, snapping, gizmo, copy/paste, undo.
-4. Camera modes: orbit, fly, first-person, bookmarks, follow item, hide/x-ray.
-5. Physics behaviour on every part (comes with step 1): tipping, stacking, friction on belts and rollers.
+1. ~~GPU renderer~~ Built on Panda3D: lighting, shadow map, moving belt texture, x-ray.
+2. 3D scene model: part levels and full 3D box poses built; free rotation (not just quarter turns) still to do.
+3. ~~Edit in 3D~~ Built: drag from the palette, grid and conveyor-end snapping, rotate, levels, copy/paste, undo. Gizmo and multi-select still to do.
+4. ~~Camera modes~~ Built: orbit, fly, walk, follow box, bookmarks, x-ray. Per-part hide still to do.
+5. ~~Rigid-body physics~~ Built: Bullet stepped inside each PLC tick; tipping, stacking, belt friction; FC-1 sorts all 12 boxes.
 6. Real part models drawn in Axiom CAD, exported as glTF.
 7. Heavy-load parts (rollers, curves, chain transfer, turntable).
 8. Light-load parts (curved and inclined belts, gates, sorters, aligners).
@@ -72,7 +72,7 @@ Today the 3D view is a preview of the 2D kinematic scene: 16 part types drawn as
 17. 20 ready training scenes with checks (Learn mode).
 18. Run controls: step, time scale, counters, record and replay.
 19. Drivers: PLCSIM Advanced via OPC UA, EtherNet/IP adapter (OpENer), PROFINET device (p-net), ADS, USB I/O.
-20. SDK and local REST API; glTF scene export and video capture; VR through Godot's OpenXR later.
+20. SDK and local REST API; glTF scene export and video capture; VR through OpenXR later.
 
 ## Items carried from each workspace
 
@@ -87,7 +87,7 @@ Today the 3D view is a preview of the 2D kinematic scene: 16 part types drawn as
 | Electrical | IEC symbols, mouse drawing, PDF, real device 3D models |
 | PLC | Real PLC; device tree; retentive memory; IL backward jumps; SFC macro steps |
 | Fluid power | Hopsan run; ISO 1219 drawing; PLC co-simulation |
-| Factory scene | Factory 3D plan above (renderer, 3D editing, physics, parts, scenes); FreeCAD macro run |
+| Factory scene | Factory 3D plan items 6 to 20 (real part models, more parts, scenes, failures); gizmo, multi-select, free rotation; Win PC check of the game view; FreeCAD macro run |
 | System links | open62541 and libmodbus; OPC UA security; more fieldbuses |
 | Mechanical CAD | 35 planned tools (see `cad_todo.md`); FreeCAD hosting |
 | Analysis | Elmer and SU2 runs; face picking in 3D; assemblies and contact; modal, buckling, fatigue |
