@@ -217,7 +217,7 @@ class Workspace(WorkspaceWidget):  # the Fluid power workspace
             self.ctx.report("Error", f"Hopsan run failed: {exc}", self.spec.id)  # Problems dock
             return None  # nothing
         self.result = res  # keep it
-        pick = [(k, v, res.units.get(k, "")) for k, v in res.series.items() if k.startswith(("Cylinder#P1#Pressure", "Ram#P2#Position", "Cylinder#P3#Force", "PumpLine#P1#Pressure"))]  # interesting variables
+        pick = [(k, v, res.units.get(k, "")) for k, v in res.series.items() if k.startswith(("Cylinder#P1#Pressure", "Ram#P2#Position", "Cylinder#P3#Force", "Pump#P2#Pressure"))]  # interesting variables
         self.plot.set_data(res.time, pick)  # plot them
         self.sim_text.setText(f"Engine: Hopsan, fidelity Medium. Limits: {res.limits}")  # limits
         self._record_run("Hopsan", "Medium", res.limits, "press cycle", [str(run_dir)])  # keep the run

@@ -251,8 +251,9 @@ def test_hopsan_press_reaches_stroke_and_relief_holds(tmp_path):  # 10 t press m
     assert pos is not None, sorted(res.series)[:40]  # variable present
     peaks = {k: (round(min(v), 4), round(max(v), 4)) for k, v in res.series.items() if k.endswith(("#Position", "#Pressure"))}  # min/max of every position and pressure, for the failure message
     assert max(pos) == pytest.approx(0.1, rel=0.05), peaks  # the ram reaches the 100 mm stroke end
-    pres = next((v for k, v in res.series.items() if k.startswith("PumpLine#") and k.endswith("#Pressure")), None)  # pump pressure
-    assert pres is not None and max(pres) < sizing.relief_bar * 1e5 * 1.15  # relief valve caps the pressure (15 % for its override)
+    pres = res.series.get("Pump#P2#Pressure")  # pump outlet pressure (the multiport line volume logs no single-port value)
+    assert pres is not None, sorted(res.series)  # variable present
+    assert max(pres) < sizing.relief_bar * 1e5 * 1.15, peaks  # relief valve caps the pressure (15 % for its override)
 
 
 # ---- openEMS Python choice ------------------------------------------------------------------------------------

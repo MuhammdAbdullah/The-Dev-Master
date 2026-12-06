@@ -177,6 +177,8 @@ jobs:
           "$pythonLocation/bin/python" -m pytest -q -rs --durations=15 tests/test_solvers.py tests/test_kicad.py tests/test_cad_robot.py tests/test_fluid.py tests/test_analysis.py tests/test_spice.py -k "not ros2"
       # The ROS 2 test needs the ROS environment activated around the app's Python
       - name: ROS 2 test
+        # Run even when the main solver tests failed
+        if: ${{ !cancelled() }}
         # App folder
         working-directory: axiom-studio
         # No screen
@@ -235,21 +237,18 @@ jobs:
           New-Item -ItemType Directory -Force $env:TEMP\su2 | Out-Null; Invoke-WebRequest $pick[1] -OutFile $env:TEMP\su2\su2.zip
           Expand-Archive $env:TEMP\su2\su2.zip -DestinationPath C:\SU2
           $su2 = (Get-ChildItem C:\SU2 -Recurse -Filter SU2_CFD.exe)[0]; echo $su2.DirectoryName >> $env:GITHUB_PATH
-      # Elmer's Windows release (installer or zip, whichever the release has)
+      # Elmer's Windows builds (GitHub releases only hold source; binaries are on the Elmer mirror at funet)
       - name: Elmer
         # Optional
         continue-on-error: true
-        # Token
-        env:
-          # GitHub token
-          GH_TOKEN: ${{ github.token }}
         # PowerShell
         run: |
-          $ea = gh api "repos/ElmerCSC/elmerfem/releases?per_page=15" --jq '.[].assets[] | [.name, .browser_download_url] | @tsv' | ForEach-Object { ,($_ -split "`t") }
-          $ea | ForEach-Object { Write-Host "Elmer asset: $($_[0])" }
-          $pick = $ea | Where-Object { $_[0] -match '(?i)win' -and $_[0] -match '(?i)\.(zip|exe)$' -and $_[0] -notmatch '(?i)mpi' } | Select-Object -First 1
-          if (-not $pick) { $pick = $ea | Where-Object { $_[0] -match '(?i)win' -and $_[0] -match '(?i)\.(zip|exe)$' } | Select-Object -First 1 }
-          New-Item -ItemType Directory -Force $env:TEMP\elmer | Out-Null; $f = Join-Path $env:TEMP\elmer $pick[0]; Invoke-WebRequest $pick[1] -OutFile $f; $f = Get-Item $f
+          $base = 'https://www.nic.funet.fi/pub/sci/physics/elmer/bin/windows/'
+          $names = (Invoke-WebRequest $base -UseBasicParsing).Links.href | Where-Object { $_ -match '(?i)\.(zip|exe)$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
+          $names | ForEach-Object { Write-Host "Elmer file: $_" }
+          $pick = ($names | Where-Object { $_ -match '(?i)nompi' -and $_ -match '(?i)\.zip$' } | Select-Object -Last 1)
+          if (-not $pick) { $pick = ($names | Where-Object { $_ -match '(?i)\.zip$' } | Select-Object -Last 1) }
+          New-Item -ItemType Directory -Force $env:TEMP\elmer | Out-Null; $f = Join-Path $env:TEMP\elmer $pick; Invoke-WebRequest ($base + $pick) -OutFile $f; $f = Get-Item $f
           if ($f.Extension -eq '.zip') { Expand-Archive $f.FullName -DestinationPath C:\Elmer } else { Start-Process $f.FullName -ArgumentList '/S','/D=C:\Elmer' -Wait }
           $s = (Get-ChildItem C:\Elmer -Recurse -Filter ElmerSolver.exe)[0]; echo $s.DirectoryName >> $env:GITHUB_PATH
       # The app and gmsh (meshes for SU2)
