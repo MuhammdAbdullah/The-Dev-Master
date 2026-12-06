@@ -8,6 +8,8 @@ from PySide6.QtCore import QPointF, Qt  # geometry and flags
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF  # drawing
 from PySide6.QtWidgets import QWidget  # base widget
 
+from axiom.ui.mesh_camera import CameraMixin  # perspective, FOV and presets
+
 CUBE_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0), "Bottom": (0.0, -89.0), "Right": (-90.0, 0.0), "Left": (90.0, 0.0)}  # view cube faces -> yaw, pitch
 CUBE_FACES = {"Front": ((0, -1, 0), [(-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1)]), "Back": ((0, 1, 0), [(1, 1, -1), (-1, 1, -1), (-1, 1, 1), (1, 1, 1)]),  # cube corners per face
               "Right": ((1, 0, 0), [(1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)]), "Left": ((-1, 0, 0), [(-1, 1, -1), (-1, -1, -1), (-1, -1, 1), (-1, 1, 1)]),  # sides
@@ -17,7 +19,7 @@ CREASE_COS = 0.8  # neighbouring faces whose normals differ by more than about 3
 Tri = tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]  # one triangle
 
 
-class MeshView(QWidget):  # software-rendered shaded view
+class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
     """Painter's algorithm with flat shading; fine for parts and small assemblies (tens of thousands of triangles)."""  # class purpose
 
     def __init__(self) -> None:  # build the view
@@ -79,14 +81,8 @@ class MeshView(QWidget):  # software-rendered shaded view
         self._edge_cache[id(tris)] = (len(tris), out)  # keep
         return out  # flags
 
-    def _project(self, p: tuple[float, float, float], cx: float, cy: float, scale: float) -> tuple[float, float, float]:  # 3D -> screen x, y and depth
-        y, pi = math.radians(self.yaw), math.radians(self.pitch)  # angles
-        x1 = p[0] * math.cos(y) - p[1] * math.sin(y)  # rotate about z
-        y1 = p[0] * math.sin(y) + p[1] * math.cos(y)  # rotate about z
-        z1 = p[2]  # height
-        y2 = y1 * math.cos(pi) - z1 * math.sin(pi)  # tilt about x
-        z2 = y1 * math.sin(pi) + z1 * math.cos(pi)  # tilt about x
-        return cx + x1 * scale, cy - z2 * scale, y2  # screen position and depth
+    def _project(self, p: tuple[float, float, float], cx: float, cy: float, scale: float, dist: float | None = None) -> tuple[float, float, float]:  # 3D -> screen x, y and depth (dist: eye distance for perspective, None = orthographic)
+        return self.project_point(p, self.yaw, self.pitch, cx, cy, scale, dist)  # see mesh_camera.CameraMixin
 
     def paintEvent(self, _event) -> None:  # draw everything
         painter = QPainter(self)  # painter
@@ -108,14 +104,15 @@ class MeshView(QWidget):  # software-rendered shaded view
         size = max(hi[i] - lo[i] for i in range(3)) or 1.0  # largest extent
         scale = 0.8 * min(self.width(), self.height()) / size * self.zoom  # fit to view
         cx, cy = self.width() / 2, self.height() / 2  # screen centre
-        light = (0.3, -0.5, 0.8)  # light direction
+        light = self.light_dir  # light direction (see light presets)
+        eye = self.camera_distance(size)  # None when orthographic
         if self.light_style:  # ground shadow: footprint of the model on a plane just under it
             ground = lo[2] - centre[2] - 0.08 * size  # plane height
             path = QPainterPath()  # union of all footprints
             path.setFillRule(Qt.WindingFill)  # overlaps fill once
             for tris, _c, off in self.bodies:  # each body
                 for t in tris:  # each triangle
-                    s3 = [self._project((t[k][0] + off[0] - centre[0] + 0.04 * size, t[k][1] + off[1] - centre[1] + 0.04 * size, ground), cx, cy, scale) for k in range(3)]  # projected onto the ground
+                    s3 = [self._project((t[k][0] + off[0] - centre[0] + 0.04 * size, t[k][1] + off[1] - centre[1] + 0.04 * size, ground), cx, cy, scale, eye) for k in range(3)]  # projected onto the ground
                     path.addPolygon(QPolygonF([QPointF(p[0], p[1]) for p in s3]))  # add footprint
             painter.setRenderHint(QPainter.Antialiasing, True)  # soft edge
             painter.fillPath(path, QColor(0, 0, 0, 45))  # light shadow
@@ -129,7 +126,7 @@ class MeshView(QWidget):  # software-rendered shaded view
                 n = (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)  # normal
                 length = math.sqrt(sum(c * c for c in n)) or 1.0  # normal length
                 shade = 0.35 + 0.65 * abs(sum(n[i] * light[i] for i in range(3)) / length)  # flat shading, two-sided
-                s = [self._project(p, cx, cy, scale) for p in v]  # projected corners
+                s = [self._project(p, cx, cy, scale, eye) for p in v]  # projected corners
                 faces.append((body_no, sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), colour.darker(int(100 / max(shade, 0.05))), creases[ti] if creases else None))  # keep face
         body_depth = {}  # mean depth of each body
         for f in faces:  # each face
