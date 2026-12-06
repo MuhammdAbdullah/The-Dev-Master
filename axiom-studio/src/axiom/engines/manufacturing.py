@@ -198,20 +198,36 @@ class Sheet:  # one drawing sheet in millimetres, origin at the lower-left corne
     height: float = 297.0  # A3 landscape height
     scale: str = "1:1"  # stated scale
     revision: str = "A"  # revision letter
-    entities: list[tuple] = field(default_factory=list)  # ("line", x1, y1, x2, y2), ("text", x, y, text, size), ("circle", x, y, r)
+    entities: list[tuple] = field(default_factory=list)  # ("line", x1, y1, x2, y2), ("text", x, y, text, size), ("circle", x, y, r), ("arc", cx, cy, r, a0, a1), ("fill", points, gray); each carries a .layer attribute
+    layer: str = "OUTLINE"  # layer given to what is added next (drawing layers: OUTLINE, HIDDEN, CENTRE, HATCH, DIM, TEXT, SYMBOLS, FRAME, DANGLING)
+
+    def _add(self, ent: tuple) -> None:  # store an entity with the current layer
+        e = _Ent(ent)  # tuple that can carry a layer
+        e.layer = self.layer  # remember the layer
+        self.entities.append(e)  # store it
 
     def line(self, x1: float, y1: float, x2: float, y2: float) -> None:  # add a line
-        self.entities.append(("line", x1, y1, x2, y2))  # store it
+        self._add(("line", x1, y1, x2, y2))  # store it
 
     def rect(self, x: float, y: float, w: float, h: float) -> None:  # add a rectangle as four lines
         for a in ((x, y, x + w, y), (x + w, y, x + w, y + h), (x + w, y + h, x, y + h), (x, y + h, x, y)):  # sides
             self.line(*a)  # each side
 
     def text(self, x: float, y: float, text: str, size: float = 3.5) -> None:  # add text (ISO 3098 sizes 2.5/3.5/5/7)
-        self.entities.append(("text", x, y, text, size))  # store it
+        self._add(("text", x, y, text, size))  # store it
 
     def circle(self, x: float, y: float, r: float) -> None:  # add a circle
-        self.entities.append(("circle", x, y, r))  # store it
+        self._add(("circle", x, y, r))  # store it
+
+    def arc(self, cx: float, cy: float, r: float, a0: float, a1: float) -> None:  # circular arc, counter-clockwise from a0 to a1 degrees
+        self._add(("arc", cx, cy, r, a0, a1))  # store it
+
+    def fill(self, points: list, gray: float = 0.8) -> None:  # filled polygon (gray 0 black to 1 white)
+        self._add(("fill", tuple(tuple(p) for p in points), gray))  # store it
+
+
+class _Ent(tuple):  # an entity tuple that also carries its layer (still compares equal to a plain tuple)
+    layer = "OUTLINE"
 
 
 def frame_and_title_block(sheet: Sheet, project: str, limits: str = LIMITS_DRAWING) -> None:  # ISO 5457 border and ISO 7200 title block
@@ -383,65 +399,19 @@ def exploded_sheet(project: str, items: list[AssemblyItem], lines: list[BomLine]
 
 
 # ---- writers -----------------------------------------------------------------------------
-def sheet_svg(sheet: Sheet) -> str:  # SVG text (y flipped so the drawing origin is lower-left)
-    h = sheet.height  # for flipping
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{sheet.width}mm" height="{h}mm" viewBox="0 0 {sheet.width} {h}">',  # root
-           '<rect width="100%" height="100%" fill="white"/>', '<g stroke="black" stroke-width="0.35" fill="none">']  # background and style
-    for e in sheet.entities:  # each entity
-        if e[0] == "line":  # line
-            out.append(f'<line x1="{e[1]:.2f}" y1="{h - e[2]:.2f}" x2="{e[3]:.2f}" y2="{h - e[4]:.2f}"/>')  # flipped y
-        elif e[0] == "circle":  # circle
-            out.append(f'<circle cx="{e[1]:.2f}" cy="{h - e[2]:.2f}" r="{e[3]:.2f}"/>')  # flipped y
-        elif e[0] == "text":  # text
-            t = str(e[3]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # escape
-            out.append(f'<text x="{e[1]:.2f}" y="{h - e[2]:.2f}" font-size="{e[4]}" font-family="sans-serif" stroke="none" fill="black">{t}</text>')  # text
-    out += ["</g>", "</svg>", ""]  # close
-    return "\n".join(out)  # text
+def sheet_svg(sheet: Sheet) -> str:  # SVG text (y flipped so the drawing origin is lower-left); layers become groups
+    from .drawing_export import svg_text  # writer
+    return svg_text(sheet)  # text
 
 
-def sheet_dxf(sheet: Sheet) -> str:  # DXF R12 ASCII (opens in LibreCAD, QCAD, FreeCAD and most CAD tools)
-    out = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]  # header, millimetres
-    for e in sheet.entities:  # each entity
-        if e[0] == "line":  # line
-            out += ["0", "LINE", "8", "0", "10", f"{e[1]:.4f}", "20", f"{e[2]:.4f}", "11", f"{e[3]:.4f}", "21", f"{e[4]:.4f}"]  # LINE
-        elif e[0] == "circle":  # circle
-            out += ["0", "CIRCLE", "8", "0", "10", f"{e[1]:.4f}", "20", f"{e[2]:.4f}", "40", f"{e[3]:.4f}"]  # CIRCLE
-        elif e[0] == "text":  # text
-            out += ["0", "TEXT", "8", "TEXT", "10", f"{e[1]:.4f}", "20", f"{e[2]:.4f}", "40", f"{e[4]}", "1", str(e[3]).replace("\n", " ")]  # TEXT
-    out += ["0", "ENDSEC", "0", "EOF", ""]  # end
-    return "\n".join(out)  # text
+def sheet_dxf(sheet: Sheet) -> str:  # DXF R12 ASCII with a layer table (opens in LibreCAD, QCAD, FreeCAD and most CAD tools)
+    from .drawing_export import dxf_text  # writer
+    return dxf_text(sheet)  # text
 
 
 def sheet_pdf(sheets: list[Sheet], path: Path) -> Path:  # PDF through Qt's PDF writer (one page per sheet)
-    from PySide6.QtCore import QMarginsF, QPointF, QRectF  # Qt types, imported only when used
-    from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen  # Qt drawing
-    writer = QPdfWriter(str(path))  # PDF file
-    writer.setResolution(300)  # dots per inch
-    from PySide6.QtCore import QSizeF  # custom page size
-    size_of = lambda sh: QPageSize(QSizeF(min(sh.width, sh.height), max(sh.width, sh.height)), QPageSize.Millimeter)  # portrait size, turned to landscape below; page exactly the size of the sheet (ISO A3, ANSI A to D)
-    writer.setPageSize(size_of(sheets[0]) if sheets else QPageSize(QPageSize.A3))  # first page
-    writer.setPageOrientation(QPageLayout.Landscape)  # landscape
-    writer.setPageMargins(QMarginsF(0, 0, 0, 0))  # full sheet
-    painter = QPainter(writer)  # start drawing
-    for n, sheet in enumerate(sheets):  # each sheet
-        if n:  # second sheet onwards
-            writer.setPageSize(size_of(sheet))  # this sheet's size
-            writer.newPage()  # new page
-        k = writer.width() / sheet.width  # device units per mm
-        h = sheet.height  # for flipping
-        painter.setPen(QPen(QPen().color(), max(1.0, 0.35 * k)))  # 0.35 mm lines
-        for e in sheet.entities:  # each entity
-            if e[0] == "line":  # line
-                painter.drawLine(QPointF(e[1] * k, (h - e[2]) * k), QPointF(e[3] * k, (h - e[4]) * k))  # flipped y
-            elif e[0] == "circle":  # circle
-                painter.drawEllipse(QPointF(e[1] * k, (h - e[2]) * k), e[3] * k, e[3] * k)  # flipped y
-            elif e[0] == "text":  # text
-                f = QFont("Sans Serif")  # font
-                f.setPixelSize(max(1, int(e[4] * k)))  # height in device units
-                painter.setFont(f)  # use it
-                painter.drawText(QPointF(e[1] * k, (h - e[2]) * k), str(e[3]))  # baseline at the point
-    painter.end()  # finish the file
-    return Path(path)  # file
+    from .drawing_export import write_pdf  # writer
+    return write_pdf(sheets, path)  # file
 
 
 def exploded_step(path: Path, project: str, items: list[AssemblyItem], factor: float = 0.0) -> Path:  # assembly (optionally exploded) as STEP boxes
