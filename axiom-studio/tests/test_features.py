@@ -143,3 +143,20 @@ def test_shell_after_a_pocket_explains_what_to_do():  # kernel limit, clear mess
     pocket = ft.Feature("extrude", "Pocket", {"sketch": circle(0, 0, 5), "depth": 6, "z0": 4, "mode": "cut"})  # blind pocket
     with pytest.raises(ft.FeatureError, match="put the Shell before"):
         ft.build([block(), pocket, ft.Feature("shell", "Shell", {"thickness": 1, "open": "top"})])  # fails
+
+
+def test_section_keeps_the_chosen_side():  # half-space cuts
+    shape = ft.build([block()])  # 40 x 30 x 10
+    assert ft.volume(ft.section(shape, "y", 0.0, "below")) == pytest.approx(6000, rel=1e-9)  # half
+    assert ft.volume(ft.section(shape, "z", 4.0, "below")) == pytest.approx(40 * 30 * 4, rel=1e-9)  # lower 4 mm
+    assert ft.volume(ft.section(shape, "z", 4.0, "above")) == pytest.approx(40 * 30 * 6, rel=1e-9)  # upper 6 mm
+    drilled = ft.build([block(), ft.Feature("hole", "Hole", {"x": 0, "y": 0, "d": 4})])  # through hole on the centre line
+    assert ft.volume(ft.section(drilled, "x", 0.0, "below")) == pytest.approx((12000 - math.pi * 4 * 10) / 2, rel=1e-6)  # half the drilled plate
+
+
+def test_section_errors_are_clear():  # plane misses the part, bad input
+    shape = ft.build([block()])  # 40 x 30 x 10
+    with pytest.raises(ft.FeatureError, match="outside the part"):
+        ft.section(shape, "z", 50.0)  # above the part
+    with pytest.raises(ft.FeatureError, match="must be x, y or z"):
+        ft.section(shape, "w", 0.0)  # no such axis

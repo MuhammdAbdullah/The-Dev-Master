@@ -70,6 +70,41 @@ def make_params(tool: str, values: dict) -> tuple[str, dict]:  # (feature kind, 
     return kind, params  # ready for Feature
 
 
+class SectionDialog(QDialog):  # asks for the section plane
+    def __init__(self, lo_hi: dict[str, tuple[float, float]], parent=None):  # lo_hi: axis -> (start, end) of the part
+        super().__init__(parent)  # base
+        self.lo_hi = lo_hi  # extents
+        self.setWindowTitle("Section view")  # heading
+        col = QVBoxLayout(self)  # stacked
+        form = QFormLayout()  # rows
+        self.axis = QComboBox()  # plane normal
+        self.axis.addItems(["x", "y", "z"])  # axes
+        self.axis.setCurrentText("y")  # a front section is the usual first look
+        self.at = QDoubleSpinBox()  # plane position
+        self.at.setDecimals(3)  # precision
+        self.at.setRange(-10000, 10000)  # limits
+        self.at.setSuffix(" mm")  # unit
+        self.keep = QComboBox()  # which side stays
+        self.keep.addItems(["below", "above"])  # sides
+        self.axis.currentTextChanged.connect(self._centre)  # new axis, new middle
+        self._centre(self.axis.currentText())  # start in the middle of the part
+        form.addRow("Plane normal", self.axis)  # row
+        form.addRow("Plane position", self.at)  # row
+        form.addRow("Keep the side", self.keep)  # row
+        col.addLayout(form)  # add
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)  # OK and Cancel
+        buttons.accepted.connect(self.accept)  # OK
+        buttons.rejected.connect(self.reject)  # Cancel
+        col.addWidget(buttons)  # add
+
+    def _centre(self, axis: str) -> None:  # put the plane in the middle of the part along this axis
+        lo, hi = self.lo_hi.get(axis, (0.0, 0.0))  # extent
+        self.at.setValue((lo + hi) / 2)  # middle
+
+    def values(self) -> tuple[str, float, str]:  # (axis, position, side to keep)
+        return self.axis.currentText(), self.at.value(), self.keep.currentText()  # choices
+
+
 class FeatureDialog(QDialog):  # asks for one feature's parameters
     def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None):  # build the form (initial = values of the feature being edited)
         super().__init__(parent)  # base

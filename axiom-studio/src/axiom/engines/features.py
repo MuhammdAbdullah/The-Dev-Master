@@ -357,6 +357,33 @@ def _shape_list(shapes: list):  # list type the kernel expects (name differs bet
     return out  # list
 
 
+# ---- section view -------------------------------------------------------------------
+def section(shape, axis: str, at: float, keep: str = "below"):  # the part cut by the plane axis = at; keep the 'below' (smaller) or 'above' side
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # half-space as a big box
+    from OCP.gp import gp_Pnt  # point
+    if axis not in ("x", "y", "z") or keep not in ("below", "above"):  # bad input
+        raise FeatureError("Section plane must be x, y or z and keep must be below or above")  # clear error
+    x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
+    big = 2 * max(x1 - x0, y1 - y0, z1 - z0, 1.0) + 10  # larger than the part
+    lo = {"x": x0, "y": y0, "z": z0}[axis]  # part start on the axis
+    hi = {"x": x1, "y": y1, "z": z1}[axis]  # part end on the axis
+    if not lo - EPS < at < hi + EPS:  # plane misses the part
+        raise FeatureError(f"The section plane {axis} = {at:g} mm is outside the part ({lo:.1f} to {hi:.1f} mm)")  # clear error
+    origin = [x0 - big / 2, y0 - big / 2, z0 - big / 2]  # box corner, grown on every side
+    size = [big + (x1 - x0), big + (y1 - y0), big + (z1 - z0)]  # box size
+    i = "xyz".index(axis)  # axis number
+    if keep == "below":  # remove everything above the plane
+        origin[i] = at  # box starts at the plane
+        size[i] = big + (hi - lo)  # and goes up
+    else:  # remove everything below the plane
+        size[i] = at - origin[i]  # box ends at the plane
+    removed = BRepPrimAPI_MakeBox(gp_Pnt(*origin), *size).Shape()  # the half-space to remove
+    out = _cut(shape, removed)  # cut it
+    if out.IsNull() or volume(out) < EPS:  # nothing left
+        raise FeatureError("The section leaves nothing to show on that side")  # clear error
+    return out  # sectioned shape
+
+
 # ---- results ------------------------------------------------------------------------
 def mass_props(shape, density: float):  # mass properties through the CAD engine's helper
     from .cad import occt_mass_props  # shared with the chassis
