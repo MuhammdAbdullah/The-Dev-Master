@@ -6,9 +6,9 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [~] **Line, rectangle, circle**: Axiom sketcher on the Top plane with grid and end-point snapping; other planes and FreeCAD Sketcher hosting later.
 - [~] **Smart dimension**: Select an entity and type its size; sizes are shown on every entity. Features that use the sketch follow the new size. Not yet stored as driving constraints or relations.
-- [ ] **Relations (horizontal, vertical, coincident, equal, tangent)**: Needs a constraint solver (FreeCAD's planegcs).
-- [ ] **Arc and spline**: 
-- [ ] **Trim, extend, offset, mirror entities**: 
+- [~] **Relations (horizontal, vertical, coincident, equal, tangent)**: Axiom's own small solver (damped Gauss-Newton, pure Python, not FreeCAD planegcs): horizontal, vertical, coincident, equal, parallel, perpendicular, tangent (line-circle, circle-circle), fixed, plus driving length/radius/diameter dimensions typed in Smart dimension; conflicts are refused and undone. Lines, circles and arcs only: no relations on rectangles or splines, no point-to-point distance or angle dimensions, no colour display of fully constrained sketches.
+- [~] **Arc and spline**: Arc by centre and ends or by three points; fit-point spline (Catmull-Rom on screen and in the mesh extrude, exact interpolating B-spline in the OpenCASCADE features, so the two differ by a small amount between fit points). Arcs and splines join lines into closed profiles for extrude, cut and revolve. No control-point splines, no tangent handles, no ellipses; a lone full-circle arc should be drawn as a circle.
+- [~] **Trim, extend, offset, mirror entities**: Trim lines, arcs and circles at their crossings with lines, arcs, circles, rectangles and splines; extend lines and arcs to the next entity; offset a line, arc, circle or rectangle (click the side); mirror entities about a line or the x or y axis. Not available: trim or offset of splines, trimming rectangles (draw lines instead), offset of connected chains, dynamic mirror (copies are independent).
 
 ## Part modelling
 
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 39 partly, 11 planned.
+Totals: 17 work, 42 partly, 8 planned.
