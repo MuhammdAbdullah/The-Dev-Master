@@ -587,10 +587,26 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         density = cad.DENSITIES.get(self.material.currentText(), 1240.0)  # kg/m³
         self.ctx.log(f"{self.extrudes[-1]['name']}: {sketch.name}, {depth:g} mm, {res.profiles} outline(s), volume {res.volume_mm3 / 1000:.2f} cm³, mass {res.volume_mm3 * 1e-9 * density * 1000:.1f} g ({self.material.currentText()}). {res.limits}")  # result with limits
 
+    def _draw_chassis(self) -> None:  # the RB-1 chassis; pickable when OpenCASCADE can read its STEP (written by OpenCASCADE or by FreeCAD)
+        colour = self.colour_of("chassis", "#F5A524")  # CAD hue or its own colour
+        if self._ocp_ok():  # kernel present: picks need a B-rep
+            try:  # a missing or unreadable STEP just means no picking
+                from pathlib import Path  # file
+                step = Path(self.result.step)  # exported STEP
+                stamp = (str(step), step.stat().st_mtime_ns)  # changes when the chassis is rebuilt
+                if getattr(self, "_chassis_cache", (None, None))[0] != stamp:  # not read yet
+                    self._chassis_cache = (stamp, cad.occt_read_step(step))  # read through OCP
+                pm = self._tessellate_pick("chassis", self._chassis_cache[1])  # mesh with pick maps
+                self.view.add_body(pm.triangles, colour, key="chassis", pick=pm)  # pickable chassis
+                return  # drawn
+            except Exception:  # fall back to the STL
+                self._forget_body("chassis")  # no stale numbering
+        self.view.add_body(cad.read_stl(self.result.stl), colour, key="chassis")  # display only
+
     def _show_extrudes(self) -> None:  # draw every extruded body next to the chassis
         by_name = {s.name: s for s in self.sketches}  # sketches by name
         shift = (self.params.length / 2 + 40.0) if self.result else 0.0  # beside the chassis, not inside it
-        for ex in self.extrudes:  # each extrude
+        for number, ex in enumerate(self.extrudes, 1):  # each extrude
             sketch = by_name.get(ex["sketch"])  # its sketch
             if sketch is None:  # sketch gone
                 continue  # skip
@@ -598,7 +614,33 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
                 res = sk.extrude(sketch, ex["depth"])  # mesh
             except ValueError:  # no longer closed
                 continue  # skip
-            self.view.add_body(res.triangles, "#9AA4B1", (shift, 0.0, 0.0))  # grey body
+            pm = self._extrude_pick_mesh(sketch, ex["depth"], f"extrude_{number}")  # pickable copy built with OpenCASCADE (None without the kernel)
+            if pm is not None:  # faces, edges and corners can be picked
+                self.view.add_body(pm.triangles, "#9AA4B1", (shift, 0.0, 0.0), key=f"extrude_{number}", pick=pm)  # grey body
+            else:  # plain mesh
+                self.view.add_body(res.triangles, "#9AA4B1", (shift, 0.0, 0.0))  # grey body
+
+    def _extrude_pick_mesh(self, sketch, depth: float, key: str):  # an old mesh extrude rebuilt as OpenCASCADE prisms (one per closed outline) so its faces, edges and corners can be picked; same outlines and depth as sk.extrude. A circle is a 64-sided prism here, as in the mesh, so it has 64 side faces
+        if not self._ocp_ok():  # no kernel
+            return None  # not pickable
+        try:  # a bad outline just means no picking
+            from OCP.BRep import BRep_Builder  # compound
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon  # outline to face
+            from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
+            from OCP.gp import gp_Pnt, gp_Vec  # geometry
+            from OCP.TopoDS import TopoDS_Compound  # container
+            builder, comp = BRep_Builder(), TopoDS_Compound()  # empty compound
+            builder.MakeCompound(comp)  # init
+            for poly in sketch.profiles():  # each closed outline
+                wire = BRepBuilderAPI_MakePolygon()  # outline
+                for x, y in poly:  # each corner
+                    wire.Add(gp_Pnt(x, y, 0.0))  # add
+                wire.Close()  # close it
+                face = BRepBuilderAPI_MakeFace(wire.Wire(), True).Face()  # planar face
+                builder.Add(comp, BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, depth)).Shape())  # prism
+            return self._tessellate_pick(key, comp)  # mesh with pick maps
+        except Exception:  # keep drawing the mesh
+            return None  # not pickable
 
     # ---- feature-based part (OpenCASCADE) ------------------------------------------------
     FEATURE_NAMES = {"extrude": "Extrude", "cut": "Cut", "revolve": "Revolve", "revolved_cut": "Revolved cut", "hole": "Hole", "fillet": "Fillet", "chamfer": "Chamfer",  # tree names
@@ -624,7 +666,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         return f"{base} {n}"  # free name
 
     def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts())  # form
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts(), extra={"@click": self.hole_click_xy} if tool == "hole" else None)  # form (a hole can take its position from a click)
         return dlg.values() if dlg.exec() else None  # values or cancel
 
     def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
@@ -840,15 +882,17 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             self._prune_picks()  # picks on bodies that are gone
             return  # drawn
         if self.result is not None:  # chassis built
-            self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"), key="chassis")  # chassis in the CAD hue or its own colour
+            self._draw_chassis()  # chassis in the CAD hue or its own colour
             self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made by the older mesh extrude
         if self.part_shape is not None:  # feature part
             shift = (self.params.length / 2 + 40.0) if self.result is not None else 0.0  # beside the chassis, not inside it
             stl = self.ctx.project.path("cad/part.stl")  # whole part
+            cut = None  # the cut solid in a section view
             if self.section is not None:  # section view: show the cut solid instead
                 try:  # the plane may have left the part after an edit
-                    cad.occt_write_stl(ftr.section(self.part_shape, *self.section), self.ctx.project.path("cad/part_section.stl"))  # cut mesh
+                    cut = ftr.section(self.part_shape, *self.section)  # cut solid (picked like the whole part)
+                    cad.occt_write_stl(cut, self.ctx.project.path("cad/part_section.stl"))  # cut mesh
                     stl = self.ctx.project.path("cad/part_section.stl")  # show it
                 except ftr.FeatureError as exc:  # no longer valid
                     self.section = None  # back to the whole part
@@ -856,8 +900,9 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             if self.section is None:  # whole part: triangles know their B-rep face, polylines their edge, so it can be picked
                 pm = self._tessellate_pick("part", self.part_shape)  # mesh with pick maps
                 self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
-            else:  # section: display only, not pickable
-                self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part")  # grey body unless coloured
+            else:  # section: the cut solid is picked (faces, edges, corners and the cut face), but its picks cannot feed features
+                pm = self._tessellate_pick("part", cut)  # mesh with pick maps of the cut solid
+                self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
         self._draw_sheetmetal()  # sheet metal body
         self._prune_picks()  # picks on bodies that are gone
 
@@ -1070,9 +1115,11 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.ctx.project.model.files["chassis_step"] = "cad/chassis.step"  # remember files
         self.ctx.project.model.files["chassis_stl"] = "cad/chassis.stl"  # remember files
         self.view.clear()  # new picture
-        self.view.add_body(cad.read_stl(self.result.stl), self.colour_of("chassis", "#F5A524"), key="chassis")  # chassis in the CAD hue or its own colour
+        self._topos.clear()  # pick numbering is rebuilt below
+        self._draw_chassis()  # chassis in the CAD hue or its own colour
         self.place_board(quiet=True)  # keep the board on top
         self._show_extrudes()  # bodies made from sketches
+        self._prune_picks()  # picks on bodies that are gone
         m = self.result.mass  # mass properties
         self.mass_label.setText(f"Volume {m.volume_mm3 / 1000:.1f} cm³\nMass {m.mass_kg * 1000:.1f} g ({self.params.material})\nCoM {m.com_mm[0]:.1f}, {m.com_mm[1]:.1f}, {m.com_mm[2]:.1f} mm\nIzz {m.inertia_kg_m2[5]:.3e} kg·m²\nEngine: {m.engine}\nLimits: {m.limits}")  # numbers with engine and limits
         self._refresh_tree()  # tree
@@ -1098,7 +1145,18 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         for i in range(4):  # side walls
             j = (i + 1) % 4  # next corner
             tris += [(bottom[i], bottom[j], top[j]), (bottom[i], top[j], top[i])]  # two triangles per side
-        self.view.add_body(tris, "#15803D")  # green board
+        pm = None  # pick data
+        if self._ocp_ok():  # an OpenCASCADE box with the same corners, so its faces, edges and corners can be picked
+            try:  # picking is optional
+                from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # box
+                from OCP.gp import gp_Pnt  # point
+                pm = self._tessellate_pick("board", BRepPrimAPI_MakeBox(gp_Pnt(-w / 2, -h / 2, z), w, h, t).Shape())  # mesh with pick maps
+            except Exception:  # plain mesh
+                pm = None  # not pickable
+        if pm is not None:  # pickable board
+            self.view.add_body(pm.triangles, "#15803D", key="board", pick=pm)  # green board
+        else:  # display only
+            self.view.add_body(tris, "#15803D")  # green board
         self.board_size = (w, h)  # remember for the sync check
         if not quiet:  # user asked
             self.ctx.log(f"PCB placed: {w:.1f} x {h:.1f} x {t:.1f} mm on 8 mm standoffs (outline only; export STEP from Circuit and PCB for parts)")  # console

@@ -60,6 +60,10 @@ class PickMixin:  # methods added to the CAD workspace
             return ""  # empty
         if len(sel) == 1:  # one
             return self._describe_pick(sel[0]) + (f" ({sel[0].key})" if sel[0].key != "part" else "")  # full line
+        if len(sel) == 2 and sel[0].kind == sel[1].kind == "vertex" and sel[0].point and sel[1].point:  # two corner points: straight distance and its parts
+            a, b = sel[0].point, sel[1].point  # coordinates (mm)
+            d = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2) ** 0.5  # straight distance
+            return f"2 vertices ({a[0]:.3f}, {a[1]:.3f}, {a[2]:.3f}) and ({b[0]:.3f}, {b[1]:.3f}, {b[2]:.3f}): distance {d:.3f} mm (dx {b[0] - a[0]:.3f}, dy {b[1] - a[1]:.3f}, dz {b[2] - a[2]:.3f})"  # readout
         faces = [self._topos[p.key].faces[p.index] for p in sel if p.kind == "face" and p.key in self._topos]  # face facts
         edges = [self._topos[p.key].edges[p.index] for p in sel if p.kind == "edge" and p.key in self._topos]  # edge facts
         parts = []  # pieces
@@ -67,6 +71,9 @@ class PickMixin:  # methods added to the CAD workspace
             parts.append(f"{len(faces)} face{'s' if len(faces) > 1 else ''}, total area {sum(f.area for f in faces):.3f} mm²")  # sum
         if edges:  # some edges
             parts.append(f"{len(edges)} edge{'s' if len(edges) > 1 else ''}, total length {sum(e.length for e in edges):.3f} mm")  # sum
+        verts = [p for p in sel if p.kind == "vertex"]  # corner points
+        if verts:  # some vertices
+            parts.append(f"{len(verts)} vertice{'s' if len(verts) > 1 else ''}")  # count
         text = f"{len(sel)} picked: " + "; ".join(parts)  # summary
         if len(sel) == 2:  # a measurement is cheap
             try:  # kernel may refuse
@@ -87,10 +94,15 @@ class PickMixin:  # methods added to the CAD workspace
 
     # ---- using picks in features ---------------------------------------------------------
     def picked_descriptors(self, kind: str) -> list[dict]:  # descriptors of the picked faces or edges of the feature part
-        topo = self._topos.get("part")  # numbering of the drawn part
-        if topo is None:  # nothing drawn
-            return []  # none
-        return [topo.descriptor(kind, p.index) for p in self.view.selection if p.key == "part" and p.kind == kind]  # stored form
+        keys = self._feature_pick_keys()  # bodies whose picks mean something to the feature part
+        return [self._topos[p.key].descriptor(kind, p.index) for p in self.view.selection if p.key in keys and p.key in self._topos and p.kind == kind]  # stored form
+
+    def _feature_pick_keys(self) -> set[str]:  # the feature part, and any assembly component that is the unmoved feature part (its topology is the part's own, so its picks can be used by features)
+        keys = {"part"}  # the part itself
+        for c in self.assembly.components:  # each component
+            if c.source == "part" and not any(abs(getattr(c, k)) > 1e-9 for k in ("x", "y", "z", "rx", "ry", "rz")):  # the part at its own place
+                keys.add(c.name)  # same shape as the part
+        return keys  # names
 
     def pick_counts(self) -> dict:  # how many faces and edges of the part are picked
         return {k: len(self.picked_descriptors(k)) for k in ("face", "edge")}  # counts
@@ -101,6 +113,9 @@ class PickMixin:  # methods added to the CAD workspace
                 continue  # next
             if params.get("picked"):  # the caller supplied descriptors
                 return True  # keep them
+            if self.section is not None and any(p.key == "part" for p in self.view.selection):  # picks on a cut solid are not on the part
+                self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: the picks are on the section view's cut solid. Clear the section (right-click, Clear section) and pick again.", "cad")  # explain
+                return False  # stop
             descs = self.picked_descriptors(f.pick)  # what is selected now
             if not descs and old and old.get("picked"):  # editing: keep what is stored
                 descs = old["picked"]  # unchanged picks
@@ -194,4 +209,51 @@ class PickMixin:  # methods added to the CAD workspace
             menu.addAction("Clear selection", self.view.clear_selection)  # works
         if len(self.view.selection) >= 2:  # two picks
             menu.addAction("Measure picked", self.measure_picks)  # works
+        sub = menu.addMenu("Pick")  # what a click selects
+        for label, mode in (("Anything (corner, edge, face)", "any"), ("Faces only", "face"), ("Edges only", "edge"), ("Corners (vertices) only", "vertex")):  # filters
+            act = sub.addAction(label, lambda m=mode: setattr(self.view, "pick_mode", m))  # set the filter
+            act.setCheckable(True)  # shows the current one
+            act.setChecked(self.view.pick_mode == mode)  # tick
+        box = menu.addAction("Box select (plain drag)")  # rectangle instead of orbit
+        box.setCheckable(True)  # on or off
+        box.setChecked(self.view.box_mode)  # current
+        box.toggled.connect(lambda on: setattr(self.view, "box_mode", bool(on)))  # apply
         menu.addSeparator()  # planned below
+
+    # ---- hole position from a click ----------------------------------------------------
+    def hole_click_xy(self) -> tuple[float, float] | None:  # x, y of the last click on the picked flat face, in the frame the Hole feature measures from (see features.face_xy). Uses the line of sight of the click and the exact plane of the face, so it is not limited by the mesh tolerance. None when no flat face is picked.
+        from ..engines import picking as pk  # ray and plane maths
+        faces = [p for p in self.view.selection if p.kind == "face" and p.key in self._feature_pick_keys() and p.key in self._topos]  # picked faces of the part
+        if len(faces) != 1:  # need exactly one
+            return None  # nothing to use
+        pick = faces[0]  # the face
+        info = self._topos[pick.key].faces[pick.index]  # its facts
+        if info.normal is None:  # curved
+            return None  # holes go on flat faces
+        hit = None  # point on the plane
+        ray = self.view.last_click_ray  # line of sight of the last click
+        if ray is not None:  # exact intersection with the plane of the face
+            bi = self.view.body_keys.index(pick.key) if pick.key in self.view.body_keys else None  # body number
+            off = self.view.bodies[bi][2] if bi is not None else (0.0, 0.0, 0.0)  # body offset
+            origin = (ray[0][0] - off[0], ray[0][1] - off[1], ray[0][2] - off[2])  # ray start in body coordinates
+            hit = pk.ray_plane(origin, ray[1], info.centre, info.normal)  # where it meets the plane
+        if hit is None and pick.point is not None:  # fall back to the picked mesh point
+            hit = pick.point  # on the face (within the display tolerance)
+        if hit is None:  # nothing
+            return None  # no position
+        return ftr.face_xy(info.normal, info.centre, hit)  # x, y on the face
+
+    def mate_selection(self) -> dict | None:  # what the Mate dialog's Use selected button takes from the 3D view: two picks on two different components; two flat faces give a face-to-face mate. None (with a message) when the selection cannot be used
+        from ..engines import picking as pk  # numbering
+        sel = [p for p in self.view.selection if p.key in {c.name for c in self.assembly.components}]  # picks on components
+        if len(sel) < 2 or sel[0].key == sel[1].key:  # need two components
+            self.ctx.report("Warning", "Mate: pick something on one component, then Ctrl+click something on another (two flat faces make a face-to-face mate).", "cad")  # explain
+            return None  # unusable
+        a, b = sel[0], sel[1]  # A stays, B moves
+        out = {"a": a.key, "b": b.key}  # components
+        if a.kind == b.kind == "face" and a.key in self._asm_local and b.key in self._asm_local:  # two faces
+            out["kind"] = "face_to_face"  # mate kind
+            for tag, pick in (("face_a", a), ("face_b", b)):  # each
+                local = pk.Topology(self._asm_local[pick.key])  # unplaced numbering (same face order as the placed shape)
+                out[tag] = local.descriptor("face", pick.index)  # stored form
+        return out  # values

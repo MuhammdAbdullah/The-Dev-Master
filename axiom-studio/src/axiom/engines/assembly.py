@@ -10,7 +10,7 @@ from pathlib import Path  # files
 
 from .features import FeatureError, bbox, volume  # shared helpers
 
-LIMITS = "Position mates only (rest on, beside, centre): no angle or concentric constraints, no solver for loops of mates. Interference is a volume overlap of the exact solids; clearance is the smallest distance between them."  # honest limits
+LIMITS = "Position mates only (rest on, beside, centre, or two picked flat faces against each other): no angle or concentric constraints, no solver for loops of mates. Interference is a volume overlap of the exact solids; clearance is the smallest distance between them."  # honest limits
 TOUCH_MM3 = 1e-3  # overlaps below this volume count as touching, not interfering
 
 MATE_KINDS = {  # user-facing name -> what it does (b moves, a stays)
@@ -20,6 +20,7 @@ MATE_KINDS = {  # user-facing name -> what it does (b moves, a stays)
     "beside_y": "B beside A along y (B's start at A's end plus the gap)",
     "centre_xy": "B centred on A in x and y",
     "flush_bottom": "B's bottom level with A's bottom",
+    "face_to_face": "B's picked flat face against A's picked flat face (parallel faces looking at each other, plus the gap); B slides along the normal only",
 }
 
 
@@ -41,6 +42,8 @@ class Mate:  # one position relationship; solved in order, b moves
     a: str  # fixed component
     b: str  # component that moves
     gap: float = 0.0  # distance, mm
+    face_a: dict | None = None  # face_to_face: descriptor (engines.picking) of the face on A, taken on the unplaced shape
+    face_b: dict | None = None  # face_to_face: descriptor of the face on B, taken on the unplaced shape
 
 
 @dataclass  # plain record
@@ -102,6 +105,10 @@ def solve(asm: Assembly, local: dict) -> None:  # apply the mates in order by mo
             raise FeatureError("A mate needs two different components")  # clear error
         ax0, ay0, az0, ax1, ay1, az1 = bbox(place(local[a.name], a))  # where a is
         bx0, by0, bz0, bx1, by1, bz1 = bbox(place(local[b.name], b))  # where b is now
+        if m.kind == "face_to_face":  # two picked flat faces
+            dx, dy, dz = _face_to_face_shift(m, local, a, b)  # slide b along the normal of a's face
+            b.x, b.y, b.z = b.x + dx, b.y + dy, b.z + dz  # move
+            continue  # next mate
         if m.kind == "rest_on":  # on top
             b.z += (az1 + m.gap) - bz0  # bottom of b to top of a
         elif m.kind == "under":  # underneath
@@ -115,6 +122,25 @@ def solve(asm: Assembly, local: dict) -> None:  # apply the mates in order by mo
             b.y += (ay0 + ay1) / 2 - (by0 + by1) / 2  # centre y
         elif m.kind == "flush_bottom":  # same bottom
             b.z += az0 - bz0  # bottoms level
+
+
+def _face_to_face_shift(m: Mate, local: dict, a: Component, b: Component) -> tuple[float, float, float]:  # how far b must move so its picked face lies on a's picked face (gap apart)
+    from .picking import Topology  # numbering and face facts
+    if not m.face_a or not m.face_b:  # picks missing
+        raise FeatureError("A face-to-face mate needs one picked face on each component")  # clear error
+    infos = []  # (normal, centre) of each face in its placed position
+    for comp, desc in ((a, m.face_a), (b, m.face_b)):  # each side
+        idx = Topology(local[comp.name]).resolve(desc)  # which face of the unplaced shape
+        placed = Topology(place(local[comp.name], comp))  # the same shape where it is now
+        f = placed.faces[idx]  # same numbering after a copy-transform
+        if f.type != "plane" or f.normal is None or abs(f.area - desc["size"]) > 1e-3 * max(desc["size"], 1.0):  # not the face that was picked
+            raise FeatureError(f"The face picked on {comp.name} is not flat or no longer matches; pick it again")  # clear error
+        infos.append((f.normal, f.centre))  # keep
+    (na, ca), (nb, cb) = infos  # facts
+    if na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2] > -0.999:  # not looking at each other
+        raise FeatureError("Face-to-face needs two parallel flat faces that look at each other (turn the component first; rotation is not solved)")  # clear error
+    dist = sum(na[i] * (ca[i] - cb[i]) for i in range(3)) + m.gap  # signed move of b along a's normal
+    return (na[0] * dist, na[1] * dist, na[2] * dist)  # move
 
 
 def placed_shapes(asm: Assembly, local: dict) -> dict:  # name -> shape in its place
