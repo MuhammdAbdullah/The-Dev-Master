@@ -19,6 +19,7 @@ from ..engines import refgeom as rg  # reference planes
 from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
+from .cad_assembly_motion import AssemblyMotionMixin  # assembly: geometric mates, joints, explode, patterns
 from .cad_drawings import DrawingMixin  # drawing options: sections, details, GD&T, sheet formats
 from .cad_appearance import AppearanceMixin  # colours per part and component
 from .cad_sheetmetal import SheetMetalMixin  # sheet metal: flanges, hems, flat pattern
@@ -54,7 +55,8 @@ RIBBON = {  # command tabs in the familiar order
                ("Relations", "constraint", "tool_relation", ""),  # horizontal, vertical, coincident, equal, parallel, perpendicular, tangent, fixed
                ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", "")],  # editing tools
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
-                 ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
+                 ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", "explode_editor", ""), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline"),  # working
+                 ("Geometric mate", "mate", "geo_mate_tool", ""), ("Drive joints", "robot", "motion_panel_tool", ""), ("Pattern", "pattern", "component_pattern_tool", ""), ("Mirror component", "mirror", "mirror_component_tool", ""), ("Replace component", "component", "replace_component_tool", ""), ("Sub-assembly", "component", "sub_assembly_tool", ""), ("Lightweight", "library", "lightweight_tool", "")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
                  ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
@@ -69,7 +71,7 @@ RIBBON = {  # command tabs in the familiar order
 }  # end of ribbon
 
 # Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
-RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8, 9, 12), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
 
 RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
                 " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed
@@ -77,7 +79,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, AssemblyMotionMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -118,6 +120,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self._init_appearance()  # saved colours
         self._init_properties()  # saved custom properties
         self._init_configurations()  # saved variants
+        self._init_assembly_motion()  # caches and drive state
         self._init_assembly()  # saved components and mates
         self._init_sheetmetal()  # saved sheet metal part
         self._init_picking_ui()  # click-to-select faces and edges, hidden bodies
