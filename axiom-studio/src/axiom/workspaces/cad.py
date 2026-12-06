@@ -15,10 +15,12 @@ from ..engines import cad, kicad  # CAD engine and board reader
 from ..robotics import urdf  # robot link update
 from ..ui.cad_icons import make_icon  # Axiom's own ribbon icons
 from ..engines import sketch as sk  # Axiom sketches and extrude
+from ..engines import refgeom as rg  # reference planes
 from ..engines import features as ftr  # feature-based solid modelling (OpenCASCADE)
 from . import cad_features_ui as fui  # feature dialogs
 from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components, mates, interference
 from .cad_appearance import AppearanceMixin  # colours per part and component
+from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -26,7 +28,7 @@ from . import cad_roadmap as rm  # what works and what is planned
 
 STATUS_COLOUR = {rm.DONE: "#2E9E44", rm.PARTIAL: "#C98A00", rm.PLANNED: "#8A9099"}  # roadmap colours
 # Feature tree icons: a row's leading word -> icon kind (features from the history use their own kind instead)
-TREE_ICONS = (("Solid bodies", "folder"), ("Material", "appearance"), ("Front plane", "plane"), ("Top plane", "plane"), ("Right plane", "plane"), ("Origin", "constraint"),  # fixed rows
+TREE_ICONS = (("Solid bodies", "folder"), ("Material", "appearance"), ("Front plane", "plane"), ("Top plane", "plane"), ("Right plane", "plane"), ("Plane ", "plane"), ("Axis ", "constraint"), ("Point ", "constraint"), ("Origin", "constraint"),  # fixed rows
               ("Parameters", "params"), ("Extrude", "extrude"), ("Cut", "cut"), ("Holes", "hole"), ("Hole", "hole"), ("Sketch", "sketch"), ("Assembly", "component"), ("Mate", "mate"), ("PCB", "pcb"), ("Chassis", "component"))  # more rows
 STANDARD_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0), "Bottom": (0.0, -89.0), "Right": (-90.0, 0.0), "Left": (90.0, 0.0), "Isometric": (-45.0, 35.26), "Trimetric": (-30.0, 22.0)}  # yaw, pitch per view
 
@@ -36,8 +38,8 @@ RIBBON = {  # command tabs in the familiar order
                  ("Extruded cut", "cut", "feat_cut", ""), ("Hole", "hole", "feat_hole", ""), ("Revolved cut", "revolve", "feat_revolved_cut", ""),  # remove material
                  ("Fillet", "fillet", "feat_fillet", ""), ("Chamfer", "chamfer", "feat_chamfer", ""), ("Linear pattern", "pattern", "feat_linear_pattern", ""), ("Circular pattern", "cpattern", "feat_circular_pattern", ""),  # finishing
                  ("Rib", "rib", "feat_rib", ""), ("Draft", "draft", "feat_draft", ""), ("Shell", "shell", "feat_shell", ""), ("Mirror", "mirror", "feat_mirror", ""),  # more
-                 ("Reference plane", "plane", None, "Planes, axes and points"), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", ""), ("Appearance", "appearance", "appearance_tool", "")],  # working tools
-    "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
+                 ("Reference plane", "plane", "ref_plane_tool", ""), ("Reference axis", "constraint", "ref_axis_tool", ""), ("Reference point", "constraint", "ref_point_tool", ""), ("Chassis parameters", "params", "show_parameters", ""), ("Rebuild", "rebuild", "rebuild", ""), ("Appearance", "appearance", "appearance_tool", "")],  # working tools
+    "Sketch": [("Sketch", "sketch", "sketch_new", ""), ("Sketch on plane", "sketch", "sketch_on_plane", ""), ("Line", "line", "tool_line", ""), ("Rectangle", "rect", "tool_rect", ""), ("Circle", "circle", "tool_circle", ""),  # draw (working)
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
                ("Relations", "constraint", None, "Horizontal, vertical, coincident, equal, tangent"), ("Arc", "arc", None, ""), ("Spline", "spline", None, ""),  # planned drawing tools
                ("Trim", "trim", None, ""), ("Offset", "offset", None, ""), ("Mirror entities", "mirror", None, "")],  # planned editing tools
@@ -65,7 +67,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(RefPlanesMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -100,6 +102,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.canvas_layout.addWidget(self.view_stack, 1)  # fill
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
+        self._init_refs()  # saved reference planes, axes and points
         self._init_appearance()  # saved colours
         self._init_assembly()  # saved components and mates
         self.interference_result: list = []  # last interference check
@@ -472,7 +475,11 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.ctx.project.dirty = True  # unsaved change
 
     def sketch_new(self) -> None:  # start a sketch on the Top plane
+        self._start_sketch(rg.STANDARD["Top plane"])  # default plane
+
+    def _start_sketch(self, plane) -> None:  # start a sketch on any default or user plane
         sketch = sk.Sketch(name=f"Sketch {len(self.sketches) + 1}")  # new sketch
+        sketch.place_on(plane)  # its plane
         self.sketches.append(sketch)  # keep it
         self.sketch_view.sketch = sketch  # edit it
         self.sketch_view.selected = None  # nothing picked
@@ -483,7 +490,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         self.editing.setText(f"Editing {sketch.name}")  # status bar
         self.ribbon_tabs.setCurrentIndex(list(RIBBON).index("Sketch"))  # Sketch tab
         self._refresh_tree()  # tree
-        self.ctx.log(f"{sketch.name} started on the Top plane. Only the Top plane is available today.")  # console
+        self.ctx.log(f"{sketch.name} started on the {sketch.plane}.")  # console
 
     def _ensure_sketch(self) -> None:  # tools need an open sketch
         if self.view_stack.currentIndex() != 1:  # not sketching
@@ -796,6 +803,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         if self.assembly.components:  # the part may be a component
             self._refresh_assembly(quiet=True)  # follow the change
         self._redraw()  # picture
+        self._push_refs_to_view()  # planes scale with the part
         self._refresh_tree()  # tree
         self.ctx.project.dirty = True  # unsaved change
 
@@ -954,7 +962,7 @@ class Workspace(AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical 
         root = QTreeWidgetItem(self.tree, ["Chassis (RB-1)"])  # the part
         built = self.result is not None  # features exist only after a build
         rows = [("Solid bodies (1)" if built else "Solid bodies (0)", []), (f"Material <{self.material.currentText() if hasattr(self, 'material') else self.params.material}>", []),  # bodies and material
-                ("Front plane", []), ("Top plane", []), ("Right plane", []), ("Origin", [])]  # reference geometry
+                ("Front plane", []), ("Top plane", []), ("Right plane", []), ("Origin", [])] + self._ref_rows()  # reference geometry
         if built:  # features of the chassis, in build order
             rows += [("Parameters (spreadsheet)", []), ("Extrude 1 (plate)", ["Sketch 1 (rectangle)"]), ("Cut 1 (wheel notch left)", ["Sketch 2"]), ("Cut 2 (wheel notch right)", ["Sketch 3"]), ("Holes 1 (board holes x4)", ["Sketch 4 (hole centres)"])]  # features
         used = {ex["sketch"] for ex in getattr(self, "extrudes", [])}  # sketches consumed by an extrude

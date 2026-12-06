@@ -35,6 +35,7 @@ class MeshView(QWidget):  # software-rendered shaded view
         self._edge_cache: dict[int, tuple[int, list[tuple[bool, bool, bool]]]] = {}  # per body: triangle count and crease flags
         self.view_name = ""  # name of the standard view shown bottom-left (cleared when the user orbits)
         self.display = "shaded"  # "shaded" or "wireframe"
+        self.ref_overlays: list[dict] = []  # reference planes, axes and points drawn over the model (see ui/refgeom_draw.py)
         self.hint = "Drag to orbit · wheel to zoom · F to fit"  # help line
         self.setFocusPolicy(Qt.StrongFocus)  # receive key presses (F)
 
@@ -153,6 +154,9 @@ class MeshView(QWidget):  # software-rendered shaded view
                     if crease[k]:  # sharp
                         painter.drawLine(poly[k], poly[(k + 1) % 3])  # edge
         text = QColor("#2B2F36") if self.light_style else QColor("#A9B1BF")  # readable on the background
+        from .refgeom_draw import paint_refs  # reference geometry overlay
+        painter.setRenderHint(QPainter.Antialiasing, True)  # smooth overlay lines
+        paint_refs(self, painter, centre, cx, cy, scale)  # planes, axes, points
         if self.show_triad:  # axes in the corner
             painter.setRenderHint(QPainter.Antialiasing, True)  # smooth lines
             ox, oy = 42, self.height() - 52  # triad origin
