@@ -366,3 +366,52 @@ def test_arc_loop_open_is_refused():  # an arc alone is not a profile
     s.add_arc(0, 0, 10, 0, 90)  # arc
     with pytest.raises(ft.FeatureError):  # no outline
         ft.build([ft.Feature("extrude", "Open", {"sketch": s.to_dict(), "depth": 3})])  # refused
+
+
+# ---- UI: the canvas and the ribbon ---------------------------------------------------
+from test_ui import window  # noqa: E402,F401  shared fixture
+
+
+def test_ribbon_buttons_and_canvas_tools(window):  # new Sketch tab buttons work and drive the canvas
+    window.open_workspace("cad")  # Mechanical CAD
+    page = window.pages["cad"]  # its page
+    for name in ("Arc", "3-point arc", "Spline", "Trim", "Extend", "Offset", "Mirror entities", "Relations"):  # no longer planned
+        assert page.tool_buttons[name].isEnabled(), name  # enabled
+    page.tool_buttons["Sketch"].click()  # new sketch
+    v = page.sketch_view  # canvas
+    page.tool_buttons["3-point arc"].click()  # tool
+    v.click_mm(10, 0); v.click_mm(0, 10)  # first two points
+    arc = v.click_mm(-10, 0)  # third point finishes the arc
+    assert arc and arc.kind == "arc" and arc.c == pytest.approx(10)  # radius 10
+    page.tool_buttons["Spline"].click()  # tool
+    for pt in ((20, 0), (25, 5), (30, 0)):  # fit points
+        v.click_mm(*pt)  # click
+    v.finish_chain()  # Esc
+    assert v.sketch.entities[-1].kind == "spline" and len(v.sketch.entities[-1].pts) == 3  # spline made
+    v.set_tool("line")  # draw a diameter under the arc
+    v.click_mm(10, 0); v.click_mm(-10, 0); v.finish_chain()  # line
+    v.set_tool("trim")  # trim tool
+    v.click_mm(0, 0)  # click on the line with nothing crossing: removed
+    assert not any(e.kind == "line" for e in v.sketch.entities)  # gone
+    v.repaint()  # painting arcs and splines must not raise
+    v.set_tool("rel_horizontal")  # relation tool
+    v.set_tool("select")  # back
+
+
+def test_typed_dimension_is_driving_and_relation_clicks(window):  # smart dimension on a line stores a driving dimension; relation tool joins two lines
+    window.open_workspace("cad")  # Mechanical CAD
+    page = window.pages["cad"]  # its page
+    page.tool_buttons["Sketch"].click()  # new sketch
+    v = page.sketch_view  # canvas
+    v.set_tool("line")  # line tool
+    v.click_mm(0, 0); l1 = v.click_mm(20, 3)  # first line
+    l2 = v.click_mm(20, 30)  # chained line from its end
+    v.finish_chain()  # Esc
+    page.dim_value.setValue(25)  # type 25
+    v.selected = l1  # pick line 1
+    page.apply_dimension()  # apply
+    assert l1.length() == pytest.approx(25, abs=1e-6) and any(r["kind"] == "length" for r in v.sketch.relations)  # driven
+    v.set_tool("rel_horizontal")  # relation
+    v.click_mm(*[(l1.a + l1.c) / 2, (l1.b + l1.d) / 2])  # click on line 1
+    assert l1.b == pytest.approx(l1.d, abs=1e-6)  # level now
+    assert l1.length() == pytest.approx(25, abs=1e-6)  # size kept

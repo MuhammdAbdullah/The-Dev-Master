@@ -9,7 +9,7 @@ from pathlib import Path  # files
 
 from .sketch import Sketch  # Axiom sketches feed the extrude and revolve features
 
-LIMITS = "Exact OpenCASCADE solids. Edges and faces are picked by rule (for example 'top' or 'vertical'), not by clicking in the 3D view yet. Sketch relations are not solved."  # honest limits
+LIMITS = "Exact OpenCASCADE solids. Edges and faces are picked by rule (for example 'top' or 'vertical'), not by clicking in the 3D view yet. Sketch relations are solved in the sketch (lines, circles, arcs), not in 3D."  # honest limits
 EPS = 1e-6  # geometric tolerance, mm
 
 
