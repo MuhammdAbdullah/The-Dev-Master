@@ -197,7 +197,7 @@ def test_cad_sketch_dimension_and_extrude(window):  # Sketch tab -> rectangle ->
     assert page.view_stack.currentIndex() == 0 and len(page.view.bodies) == bodies + 1  # back to 3D with a new body
     rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree rows
     assert any(r.startswith("Extrude 1 (8 mm)") for r in rows)  # feature listed
-    assert page.run_command("reference plane") == "planned" and page.run_command("Exit sketch") == "ran"  # command search
+    assert page.run_command("motion study") == "planned" and page.run_command("Exit sketch") == "ran"  # command search
 
 
 def test_slim_strip_shows_only_related_workspaces(window):  # PCB work does not show PLC; All and Settings always there
