@@ -17,9 +17,11 @@ def bbox(shape) -> tuple[float, float, float, float, float, float]:  # tight box
     return (lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z())  # six numbers
 
 
-LIMITS = ("Draft angles are sampled on a 5 x 5 grid per curved face and exact for flat faces; a face is 'mixed' when its draft changes sign inside the face (a sphere or a cylinder lying across the pull), "
-          "and such a face needs the parting plane through its equator. The parting line is found from face normals only (no visibility test), so an undercut that is hidden behind another face is NOT detected, "
-          "and the parting surface and the tooling split are planar. Core and cavity are plain blocks: no cooling, ejector, gate, vent or slide design. Shrinkage values are typical mid-range figures "
+LIMITS = ("Draft angles are sampled on a 5 x 5 grid per curved face and exact for flat faces. A face that looks the right way is also ray-tested along the pull (4 x 4 sample points): a face that another part of the solid shadows is an undercut, not a cavity or core face. "
+          "A face is 'mixed' when its draft changes sign inside the face (a sphere or a cylinder lying across the pull): its zero-draft curve is traced and, when it lies in one plane square to the pull, the face can be split there. "
+          "The parting line is found from face normals only, so a hidden edge is judged by its faces. Undercut volumes are the space that has part material both above and below along the pull (faces that change draft sign are not swept, so a pocket formed only by such faces can be missed); "
+          "the slide or lifter direction is the first of 8 straight plan directions (then 8 angled ones) in which sample rays from inside the pocket meet no part material, which is a screening rule and not a slide design. "
+          "The parting surface and tooling split are planar, or stepped / sketched in regions with a vertical step between them. Core and cavity are plain blocks: no cooling, ejector, gate, vent or slide design. Shrinkage values are typical mid-range figures "
           "that depend on the grade, wall thickness and process; confirm them with your resin supplier and toolmaker.")  # honest limits
 SHRINKAGE = {"ABS": 0.005, "PC": 0.006, "PS": 0.005, "PMMA": 0.004, "PP": 0.015, "PA66": 0.015, "POM": 0.020, "PE-HD": 0.025}  # typical linear shrinkage (fraction), mid-range values
 COLOURS = {"cavity": "#3B82F6", "core": "#22A055", "insufficient": "#E8C020", "undercut": "#D63030", "mixed": "#E67E22"}  # status -> colour
@@ -112,6 +114,7 @@ class FaceDraft:  # draft of one face
     phi_max: float  # degrees, largest
     status: str  # cavity, core, insufficient, undercut or mixed
     colour: str  # hex colour of the status
+    shadow: float = 0.0  # share of the face's sample points that another part of the solid shadows along the pull (0 = free, 1 = fully hidden)
 
 
 def classify(phi_min: float, phi_max: float, min_draft: float, side: str | None = None) -> str:  # status of one face; side = "cavity" or "core" when a neutral plane says where the face lies
@@ -130,11 +133,12 @@ def classify(phi_min: float, phi_max: float, min_draft: float, side: str | None 
     return "mixed" if side is None else "undercut"  # changes sign inside the face / reaches the wrong way
 
 
-def draft_analysis(shape, pull: Vec, min_draft: float = 1.0, neutral: float | None = None) -> list[FaceDraft]:  # draft of every face; neutral = position of the parting plane along the pull (mm, measured from the world origin) to find undercuts
+def draft_analysis(shape, pull: Vec, min_draft: float = 1.0, neutral: float | None = None, visibility: bool = True) -> list[FaceDraft]:  # draft of every face; neutral = position of the parting plane along the pull (mm, measured from the world origin) to find undercuts
     if min_draft < 0:  # nonsense
         raise FeatureError("The minimum draft angle must not be negative.")  # message
     d = _unit(pull)  # unit
     out = []  # records
+    rays = None  # ray caster, made when the first face needs it
     for i, face in enumerate(_faces(shape)):  # each face
         phis = [draft_angle_deg(n, d) for n in face_normals(face)]  # sampled drafts
         area, centre = _face_area_centre(face)  # facts
@@ -144,7 +148,13 @@ def draft_analysis(shape, pull: Vec, min_draft: float = 1.0, neutral: float | No
             if min(phis) < -min_draft and max(phis) > min_draft:  # straddles
                 side = None  # decided by its own sign
         status = classify(min(phis), max(phis), min_draft, side)  # status
-        out.append(FaceDraft(i, area, centre, min(phis), max(phis), status, COLOURS[status]))  # record
+        shadow = 0.0  # share hidden
+        if visibility and status in ("cavity", "core"):  # looks the right way: is it also reachable? (a face hidden behind another one cannot be formed by its half)
+            rays = rays or _Rays(shape)  # caster, loaded once
+            shadow = shadow_fraction(shape, face, d, rays)  # hidden share
+            if shadow > 0:  # some of it is shadowed
+                status = "undercut"  # not moulded by either half
+        out.append(FaceDraft(i, area, centre, min(phis), max(phis), status, COLOURS[status], shadow))  # record
     return out  # list
 
 
@@ -162,6 +172,153 @@ def draft_summary(rows: list[FaceDraft]) -> dict:  # counts and areas per status
         c[0] += 1  # count
         c[1] += r.area  # area
     return {k: {"faces": v[0], "area": v[1]} for k, v in out.items()}  # plain dict
+
+
+# ---- visibility along the pull (real undercuts) -------------------------------------------
+def face_samples(face, n: int = 4) -> list[tuple[Vec, Vec]]:  # (point, outward unit normal) on an n x n grid of the face's parameter box, only points that lie inside the face
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # surface
+    from OCP.BRepClass import BRepClass_FaceClassifier  # inside test
+    from OCP.BRepLProp import BRepLProp_SLProps  # local properties
+    from OCP.BRepTools import BRepTools  # parameter box
+    from OCP.gp import gp_Pnt2d  # parameter point
+    from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED  # states
+    surf = BRepAdaptor_Surface(face)  # surface
+    sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0  # outward of the solid
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)  # box
+    out = []  # samples
+    for i in range(n):  # each column
+        for j in range(n):  # each row
+            u, v = u0 + (u1 - u0) * (i + 0.5) / n, v0 + (v1 - v0) * (j + 0.5) / n  # parameter
+            if BRepClass_FaceClassifier(face, gp_Pnt2d(u, v), 1e-7).State() != TopAbs_IN:  # outside the trimmed face
+                continue  # skip
+            sl = BRepLProp_SLProps(surf, u, v, 1, 1e-7)  # properties
+            if not sl.IsNormalDefined():  # degenerate
+                continue  # skip
+            p, nn = sl.Value(), sl.Normal()  # point and normal
+            out.append(((p.X(), p.Y(), p.Z()), (sign * nn.X(), sign * nn.Y(), sign * nn.Z())))  # keep
+    return out  # list
+
+
+class _Rays:  # ray casting against one shape (loaded once)
+    def __init__(self, shape) -> None:
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector  # intersector
+        self.x = IntCurvesFace_ShapeIntersector()  # object
+        self.x.Load(shape, 1e-6)  # prepare
+
+    def blocked(self, p: Vec, d: Vec) -> bool:  # does the ray p + t d (t > 0.001 mm) hit the solid?
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt  # geometry
+        self.x.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*d)), 1e-3, 1e9)  # cast
+        return self.x.NbPnt() > 0  # any hit
+
+
+def shadow_fraction(shape, face, pull: Vec, rays: "_Rays | None" = None, n: int = 4, wall_deg: float = 0.5) -> float:  # share of the face's sample points that cannot be reached by the mold half that has to form them: points looking along the pull need a clear way up, points looking against it a clear way down
+    d = _unit(pull)  # unit
+    rays = rays or _Rays(shape)  # caster
+    pts = [(p, nn) for p, nn in face_samples(face, n) if abs(draft_angle_deg(nn, d)) > wall_deg]  # walls are judged by their draft, not by shadows
+    if not pts:  # nothing to test
+        return 0.0  # clear
+    bad = 0  # shadowed
+    for p, nn in pts:  # each sample
+        way = d if _dot(nn, d) > 0 else (-d[0], -d[1], -d[2])  # the half that forms this point moves this way
+        if rays.blocked(p, way):  # another part of the solid is in the way
+            bad += 1  # shadowed
+    return bad / len(pts)  # fraction
+
+
+# ---- faces that change draft sign: where to split them ----------------------------------
+@dataclass  # plain record
+class SplitLine:  # the zero-draft curve of one mixed face
+    face: int  # face index
+    points: list = field(default_factory=list)  # 3D points on the curve (segments from a marching-squares trace, unordered)
+    length: float = 0.0  # mm, traced length
+    height_min: float = 0.0  # position along the pull
+    height_max: float = 0.0  # position along the pull
+
+    @property
+    def planar(self) -> bool:  # the whole curve lies in one plane square to the pull, so one planar cut splits the face
+        return bool(self.points) and self.height_max - self.height_min < 0.02  # mm
+
+    @property
+    def height(self) -> float:  # height of that plane
+        return 0.5 * (self.height_min + self.height_max)  # mm
+
+
+def mixed_split_lines(shape, pull: Vec, n: int = 40, wall_deg: float = 0.5) -> list[SplitLine]:  # for every face whose draft changes sign inside, the curve where the draft is zero (face normal square to the pull)
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # surface
+    from OCP.BRepLProp import BRepLProp_SLProps  # local properties
+    from OCP.BRepTools import BRepTools  # parameter box
+    from OCP.TopAbs import TopAbs_REVERSED  # orientation
+    d = _unit(pull)  # unit
+    out = []  # result
+    for fi, face in enumerate(_faces(shape)):  # each face
+        if _face_class([draft_angle_deg(nn, d) for nn in face_normals(face)], wall_deg) != "x":  # not mixed
+            continue  # skip
+        surf = BRepAdaptor_Surface(face)  # surface
+        sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0  # outward
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(face)  # box
+        grid = {}  # (i, j) -> (value, point)
+        for i in range(n + 1):  # nodes
+            for j in range(n + 1):
+                u, v = u0 + (u1 - u0) * i / n, v0 + (v1 - v0) * j / n  # parameter
+                sl = BRepLProp_SLProps(surf, u, v, 1, 1e-7)  # properties
+                if not sl.IsNormalDefined():  # pole
+                    sl = BRepLProp_SLProps(surf, u, v + 1e-6 * (v1 - v0), 1, 1e-7)  # nudge
+                    if not sl.IsNormalDefined():  # still
+                        continue  # skip
+                nn, p = sl.Normal(), sl.Value()  # normal and point
+                val = sign * (nn.X() * d[0] + nn.Y() * d[1] + nn.Z() * d[2])  # n . d
+                grid[(i, j)] = (val if abs(val) > 1e-9 else 1e-9, (p.X(), p.Y(), p.Z()))  # a node exactly on the curve counts as positive, so the crossing is still found
+        sl_ = SplitLine(fi)  # record
+        for i in range(n):  # each cell
+            for j in range(n):
+                pts = []  # crossing points of this cell
+                for (a, b) in (((i, j), (i + 1, j)), ((i + 1, j), (i + 1, j + 1)), ((i, j + 1), (i + 1, j + 1)), ((i, j), (i, j + 1))):  # four sides
+                    if a in grid and b in grid and grid[a][0] * grid[b][0] < 0:  # sign change
+                        t = grid[a][0] / (grid[a][0] - grid[b][0])  # linear crossing
+                        pa, pb = grid[a][1], grid[b][1]  # ends
+                        pts.append(tuple(pa[k] + t * (pb[k] - pa[k]) for k in range(3)))  # point
+                if len(pts) == 2:  # a segment through the cell
+                    sl_.length += math.dist(pts[0], pts[1])  # length
+                    sl_.points += pts  # keep
+        if sl_.points:  # found
+            hs = [_dot(p, d) for p in sl_.points]  # heights
+            sl_.height_min, sl_.height_max = min(hs), max(hs)  # extent
+            out.append(sl_)  # keep
+    return out  # list
+
+
+def split_mixed_faces(shape, pull: Vec, n: int = 40):  # split every mixed face along its zero-draft curve when that curve lies in one plane square to the pull; returns (new shape, split lines, faces that could not be split). The volume does not change; the faces simply become two, one on each side
+    from OCP.BOPAlgo import BOPAlgo_Splitter  # splitter
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # plane face
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt  # geometry
+    d = _unit(pull)  # unit
+    lines = mixed_split_lines(shape, d, n)  # curves
+    planar = [s for s in lines if s.planar]  # one plane each
+    if not planar:  # nothing to do
+        return shape, lines, [s.face for s in lines]  # unchanged
+    x0, y0, z0, x1, y1, z1 = bbox(shape)  # size
+    big = 4.0 * math.dist((x0, y0, z0), (x1, y1, z1)) + 100.0  # tool size
+    heights = sorted({round(s.height, 4) for s in planar})  # distinct planes
+    sp = BOPAlgo_Splitter()  # splitter
+    sp.AddArgument(shape)  # the solid
+    for h in heights:  # one plane per height
+        centre = (d[0] * h, d[1] * h, d[2] * h)  # point of the plane
+        sp.AddTool(BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(*centre), gp_Dir(*d)), -big, big, -big, big).Face())  # big flat sheet
+    sp.Perform()  # run
+    if sp.HasErrors():  # failed
+        return shape, lines, [s.face for s in lines]  # unchanged
+    pieces = [sh for sh in _solids(sp.Shape())]  # parts (a splitter cuts the solid in two as well: fuse back to keep one body)
+    from .features import _fuse  # union
+    whole = pieces[0]  # fuse them back without merging faces on the same surface
+    for extra in pieces[1:]:  # each other piece
+        whole = _fuse(whole, extra)  # union
+    # the plane cut the solid into pieces; fusing them with the 'glue' keeps one solid whose faces stay split at the planes
+    return whole, lines, [s.face for s in lines if not s.planar]  # result
+
+
+def _solids(shape) -> list:  # distinct solids
+    from OCP.TopAbs import TopAbs_SOLID  # kind
+    return _unique(shape, TopAbs_SOLID, "Solid")  # list
 
 
 # ---- parting line -------------------------------------------------------------------
@@ -452,3 +609,196 @@ def scale_shrinkage(shape, shrink: float | tuple[float, float, float], about: Ve
     g.SetVectorialPart(gp_Mat(k[0], 0, 0, 0, k[1], 0, 0, 0, k[2]))  # diagonal scale
     g.SetTranslationPart(gp_XYZ(about[0] * (1 - k[0]), about[1] * (1 - k[1]), about[2] * (1 - k[2])))  # keep the centre fixed
     return BRepBuilderAPI_GTransform(shape, g, True).Shape()  # copy
+
+
+# ---- undercut volumes, slides and lifters ------------------------------------------------
+@dataclass  # plain record
+class UndercutRegion:  # a pocket of space that neither mold half can reach: a slide, lifter or insert has to form it
+    volume: float  # mm^3 of the pocket (the steel a slide must occupy)
+    shape: object  # the pocket as a solid
+    faces: list[int] = field(default_factory=list)  # part faces that bound it
+    action: str = "insert"  # slide, lifter or insert
+    direction: Vec | None = None  # withdrawal direction of the slide or lifter (world), None for an insert
+    box: tuple = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)  # bounding box of the pocket
+
+
+def _prism_of(face, vec: Vec):  # a face extruded along a vector
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrude
+    from OCP.gp import gp_Vec  # vector
+    return BRepPrimAPI_MakePrism(face, gp_Vec(*vec)).Shape()  # solid
+
+
+def trapped_space(shape, pull: Vec):  # the space outside the part that has part material both above and below it along the pull: no mold half can fill it, so it needs a slide, lifter or insert. Returns a shape (maybe empty) built as (swept up AND swept down) minus the part
+    from .direct_edit import _common  # boolean
+    d = _unit(pull)  # unit
+    x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
+    length = math.dist((x0, y0, z0), (x1, y1, z1)) + 10.0  # sweep length: past the far end of the part
+    up, down = shape, shape  # sweeps start from the part itself
+    from .features import _fuse  # union
+    for face in _faces(shape):  # each face
+        ns = [n for _p, n in face_samples(face, 3)] or face_normals(face, 3)  # normals
+        if max(_dot(n, d) for n in ns) < -1e-6:  # looks wholly against the pull: everything above it is shadowed from below (faces that change sign are skipped)
+            up = _fuse(up, _prism_of(face, tuple(c * length for c in d)))  # swept up
+        if min(_dot(n, d) for n in ns) > 1e-6:  # looks wholly along the pull
+            down = _fuse(down, _prism_of(face, tuple(-c * length for c in d)))  # swept down
+    return _cut(_common(up, down), shape)  # between two layers of material
+
+
+def undercut_regions(shape, pull: Vec, min_volume: float = 1e-3) -> list[UndercutRegion]:  # every pocket the two mold halves cannot form, with its volume and how a slide could pull out of it
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier  # classifier
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape  # distance
+    from OCP.gp import gp_Pnt  # point
+    from OCP.TopAbs import TopAbs_IN  # state
+    d = _unit(pull)  # unit
+    pocket = trapped_space(shape, d)  # all trapped space
+    rays = _Rays(shape)  # caster against the part
+    ref = (1.0, 0.0, 0.0) if abs(d[0]) < 0.9 else (0.0, 1.0, 0.0)  # helper
+    ex = _unit((ref[1] * d[2] - ref[2] * d[1], ref[2] * d[0] - ref[0] * d[2], ref[0] * d[1] - ref[1] * d[0]))  # plan axis 1
+    ey = (d[1] * ex[2] - d[2] * ex[1], d[2] * ex[0] - d[0] * ex[2], d[0] * ex[1] - d[1] * ex[0])  # plan axis 2
+    plan = [ex, ey, (-ex[0], -ex[1], -ex[2]), (-ey[0], -ey[1], -ey[2])]  # straight pulls in the parting plane
+    plan += [_unit((a[0] + b[0], a[1] + b[1], a[2] + b[2])) for a, b in ((ex, ey), (ey, (-ex[0], -ex[1], -ex[2])), ((-ex[0], -ex[1], -ex[2]), (-ey[0], -ey[1], -ey[2])), ((-ey[0], -ey[1], -ey[2]), ex))]  # and the diagonals
+    tilted = [_unit((a[0] + s * d[0], a[1] + s * d[1], a[2] + s * d[2])) for a in plan[:4] for s in (1.0, -1.0)]  # lifters work at an angle to the pull
+    out = []  # result
+    faces = _faces(shape)  # part faces
+    for piece in _solids(pocket):  # each separate pocket
+        v = volume(piece)  # size
+        if v < min_volume:  # numerical dust
+            continue  # skip
+        px0, py0, pz0, px1, py1, pz1 = bbox(piece)  # box
+        samples = []  # points inside the pocket
+        for i in range(5):  # grid
+            for j in range(5):
+                for k in range(5):
+                    q = (px0 + (px1 - px0) * (i + 0.5) / 5, py0 + (py1 - py0) * (j + 0.5) / 5, pz0 + (pz1 - pz0) * (k + 0.5) / 5)  # point
+                    if BRepClass3d_SolidClassifier(piece, gp_Pnt(*q), 1e-7).State() == TopAbs_IN:  # inside
+                        samples.append(q)  # keep
+        reg = UndercutRegion(v, piece, [], "insert", None, (px0, py0, pz0, px1, py1, pz1))  # record
+        for kind, cands in (("slide", plan), ("lifter", tilted)):  # a straight plan pull first, then an angled one
+            free = next((c for c in cands if samples and not any(rays.blocked(q, c) for q in samples)), None)  # a direction no sample ray is blocked in
+            if free is not None:  # found
+                reg.action, reg.direction = kind, free  # decided
+                break  # done
+        for fi, f in enumerate(faces):  # which part faces bound the pocket
+            dist = BRepExtrema_DistShapeShape(f, piece)  # distance
+            if dist.IsDone() and dist.Value() < 1e-4:  # touching
+                reg.faces.append(fi)  # remember
+        out.append(reg)  # keep
+    return sorted(out, key=lambda r: -r.volume)  # biggest first
+
+
+# ---- stepped and sketched parting --------------------------------------------------------
+@dataclass  # plain record
+class PartingRegion:  # a part of the plan view where the parting surface lies at its own height
+    polygon: list  # [(x, y), ...] in the plan view (the local frame whose Z is the pull), closed implicitly
+    height: float  # position of the parting surface along the pull inside the polygon
+
+
+def to_plan(pull: Vec, points: list[Vec]) -> list[tuple[float, float]]:  # world points -> (x, y) of the plan view of that pull (the pull itself is dropped), the same local frame the tooling tools use
+    from OCP.gp import gp_Pnt, gp_Trsf  # geometry
+    t = gp_Trsf()  # transform
+    t.SetTransformation(_frame(pull))  # world -> local
+    out = []  # points
+    for p in points:  # each
+        q = gp_Pnt(*p).Transformed(t)  # local point
+        out.append((q.X(), q.Y()))  # plan position
+    return out  # list
+
+
+def _hull(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:  # convex hull (counter-clockwise), enough for a slab seen from the side
+    P = sorted(set((round(x, 9), round(y, 9)) for x, y in pts))  # unique, sorted
+    if len(P) < 3:  # degenerate
+        return P  # as is
+
+    def cross(o, a, b):  # turn
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])  # z of the cross product
+    lower, upper = [], []  # chains
+    for p in P:  # lower
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:  # not a left turn
+            lower.pop()  # drop
+        lower.append(p)  # keep
+    for p in reversed(P):  # upper
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:  # not a left turn
+            upper.pop()  # drop
+        upper.append(p)  # keep
+    return lower[:-1] + upper[:-1]  # hull
+
+
+def stepped_regions(pull: Vec, axis: str, steps: list[tuple[float, float]], extent: float = 1e5) -> list[PartingRegion]:  # a staircase: steps = [(position along the world axis, height from there on), ...]; use a very low first position for the base level. Each step is a slab of the plan view up to the next step
+    if axis not in ("x", "y", "z"):  # unknown
+        raise FeatureError("The step axis must be x, y or z.")  # message
+    i = "xyz".index(axis)  # index
+    if abs(_unit(pull)[i]) > 0.99:  # the steps would lie along the pull
+        raise FeatureError("The steps must run square to the pull direction.")  # message
+    pos = sorted(steps)  # in order
+    if len({round(p, 6) for p, _h in pos}) != len(pos):  # two steps at one place
+        raise FeatureError("Two steps are at the same position.")  # message
+    out = []  # regions
+    for k, (p0, h) in enumerate(pos):  # each slab
+        p1 = pos[k + 1][0] if k + 1 < len(pos) else extent  # up to the next step
+        lo, hi = [-extent] * 3, [extent] * 3  # box in the world
+        lo[i], hi[i] = max(p0, -extent), p1  # slab along the axis
+        corners = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]  # eight corners
+        out.append(PartingRegion(_hull(to_plan(pull, corners)), h))  # region
+    return out  # list
+
+
+def _region_prism(poly: list, z0: float, z1: float):  # plan polygon extruded from z0 to z1 (local frame)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon  # builders
+    from OCP.gp import gp_Pnt  # point
+    if len(poly) < 3:  # not an area
+        raise FeatureError("A parting region needs at least three corners.")  # message
+    mp = BRepBuilderAPI_MakePolygon()  # outline
+    for x, y in poly:  # each corner
+        mp.Add(gp_Pnt(x, y, z0))  # add
+    mp.Close()  # close
+    return _prism_of(BRepBuilderAPI_MakeFace(mp.Wire(), True).Face(), (0.0, 0.0, z1 - z0))  # solid
+
+
+def cavity_block(loc, height: float, regions: list[PartingRegion], margin: float, margin_pull: float | None = None):  # the cavity half of the block BEFORE the part is cut out of it: the box above `height`, with every region raised or lowered to its own height. Returns (cavity solid, block box solid, (x0, y0, z0, x1, y1, z1))
+    mz = margin if margin_pull is None else margin_pull  # margin along the pull
+    x0, y0, z0, x1, y1, z1 = _local_box(loc, margin, mz)  # block
+    for r in regions:  # each region must lie inside the block along the pull
+        if not (z0 + 1e-6 < r.height < z1 - 1e-6):  # outside
+            raise FeatureError(f"A parting region at {r.height:g} mm is outside the block ({z0:g} to {z1:g} mm along the pull).")  # message
+    if not (z0 + 1e-6 < height < z1 - 1e-6):  # base plane outside
+        raise FeatureError(f"The parting plane at {height:g} mm is outside the block ({z0:g} to {z1:g} mm along the pull).")  # message
+    from .direct_edit import _common  # boolean
+    from .features import _fuse  # union
+    block = _box(x0, y0, z0, x1, y1, z1)  # whole block
+    cav = _box(x0, y0, height, x1, y1, z1)  # base cavity
+    for r in regions:  # later regions overwrite earlier ones
+        cav = _cut(cav, _region_prism(r.polygon, z0 - 1.0, z1 + 1.0))  # clear the region
+        cav = _fuse(cav, _common(_region_prism(r.polygon, r.height, z1 + 1.0), block))  # refill it from its own height
+    return cav, block, (x0, y0, z0, x1, y1, z1)  # result
+
+
+def stepped_tooling_split(shape, pull: Vec, height: float, regions: list[PartingRegion], margin: float = 20.0, margin_pull: float | None = None, shrinkage: float = 0.0) -> ToolingSplit:  # core and cavity with a stepped or sketched parting surface: cavity = block above the (non-planar) surface minus the part, core = the rest minus the part
+    part = scale_shrinkage(shape, shrinkage) if shrinkage else shape  # cavity is cut for the hot part
+    loc = to_local(part, pull)  # pull = +Z
+    cav_full, block, (x0, y0, z0, x1, y1, z1) = cavity_block(loc, height, regions, margin, margin_pull)  # block with the stepped surface
+    cav = _cut(cav_full, loc)  # minus the part
+    cor = _cut(_cut(block, cav_full), loc)  # everything below the surface, minus the part
+    warnings = ["The parting surface is stepped: every vertical step is a shut-off face that needs draft and a good fit in the real tool."]  # advice
+    block_vol = (x1 - x0) * (y1 - y0) * (z1 - z0)  # exact
+    return ToolingSplit(from_local(cor, pull), from_local(cav, pull), volume(loc), block_vol, volume(cor), volume(cav), (x1 - x0, y1 - y0, z1 - z0), warnings)  # result
+
+
+def stepped_parting_surface(shape, pull: Vec, height: float, regions: list[PartingRegion], margin: float = 20.0):  # the stepped surface itself: every face of the cavity block that is not on the outside of the block (horizontal strips and vertical risers), with the part's section cut out; returns (shape, area mm^2)
+    from OCP.BRepGProp import BRepGProp  # area
+    from OCP.GProp import GProp_GProps  # container
+    from .weldments import _compound  # helper
+    loc = to_local(shape, pull)  # pull = +Z
+    cav_full, _block, (x0, y0, _z0, x1, y1, z1) = cavity_block(loc, height, regions, margin)  # block
+    keep = []  # interior faces
+    for f in _faces(cav_full):  # each face
+        _area, c = _face_area_centre(f)  # centre
+        n = face_normals(f, 2)[0]  # outward normal
+        on_outside = (abs(n[0]) > 0.99 and (abs(c[0] - x0) < 1e-6 or abs(c[0] - x1) < 1e-6)) or (abs(n[1]) > 0.99 and (abs(c[1] - y0) < 1e-6 or abs(c[1] - y1) < 1e-6)) or (abs(n[2]) > 0.99 and abs(c[2] - z1) < 1e-6)  # on a wall or the top of the block
+        if not on_outside:  # part of the parting surface
+            keep.append(f)  # keep
+    if not keep:  # nothing
+        raise FeatureError("The parting regions leave no parting surface.")  # message
+    cut = _cut(_compound(keep), loc)  # remove the part's section
+    props = GProp_GProps()  # container
+    _s(BRepGProp, "SurfaceProperties")(cut, props)  # area
+    return from_local(cut, pull), props.Mass()  # world coordinates
