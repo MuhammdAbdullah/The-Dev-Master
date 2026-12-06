@@ -269,9 +269,9 @@ def two_plates(page, mate_gap=0.0):  # a plate part inserted twice, the second m
 
 
 def test_assembly_ribbon_tools_work_and_the_rest_stay_planned(page):  # honest ribbon
-    for name in ("Insert component", "Mate", "Interference", "Measure"):  # built
+    for name in ("Insert component", "Mate", "Interference", "Measure", "Fasteners"):  # built
         assert page.tool_buttons[name].isEnabled(), name  # works
-    for name in ("Explode editor", "Fasteners", "Motion study"):  # not built
+    for name in ("Explode editor", "Motion study"):  # not built
         assert not page.tool_buttons[name].isEnabled() and "Planned" in page.tool_buttons[name].text(), name  # tagged
 
 
@@ -421,3 +421,47 @@ def test_loft_and_sweep_ask_for_two_sketches(page):  # friendly warning
     page.sketches[:] = page.sketches[:1]  # only one sketch
     assert not page.feat_loft() and not page.feat_sweep()  # need two
     assert sum("two sketches" in m for _l, m in page.reports) == 2  # explained twice
+
+
+# ---- fasteners -------------------------------------------------------------------------
+def test_screw_in_a_plate_clashes_without_a_hole_and_clears_with_one(page):  # M3 x 10 through a 10 mm plate
+    plate(page)  # 40 x 30 x 10
+    assert page.add_component("Part (features)")  # Part-1
+    assert page.add_fastener("screw", "M3", 10.0, x=10.0, y=0.0, z=10.0)  # head underside on the plate top, shank pointing down into it
+    assert page.assembly.find("Screw-M3-1").source == "fastener:screw:M3:10"  # remembered by key
+    hits = page.interference_tool()  # solid plate, so the shank is inside the material
+    assert len(hits) == 1 and hits[0].volume_mm3 == pytest.approx(math.pi * 1.5 ** 2 * 10, rel=1e-6)  # the whole shank
+    page.add_feature("hole", {"x": 10, "y": 0, "d": 3.4, "depth": 0.0, "type": "plain", "cbore_d": 8, "cbore_depth": 3, "csink_d": 8})  # M3 clearance hole
+    assert page.interference_tool() == []  # the screw now passes through
+    assert page.measure_clearance("Part-1", "Screw-M3-1").distance_mm == pytest.approx(0.0, abs=1e-6)  # the head sits on the plate
+
+
+def test_all_four_fastener_kinds_can_be_inserted(page):  # screw, nut, washer, standoff
+    plate(page)  # a part first so the assembly has a context
+    for kind in ("screw", "nut", "washer", "standoff"):  # each kind
+        assert page.add_fastener(kind, "M4", 12.0)  # insert
+    assert [c.name for c in page.assembly.components] == ["Screw-M4-1", "Nut-M4-1", "Washer-M4-1", "Standoff-M4-1"]  # named by kind and size
+    assert len(page.view.bodies) == 4  # all drawn
+
+
+def test_fasteners_survive_a_reload(page):  # saved by key, rebuilt from the library
+    plate(page)  # base
+    assert page.add_fastener("nut", "M5", 0.0, z=3.0)  # a nut
+    page._init_assembly()  # as when the project is opened again
+    assert page._refresh_assembly()  # shapes rebuilt from their keys
+    assert page.assembly.find("Nut-M5-1").z == 3.0 and "Nut-M5-1" in page._asm_placed  # back in place
+
+
+def test_bad_fasteners_are_refused(page):  # clear messages
+    assert not page.add_fastener("screw", "M7", 10.0) and not page.add_fastener("rivet", "M3", 10.0) and not page.add_fastener("screw", "M3", 0.0)  # all refused
+    assert page.assembly.components == []  # nothing kept
+    assert sum("Fastener" in m for _l, m in page.reports) == 3  # each one explained
+
+
+def test_fastener_dialog_and_ribbon(page, qtbot, monkeypatch):  # form defaults and the real click path
+    d = fui.FeatureDialog("fastener", [], [], page, None, {})  # form
+    qtbot.addWidget(d)  # cleanup
+    assert d.values()["kind"] == "screw" and d.values()["size"] == "M3" and d.values()["length"] == 10.0 and set(d.values()) >= {"x", "y", "z", "rz"}  # defaults
+    monkeypatch.setattr(page, "_ask_assembly", lambda tool, extra: {"kind": "washer", "size": "M6", "length": 10.0, "x": 5.0, "y": 0.0, "z": 0.0, "rx": 0.0, "ry": 0.0, "rz": 0.0})  # user fills the form
+    page.tool_buttons["Fasteners"].click()  # ribbon
+    assert page.assembly.find("Washer-M6-1").x == 5.0  # inserted as asked

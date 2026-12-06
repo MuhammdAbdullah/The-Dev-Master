@@ -7,6 +7,7 @@ from dataclasses import dataclass  # records
 from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
 
 from ..engines.assembly import MATE_KINDS  # assembly mate names
+from ..engines.fasteners import KINDS as FASTENER_KINDS, SIZES as FASTENER_SIZES  # fastener library choices
 from ..engines.features import EDGE_RULES  # fillet and chamfer edge rules
 
 
@@ -47,6 +48,7 @@ PLACEMENT = [Field("x", "X", "mm", 0.0), Field("y", "Y", "mm", 0.0), Field("z", 
 ASSEMBLY_SPECS: dict[str, tuple[str, str, list[Field]]] = {  # assembly tools (not part features, so kept apart from SPECS)
     "component": ("Insert component", "", [Field("source", "Insert", "choice", "", ("@source",))] + PLACEMENT),  # a part or STEP file with a position
     "move_component": ("Move component", "", PLACEMENT),  # new position
+    "fastener": ("Insert fastener", "", [Field("kind", "Type", "choice", "screw", FASTENER_KINDS), Field("size", "Size", "choice", "M3", FASTENER_SIZES), Field("length", "Length (screw and standoff)", "mm", 10.0, low=1.0, high=200.0)] + PLACEMENT),  # standard parts
     "mate": ("Mate", "", [Field("kind", "Mate", "choice", "rest_on", tuple(MATE_KINDS)), Field("a", "Stays (A)", "choice", "", ("@component",)), Field("b", "Moves (B)", "choice", "", ("@component",)), Field("gap", "Gap", "mm", 0.0, low=-1000.0, high=1000.0)]),  # position relationship
     "clearance": ("Measure distance between components", "", [Field("a", "From", "choice", "", ("@component",)), Field("b", "To", "choice", "", ("@component",))]),  # smallest distance
 }

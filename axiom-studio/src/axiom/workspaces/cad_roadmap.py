@@ -51,7 +51,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Assembly', 'Mates (coincident, concentric, distance, angle)', PARTIAL, 'Position mates with a gap: rest on, under, beside (x or y), centre, flush bottom; solved in order. No concentric or angle mates, no face picking, no solver for loops.'),  # mates
     RoadmapItem('Assembly', 'Exploded view', PARTIAL, 'Exploded drawing with an explode slider; no step-by-step explode editor yet.'),  # exploded view
     RoadmapItem('Assembly', 'Interference and clearance check', PARTIAL, 'Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.'),  # interference and clearance check
-    RoadmapItem('Assembly', 'Fasteners library (screws, nuts, standoffs)', PLANNED, ''),  # fasteners library
+    RoadmapItem('Assembly', 'Fasteners library (screws, nuts, standoffs)', PARTIAL, 'Socket head cap screws (ISO 4762), hex nuts (ISO 4032), plain washers (ISO 7089) and hex standoffs, M2 to M12, built from the standard tables and inserted as assembly components (mates, interference and clearance work on them). No threads, no automatic placement into holes, not in the BOM yet.'),  # fasteners library
     RoadmapItem('Assembly', 'Motion study timeline', PLANNED, 'Robot motion runs in the Robotics workspace (Gazebo).'),  # motion study timeline
     RoadmapItem('Drawing', 'Standard three views', PARTIAL, 'The CAD feature part is drawn from its real solid by hidden-line projection (front, top, left side; first-angle; hidden edges dashed). Other bodies are still drawn from bounding boxes.'),  # standard three views
     RoadmapItem('Drawing', 'Dimensions', PARTIAL, 'Overall sizes, plus hole diameters on the CAD feature part. No tolerances, no dimensions picked from edges.'),  # dimensions
@@ -66,7 +66,7 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Evaluate', 'Curvature display', PLANNED, ''),  # curvature display
     RoadmapItem('Side panels', 'Roadmap', DONE, 'This list.'),  # roadmap
     RoadmapItem('Side panels', 'File explorer (project CAD files)', DONE, "Lists the project's cad folder."),  # file explorer
-    RoadmapItem('Side panels', 'Design library', PLANNED, ''),  # design library
+    RoadmapItem('Side panels', 'Design library', PARTIAL, 'The fastener library only. Saved personal parts and templates are planned.'),  # design library
     RoadmapItem('Side panels', 'Appearances', PLANNED, ''),  # appearances
     RoadmapItem('Side panels', 'Custom properties', PLANNED, ''),  # custom properties
     RoadmapItem('Side panels', 'Simulation advisor', PLANNED, ''),  # simulation advisor

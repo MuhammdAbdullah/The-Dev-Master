@@ -51,7 +51,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Mates (coincident, concentric, distance, angle)**: Position mates with a gap: rest on, under, beside (x or y), centre, flush bottom; solved in order. No concentric or angle mates, no face picking, no solver for loops.
 - [~] **Exploded view**: Exploded drawing with an explode slider; no step-by-step explode editor yet.
 - [~] **Interference and clearance check**: Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.
-- [ ] **Fasteners library (screws, nuts, standoffs)**: 
+- [~] **Fasteners library (screws, nuts, standoffs)**: Socket head cap screws (ISO 4762), hex nuts (ISO 4032), plain washers (ISO 7089) and hex standoffs, M2 to M12, built from the standard tables and inserted as assembly components (mates, interference and clearance work on them). No threads, no automatic placement into holes, not in the BOM yet.
 - [ ] **Motion study timeline**: Robot motion runs in the Robotics workspace (Gazebo).
 
 ## Drawing
@@ -75,7 +75,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [x] **Roadmap**: This list.
 - [x] **File explorer (project CAD files)**: Lists the project's cad folder.
-- [ ] **Design library**: 
+- [~] **Design library**: The fastener library only. Saved personal parts and templates are planned.
 - [ ] **Appearances**: 
 - [ ] **Custom properties**: 
 - [ ] **Simulation advisor**: 
@@ -100,4 +100,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 13 work, 29 partly, 23 planned.
+Totals: 13 work, 31 partly, 21 planned.

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QMenu, QTreeWidgetItem  # widgets
 
 from ..engines import assembly as asm  # assembly engine
 from ..engines import cad  # CAD engine (STEP reading, STL writing)
+from ..engines import fasteners as fst  # fastener library
 from ..engines import features as ftr  # shapes and errors
 from . import cad_features_ui as fui  # dialogs
 
@@ -35,6 +36,8 @@ class AssemblyMixin:  # methods added to the CAD workspace
         return out  # sources
 
     def _local_shape(self, source: str):  # the unplaced shape of a source
+        if source.startswith("fastener:"):  # a library part
+            return fst.from_source_key(source)  # built from its key
         if source == "part":  # feature part
             if self.part_shape is None:  # gone
                 raise ftr.FeatureError("The feature part is empty")  # clear error
@@ -66,6 +69,25 @@ class AssemblyMixin:  # methods added to the CAD workspace
             self._refresh_assembly(quiet=True)  # restore
             return False  # failed
         self._after_assembly_change(f"Inserted {comp.name}")  # save and redraw
+        return True  # done
+
+    def insert_fastener(self) -> bool:  # ribbon Assembly > Fasteners
+        values = self._ask_assembly("fastener", {})  # dialog
+        return bool(values) and self.add_fastener(values.pop("kind"), values.pop("size"), values.pop("length"), **values)  # add
+
+    def add_fastener(self, kind: str, size: str, length: float = 10.0, x: float = 0.0, y: float = 0.0, z: float = 0.0, rx: float = 0.0, ry: float = 0.0, rz: float = 0.0) -> bool:  # insert a library fastener as a component
+        try:  # build once to check the input
+            fst.make(kind, size, length)  # solid
+        except ftr.FeatureError as exc:  # unknown size, bad length
+            self.ctx.report("Error", f"CAD: Fastener: {exc}", "cad")  # Problems tab
+            return False  # refused
+        comp = asm.Component(self.assembly.unique_name(f"{kind.capitalize()}-{size}"), fst.source_key(kind, size, length), x, y, z, rx, ry, rz)  # new component
+        self.assembly.components.append(comp)  # keep it
+        if not self._refresh_assembly():  # failed to place
+            self.assembly.components.remove(comp)  # undo
+            self._refresh_assembly(quiet=True)  # restore
+            return False  # failed
+        self._after_assembly_change(f"Inserted {fst.designation(kind, size, length)} as {comp.name}")  # save and redraw
         return True  # done
 
     def mate_tool(self) -> bool:  # ribbon Assembly > Mate
