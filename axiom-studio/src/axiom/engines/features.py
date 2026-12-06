@@ -609,6 +609,8 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         if not maker.IsDone():  # failed
             blind = any(mode == "cut" for mode, _tool in tools.values())  # something was already cut: pockets and blind holes are what the kernel cannot hollow out
             raise FeatureError(f"shell of {t:g} mm does not fit (walls too thick for the geometry?)" + (". If the part already has pockets or blind holes, put the Shell before them: the CAD kernel cannot hollow out a part with those." if blind else ""))  # clear error
+        if volume(maker.Shape()) >= volume(shape) - 1e-9 * max(1.0, volume(shape)):  # the kernel said done but removed nothing (seen on imported bodies with fillets)
+            raise FeatureError(f"shell of {t:g} mm removed nothing: the CAD kernel cannot hollow out this body (rounded edges next to the opened face are a common cause). Put the Shell before fillets, or open another face.")  # clear error
         return maker.Shape()  # result
     raise FeatureError(f"Unknown feature kind '{kind}'")  # clear error
 

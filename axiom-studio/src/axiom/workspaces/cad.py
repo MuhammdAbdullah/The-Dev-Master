@@ -67,7 +67,7 @@ RIBBON = {  # command tabs in the familiar order
     "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
     "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
     "Files": [("Import file", "export", "import_file_tool", ""), ("Export file", "export", "export_file_tool", ""), ("Export DXF", "sketch", "export_dxf_tool", ""),  # exchange
-              ("Recognise features", "check", "recognize_tool", ""), ("Check and heal", "check", "check_tool", ""), ("Design library", "library", "library_tool", "")],  # imported solids and the library
+              ("Mesh to solid", "export", "mesh_to_solid_tool", "Rebuild round holes and pins of a closed mesh as true cylinders"), ("Recognise features", "check", "recognize_tool", ""), ("Check and heal", "check", "check_tool", ""), ("Design library", "library", "library_tool", "")],  # imported solids and the library
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 

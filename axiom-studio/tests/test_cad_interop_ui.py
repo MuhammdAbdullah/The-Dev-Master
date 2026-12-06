@@ -422,3 +422,75 @@ def test_workspace_exports_and_imports_colours_through_obj_and_3mf(page, tmp_pat
     # an imported mesh with a colour is drawn in it
     page.import_path(tmp_path / "coloured.obj")  # the body comes back as a solid with its colour
     assert {c for _sig, c in page._imported_colour_map()} == {"#CC3300"}  # the file's colour is kept on the imported faces
+
+
+def test_picks_on_an_imported_body_feed_fillet_chamfer_and_shell(page, tmp_path):  # gap: only checked on bodies made here
+    from tests.test_cad_picking_ui import click  # real mouse clicks on the 3D view
+    from axiom.workspaces import cad_features_ui as fui  # dialogs
+    path = tmp_path / "plain.step"  # a plate without holes
+    io.export_shape(build(plate(holes=())), path)  # write
+    page.import_path(path)  # imported body (a STEP file)
+    page.view.resize(700, 560)  # room to click
+    page.view.set_view("View", -30.0, 30.0)  # faces visible
+    v, v0 = page.view, volume(page.part_shape)  # view and start volume: 60 x 40 x 10 = 24000
+    assert v0 == pytest.approx(24000.0, rel=1e-9)  # hand value
+    click(v, (60, 0, 5))  # vertical edge at the front right corner
+    click(v, (0, 0, 5), ctrl=True)  # and at the front left corner
+    assert [s.kind for s in v.selection] == ["edge", "edge"] and all(s.key == "part" for s in v.selection)  # picked on the imported body
+    dlg = fui.FeatureDialog("fillet", [], [], None, picks=page.pick_counts())  # the fillet dialog
+    assert dlg.widgets["edges"].currentText() == "picked"  # offers the picks
+    assert page.add_feature("fillet", dlg.values())  # build
+    assert v0 - volume(page.part_shape) == pytest.approx(2 * (1 - math.pi / 4) * 2.0 ** 2 * 10.0, rel=1e-6)  # two R2 corners, 10 long
+    assert page.features[-1].p["edges"] == "picked" and len(page.features[-1].p["picked"]) == 2  # stored
+    v1 = volume(page.part_shape)  # after the fillets
+    v.clear_selection()  # fresh
+    click(v, (60, 40, 5))  # back right vertical edge
+    dlg = fui.FeatureDialog("chamfer", [], [], None, picks=page.pick_counts())  # the chamfer dialog
+    assert dlg.widgets["edges"].currentText() == "picked"  # offers it
+    assert page.add_feature("chamfer", dict(dlg.values(), size=2.0))  # 2 mm
+    assert v1 - volume(page.part_shape) == pytest.approx(0.5 * 2.0 * 2.0 * 10.0, rel=1e-6)  # triangle 2 x 2 / 2 x 10 long = 20
+    # shell on a fresh imported plate (a shell must come before other cuts in this kernel)
+    page.features, page.part_shape = [], None  # empty history
+    page._rebuild_part(quiet=True)  # empty
+    page.import_path(path)  # plain plate again
+    v.clear_selection()  # fresh
+    click(v, (60, 20, 5))  # the +x side
+    assert [s.kind for s in v.selection] == ["face"]  # a face of the imported body
+    dlg = fui.FeatureDialog("shell", [], [], None, picks=page.pick_counts())  # shell dialog
+    assert dlg.widgets["open"].currentText() == "picked"  # offers the face
+    assert page.add_feature("shell", dict(dlg.values(), thickness=2.0))  # open towards +x
+    assert page.features[-1].p["open"] == "picked"  # stored
+    assert volume(page.part_shape) == pytest.approx(60 * 40 * 10 - 58 * 36 * 6, rel=1e-6)  # cavity x 2..60, y 2..38, z 2..8: 24000 - 12528
+
+
+def test_shell_that_removes_nothing_on_an_imported_body_is_an_error_not_a_silent_no_op(page, tmp_path):  # found while testing picks: filleted import + shell returned the part unchanged
+    from axiom.engines import features as ftr  # engine
+    s = Sketch(name="S")  # plate
+    s.add("rect", 0, 0, 60, 40)  # 60 x 40
+    feats = [Feature("extrude", "E", {"sketch": s.to_dict(), "sketch_name": "S", "depth": 10.0, "z0": 0.0}), Feature("fillet", "F", {"size": 2.0, "edges": "top"})]  # rounded top edges
+    path = tmp_path / "round.step"  # file
+    io.export_shape(build(feats), path)  # write
+    page.import_path(path)  # import
+    n = len(page.features)  # steps so far
+    assert not page.add_feature("shell", {"thickness": 2.0, "open": "top"})  # refused with a message
+    assert len(page.features) == n and any("shell" in m.lower() for _l, m in page.reports)  # explained, history unchanged
+
+
+def test_mesh_to_solid_rebuilds_holes_so_recognition_and_hole_edit_work(page, tmp_path):  # gap: mesh cylinders stayed facets
+    from axiom.engines import interop_recognize as rc  # recognition
+    path = tmp_path / "plate.stl"  # mesh of the plate with three holes
+    io.export_shape(build(plate()), path)  # write facets
+    page.import_path(path)  # plain import: facets
+    assert not [f for f in page.recognize_features() if f.kind == "hole"]  # no holes seen
+    page.features, page.part_shape = [], None  # start again
+    page._rebuild_part(quiet=True)  # empty
+    res = page.import_path(path, mesh_primitives=True)  # with cylinder detection
+    assert res is not None and any("rebuilt as true cylinders" in m for _l, m in page.reports)  # said so
+    holes = sorted((f for f in page.recognize_features() if f.kind == "hole"), key=lambda f: f.params["d"])  # recognised now
+    assert [round(h.params["d"], 6) for h in holes] == [4.0, 6.0, 8.0]  # as built
+    assert volume(page.part_shape) == pytest.approx(EXPECT, rel=1e-6)  # exact cylinders: the hand value
+    assert page.edit_hole(page.recognized.index(holes[0]), "resize", d_new=7.0)  # editable like a STEP hole
+    assert volume(page.part_shape) == pytest.approx(EXPECT + math.pi * 4 * 10 - math.pi * 12.25 * 10, rel=1e-6)  # 4 -> 7 mm
+    # a reference mesh that is closed can be converted later
+    assert not page.convert_reference_mesh("nope")  # unknown name explained
+    assert any("no reference mesh" in m for _l, m in page.reports)  # said so

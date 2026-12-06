@@ -336,9 +336,26 @@ class InteropMixin:  # methods added to the CAD workspace
             return False  # nothing
         return self.import_dxf(name) if name.lower().endswith(".dxf") else self.import_path(name)  # act
 
-    def import_path(self, path, units: str | None = None, as_assembly: bool | None = None, heal: bool = False, mode: str = "add"):  # import a 3D file; returns the ImportResult, or None when it failed
+    def mesh_to_solid_tool(self) -> bool:  # ribbon Files > Mesh to solid: import a mesh and rebuild its round holes and pins as true cylinders
+        name, _ = QFileDialog.getOpenFileName(self, "Mesh to solid (STL, OBJ, 3MF)", "", "Meshes (*.stl *.obj *.3mf)")  # ask
+        return bool(name) and self.import_path(name, mesh_primitives=True) is not None  # import with cylinder detection
+
+    def convert_reference_mesh(self, name: str) -> bool:  # a reference mesh already in the project: try again as a solid with true cylinders
+        m = next((r for r in self.ref_meshes if r["name"] == name), None)  # entry
+        if m is None:  # unknown
+            self.ctx.report("Warning", f"CAD: Mesh to solid: no reference mesh called '{name}'.", "cad")  # explain
+            return False  # stop
+        res = self.import_path(self.ctx.project.path(m["file"]), mesh_primitives=True)  # same file again
+        if res is None or res.shape is None:  # still not a solid
+            return False  # kept as it was
+        self.ref_meshes = [r for r in self.ref_meshes if r is not m]  # the solid replaces the reference
+        self._save_refs()  # save
+        self._redraw()  # draw
+        return True  # done
+
+    def import_path(self, path, units: str | None = None, as_assembly: bool | None = None, heal: bool = False, mode: str = "add", mesh_primitives: bool = False):  # import a 3D file; returns the ImportResult, or None when it failed. mesh_primitives: rebuild round holes and pins of a closed mesh as true cylinders
         try:  # any file problem is reported, not raised
-            res = io.import_file(Path(path), units=units, heal=heal)  # read
+            res = io.import_file(Path(path), units=units, heal=heal, mesh_primitives=mesh_primitives)  # read
         except (ftr.FeatureError, OSError, ValueError, KeyError) as exc:  # bad file
             self.ctx.report("Error", f"CAD: Import {Path(path).name}: {exc}", "cad")  # Problems tab
             return None  # failed

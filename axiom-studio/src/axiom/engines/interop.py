@@ -713,7 +713,7 @@ def detect_format(path: Path) -> str:  # format from the file suffix
     return fmt  # format
 
 
-def import_file(path: Path, units: str | None = None, heal: bool = False, mesh_to_brep: bool = True) -> ImportResult:  # read any supported 3D file
+def import_file(path: Path, units: str | None = None, heal: bool = False, mesh_to_brep: bool = True, mesh_primitives: bool = False) -> ImportResult:  # read any supported 3D file
     from . import cad  # STL reader
     path = Path(path)  # accept strings
     if not path.exists():  # missing
@@ -756,13 +756,21 @@ def import_file(path: Path, units: str | None = None, heal: bool = False, mesh_t
             res.warnings.append(f"{fmt} files carry no unit; millimetres assumed.")  # honest note
         res.mesh = tris  # triangles kept for display
         solid, reason = mesh_to_solid(tris) if mesh_to_brep else (None, "conversion switched off")  # try a solid
+        prim_note = ""  # what the cylinder step did
+        if solid is not None and mesh_primitives:  # rebuild holes and pins as true cylinders
+            from .interop_mesh import mesh_to_solid_with_cylinders  # cylinder detection
+            better, prim_note, _found, done = mesh_to_solid_with_cylinders(tris)  # again, with primitives
+            if better is not None and done:  # something was replaced
+                solid = better  # use it
         if solid is not None:  # converted
             part = Part(path.stem, solid)  # solid body
             res.shape, res.parts = solid, [part]  # keep
             note = _mesh_colours_to_part(part, tris, tri_cols)  # file colours onto the solid
             if note:  # something to say
                 res.warnings.append(note)  # tell
-            res.warnings.append(f"Mesh converted to a solid with {count(solid, 'face')} flat faces (coplanar triangles merged). Curved surfaces are facets, not true cylinders.")  # honest note
+            if prim_note:  # cylinder step
+                res.warnings.append(prim_note)  # tell
+            res.warnings.append(f"Mesh converted to a solid with {count(solid, 'face')} flat faces (coplanar triangles merged). Curved surfaces are facets, not true cylinders (import with cylinder detection to rebuild round holes and pins).")  # honest note
         else:  # reference mesh only
             res.warnings.append(f"Kept as a reference mesh (not editable): {reason}.")  # honest note
             res.colour = _dominant(tri_cols)  # one colour for the whole reference mesh
