@@ -7,7 +7,7 @@ from ..engines import direct_edit as ded  # direct edit engine
 from ..engines import features as ftr  # history and errors
 from .cad_forms import FormMixin  # dialogs
 
-NAMES = {"move_face": "Move face", "offset_face": "Offset face", "delete_face": "Delete face", "delete_boss": "Delete boss", "replace_face": "Replace face", "split": "Split", "combine": "Combine"}  # feature name base per operation
+NAMES = {"move_face": "Move face", "offset_face": "Offset face", "delete_face": "Delete face", "delete_boss": "Delete boss", "replace_face": "Replace face", "split": "Split", "combine": "Combine", "split_mixed": "Split mixed faces"}  # feature name base per operation
 
 
 class DirectEditMixin(FormMixin):  # methods added to the CAD workspace

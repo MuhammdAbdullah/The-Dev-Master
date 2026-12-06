@@ -170,3 +170,35 @@ def test_delete_boss_through_the_page_is_a_history_feature(page):
     assert page.features[-1].kind == "direct" and page.features[-1].name == "Delete boss 1"
     assert ftr.volume(page.part_shape) == pytest.approx(base, rel=1e-9)
     assert ftr.volume(ftr.build(ftr.load_features(page._part_file()))) == pytest.approx(base, rel=1e-9)  # saved and rebuilt
+
+
+def test_stepped_tooling_split_and_undercuts_through_the_page(page):
+    plate(page, 10.0)
+    x0, y0, z0, x1, y1, z1 = ftr.bbox(page.part_shape)
+    w, d = x1 - x0, y1 - y0
+    assert z0 == pytest.approx(0.0, abs=1e-4) and z1 == pytest.approx(10.0, abs=1e-4)
+    assert page.find_undercuts((0, 0, 1)) == []  # a plain plate has none
+    values = {"steps": f"x: {(x0 + x1) / 2:g}@6", "height": 3.0, "region_sketch": "(none)", "region_height": 0.0}
+    regions = page._regions_from(values, (0, 0, 1))
+    assert len(regions) == 2 and [r.height for r in regions] == [3.0, 6.0]
+    m = 5.0
+    sp = page.make_tooling_split((0, 0, 1), 3.0, m, 0.0, regions)
+    assert sp is not None and sp.balance_error < 1e-9
+    zt = 10.0 + m  # block top
+    half_block = (w / 2 + m) * (d + 2 * m)
+    above_low = (w / 2) * d * (10.0 - 3.0)  # part above the low surface, left half
+    above_high = (w / 2) * d * (10.0 - 6.0)  # right half
+    assert sp.cavity_volume == pytest.approx(half_block * (zt - 3.0) + half_block * (zt - 6.0) - above_low - above_high, rel=1e-5)  # the bounding box carries a 1e-7 mm tolerance
+    assert page.ctx.project.path("cad/mold_core.step").exists()
+    area = page.make_parting_surface((0, 0, 1), 3.0, m, regions)
+    # two strips and one riser; the plate's own faces are cut out of them
+    strip = half_block - (w / 2) * d
+    riser = (d + 2 * m) * (6.0 - 3.0) - d * (6.0 - 3.0)  # the wall at the step, minus the part's own section of it (the plate fills x of both sides, so only the part is missing at the margin)
+    assert area == pytest.approx(2 * strip + riser, rel=1e-5)
+    with pytest.raises(ftr.FeatureError):
+        page._regions_from({"steps": "x 5 6", "height": 3.0, "region_sketch": "(none)", "region_height": 0.0}, (0, 0, 1))  # unreadable text
+
+
+def test_split_mixed_faces_is_a_rebuilding_feature(page):
+    plate(page, 10.0)
+    assert not page.split_mixed_faces((0, 0, 1)) and "no face changes draft sign" in page.reports[-1][1]

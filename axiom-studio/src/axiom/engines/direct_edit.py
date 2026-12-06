@@ -394,7 +394,7 @@ def combine(a, b, mode: str = "union"):  # union, subtract (a minus b) or inters
 
 
 # ---- as a history feature -----------------------------------------------------------
-OPS = ("move_face", "offset_face", "delete_face", "delete_boss", "delete_pocket", "replace_face", "split", "combine")  # what a "direct" feature can do
+OPS = ("move_face", "offset_face", "delete_face", "delete_boss", "delete_pocket", "replace_face", "split", "combine", "split_mixed")  # what a "direct" feature can do
 
 
 def apply(shape, p: dict):  # run a stored direct edit on the shape built so far
@@ -405,6 +405,10 @@ def apply(shape, p: dict):  # run a stored direct edit on the shape built so far
     if op == "combine":  # a stored second body, no picks
         tool = shape_from_text(p.get("tool", ""))  # the body as it was when the feature was made
         return combine(shape, tool, p.get("mode", "union"))  # boolean
+    if op == "split_mixed":  # split every face that changes draft sign along its zero-draft curve (mold tools)
+        from .mold import split_mixed_faces  # mold engine
+        new, _lines, _bad = split_mixed_faces(shape, tuple(p.get("pull", (0.0, 0.0, 1.0))))  # split
+        return new  # same volume, more faces (not merged back)
     if op == "split":  # no picks needed
         up, low = split_body(shape, tuple(p["point"]), tuple(p["normal"]))  # both sides
         keep = p.get("keep", "above")  # which half the part keeps
