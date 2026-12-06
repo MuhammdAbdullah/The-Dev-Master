@@ -31,7 +31,7 @@ These block real-world testing. Nothing on this list can be done from the cloud.
 6. **Assistant with your key.** Check real answers in every workspace; tune its tools.
 7. **Editors inside Axiom (the biggest gap).**
    - Circuit and PCB: Altium-style schematic and PCB editor (thread `axiom-pcb-editor`), then live two-way PCB to CAD sync.
-   - Circuit simulation: drawn schematic with click-to-probe.
+   - Circuit simulation: drawn schematic with click-to-probe. **Done 6 Dec 2026** (Circuit and PCB > Simulate; generic models, see PROJECT_STATUS).
    - Mechanical CAD, in the order of `cad_todo.md`: constraints solver, fillet and chamfer, hole tool, patterns, revolve/sweep/loft, reference geometry, then assemblies with mates and interference, real drawings with sections (thread `axiom-cad-asm`), then sheet metal, weldments and surfaces.
    - Electrical: IEC symbols, drawing wires with the mouse, PDF printing.
    - Fluid power: ISO 1219 circuit drawing.
@@ -44,7 +44,8 @@ These block real-world testing. Nothing on this list can be done from the cloud.
 
 A feature-by-feature review of LTspice, Altium Designer, SOLIDWORKS, Factory I/O, EPLAN Electric P8, TIA Portal and Automation Studio, plus the minor everyday features they all share, is in [PAID_TOOL_GAPS.md](PAID_TOOL_GAPS.md), with the open-source engine for each feature, Axiom's status and the cross-tool links (PCB to CAD, electrical to PLC, PLC to factory). Its to-do list, most used first:
 
-- **Tier 1 (daily):** simulate from the drawn schematic with click-to-probe; sketch constraint solver and 3D picking; merge open CAD PRs 13, 14, 21-26; IEC symbols, mouse wiring and cross-references in Electrical; electrical PDF with terminal and cable diagrams; push-and-shove routing, diff pairs, length tuning; PLC device tree from GSDML; PLC cross-reference, DB/OB/UDT model and libraries; more factory parts; 10 ready training scenes; ISO 1219 fluid drawing with animated simulation; editor basics (copy/paste, find and replace, autosave, recent files); print and linked PDF; on-screen measuring; Problems list that jumps to the object; multi-select properties panel and unit switch.
+- **Done from Tier 1 (6 December 2026, branch `axiom-tier1-basics`):** simulate from the drawn schematic with click-to-probe; editor basics (copy/paste in Circuit and PCB, find and replace, autosave and crash recovery, recent projects); print, preview and PDF with bookmarks; measuring, notes and revision clouds on 2D drawings. Still to do from those items: copy/paste in the other editors, clickable PDF cross-references, measuring in 3D views.
+- **Tier 1 (daily), still open:** sketch constraint solver and 3D picking; merge open CAD PRs 13, 14, 21-26; IEC symbols, mouse wiring and cross-references in Electrical; electrical PDF with terminal and cable diagrams; push-and-shove routing, diff pairs, length tuning; PLC device tree from GSDML; PLC cross-reference, DB/OB/UDT model and libraries; more factory parts; 10 ready training scenes; ISO 1219 fluid drawing with animated simulation; copy/paste in the remaining editors; clickable cross-references in PDFs; measuring in 3D views; Problems list that jumps to the object; multi-select properties panel and unit switch.
 - **Tier 2 (weekly):** live two-way PCB-CAD sync with IDX/IDF export; AutomationML and PLCopen XML exchange; co-simulation Run button with FMI import; sweep, loft, reference geometry, configurations; sheet metal; schematic hierarchy, buses, variants; ODB++, IPC-2581, output jobs; electrical macros; factory physics and failure injection; HMI alarms, trends, recipes; switching-supply efficiency tools; modal, buckling, fatigue on real CAD bodies; relay logic simulated with fluid and PLC; shared failure injection; fluid component catalogues; cross-probe and highlight across views; library favourites, report templates, XLSX; annotations and redlines; per-tool quick wins.
 - **Tier 3 (specialist):** Git-based revisions and compare; weldments, surfaces, threads; 3D panel wire routing and NC data; harness and multi-board; PLC unit tests, trace, diagnostics; motion technology objects; design importers; translation and change of standard; rendering, CAM, tolerance stack-up; factory SDK and PLCSIM Advanced link; manifold blocks, fittings and mobile hydraulics; P&ID, block diagrams and multibody dynamics; FMEA and interactive manuals; pack and go, custom properties, settings import/export, ribbon layouts, interface language; gestures, bookmarks, split windows, macro recorder; read-only viewer.
 - **Not planned:** downloading into Siemens, Rockwell, Mitsubishi or Omron CPUs (vendor tools only), certified safety programs, encrypted vendor SPICE models.
@@ -55,7 +56,7 @@ A feature-by-feature review of LTspice, Altium Designer, SOLIDWORKS, Factory I/O
 |---|---|
 | Project hub | Brief assistant (plain words to project) |
 | Circuit and PCB | Editor inside Axiom; KiCad files written for RB-1; PCB-CAD live sync |
-| Circuit simulation | Drawn schematic, click to probe, Xyce test, KiCad schematic import |
+| Circuit simulation | Xyce test, KiCad schematic import, digital (XSPICE) parts and a vendor model library for the drawn-schematic runs |
 | Firmware and MCU | Real board; Renode peripherals; PIC (SDCC) and NXP; syntax colouring; micro-ROS library |
 | Touchscreen | LVGL's own renderer in the window; STOP ALL link to the real-motor path |
 | Signal integrity and EMC | Run openEMS and FastHenry2; board-level runs from Gerbers; near-field maps |

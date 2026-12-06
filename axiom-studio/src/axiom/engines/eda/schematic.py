@@ -573,33 +573,9 @@ class Schematic:  # one schematic sheet
         return out  # nets
 
     def spice(self, title: str = "Axiom schematic", analyses: str = ".op") -> tuple[str, list[str]]:  # ngspice netlist and the parts it had to leave out
-        names: dict[tuple[str, str], str] = {}  # (ref, pin) -> spice node
-        for net in self.nets():  # each net
-            node = "0" if net.name.upper() in ("GND", "0", "GNDA", "GNDD", "VSS") else re.sub(r"[^A-Za-z0-9_]", "_", net.name)  # ground is node 0
-            for p in net.pins:  # each pin
-                names[(p.ref, p.number)] = node  # its node
-        lines, skipped = [title], []  # netlist text and left-out parts
-        for sym in self.parts():  # each part
-            lib = self.lib_symbol(sym.lib_id)  # its drawing
-            pins = sorted({p.number for p in (lib.unit_pins(sym.unit) if lib else [])}, key=_pin_sort)  # pin numbers in order
-            device = sym.get("Sim.Device") or sym.ref.rstrip("0123456789")[:1].upper()  # element letter
-            nodes = [names.get((sym.ref, n), f"nc_{sym.ref}_{n}") for n in pins]  # node per pin
-            if sym.get("Sim.Pins"):  # explicit pin order, e.g. "1=+ 2=-"
-                order = [pair.split("=")[0] for pair in sym.get("Sim.Pins").split()]  # pin numbers in SPICE order
-                nodes = [names.get((sym.ref, n), f"nc_{sym.ref}_{n}") for n in order]  # reordered
-            value = sym.get("Sim.Params") or sym.value  # value or parameters
-            if device in ("R", "C", "L") and len(nodes) == 2:  # passives
-                lines.append(f"{sym.ref} {nodes[0]} {nodes[1]} {_spice_value(value)}")  # element
-            elif device == "V" and len(nodes) == 2:  # voltage source: pin 1 is +
-                lines.append(f"{sym.ref} {nodes[0]} {nodes[1]} {value if any(c.isalpha() for c in value) else 'DC ' + value}")  # source
-            elif device == "D" and len(nodes) == 2:  # diode: KiCad pin 1 is the cathode
-                lines.append(f"{sym.ref} {nodes[1]} {nodes[0]} D_{sym.ref}")  # anode first in SPICE
-                lines.append(f".model D_{sym.ref} D(Is=1e-14 N=1.8{' Rs=2' if 'LED' in sym.lib_id else ''})")  # generic model (not the real part)
-            else:  # no model
-                skipped.append(sym.ref)  # report it
-        lines.append(analyses)  # analysis line
-        lines.append(".end")  # end of netlist
-        return "\n".join(lines) + "\n", skipped  # text and skipped parts
+        from . import schsim  # simulation from the drawn sheet (kept in its own module)
+        net = schsim.build(self, title, [a for a in analyses.splitlines() if a.strip()] or None)  # netlist with maps back to the sheet
+        return net.text, net.skipped  # text and skipped parts
 
     # ---- KiCad files -------------------------------------------------------------
     @classmethod  # alternative constructor

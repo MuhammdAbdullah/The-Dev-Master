@@ -4,7 +4,7 @@ from __future__ import annotations  # allow modern type hints
 
 import importlib  # load workspace modules lazily
 
-from PySide6.QtCore import QPropertyAnimation, Qt  # flags and fades
+from PySide6.QtCore import QMimeData, QPropertyAnimation, Qt, QTimer  # flags, fades, clipboard data, autosave timer
 from PySide6.QtGui import QAction  # menu actions (keys come from the shortcut registry)
 from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QFileDialog, QFrame, QHBoxLayout,  # widgets
                                QInputDialog, QLabel, QLineEdit, QListWidget,  # more widgets
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QFileDialog
 
 from .. import __version__  # version for the About box
 from ..assistant.provider import AssistantContext  # what the assistant sees
+from ..core import editing  # clipboard, autosave and recent projects
 from ..core.navigation import Location, NavigationHistory, SelectionItem  # back/forward
 from ..core.project import Project  # projects
 from ..workspaces.registry import GROUPS, WORKSPACES, by_id, shortcut_for  # workspace list
@@ -133,6 +134,8 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.confirm_close = True  # ask about unsaved changes on close (tests turn this off)
         self.shortcut_manager = ShortcutManager(self, ctx.shortcuts)  # every key comes from the registry
         self.help_overlay: ShortcutHelpOverlay | None = None  # F1 overlay, built on first use
+        self.clipboard = editing.EditClipboard()  # copied objects (mirrored to the system clipboard)
+        self.find_dialog = None  # Find and replace window, built on first use
         self._build_menus()  # File .. Help
         central = QWidget()  # window body
         self.setCentralWidget(central)  # install it
@@ -173,6 +176,8 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.nav.changed.connect(self._show_location)  # move when history changes
         self.apply_theme()  # colours
         self._show_location(self.nav.current)  # show the hub
+        self._start_autosave()  # crash-safe copies every two minutes
+        self._remember_recent(ctx.project.folder)  # File > Open recent and the hub list
         ctx.log(f"Axiom Studio {__version__} started")  # first console line
 
     # ---- building blocks ---------------------------------------------------
@@ -181,12 +186,32 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         file_menu = mb.addMenu("&File")  # File menu
         self._add(file_menu, "New project…", "global.new_project", self.new_project)  # new
         self._add(file_menu, "Open project…", "global.open_project", self.open_project)  # open
+        self.recent_menu = file_menu.addMenu("Open recent")  # recent projects
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)  # filled when opened
         self._add(file_menu, "Save", "global.save", self.save_project)  # save
+        file_menu.addSeparator()  # divider
+        self._add(file_menu, "Print…", "global.print", self.print_workspace)  # print
+        self._add(file_menu, "Print preview…", "global.print_preview", self.print_preview)  # preview
+        self._add(file_menu, "Export PDF…", "global.export_pdf", self.export_pdf)  # PDF
         file_menu.addSeparator()  # divider
         self._add(file_menu, "Exit", "global.exit", self.close)  # exit
         edit = mb.addMenu("&Edit")  # Edit menu
         self.undo_action = self._add(edit, "Undo", "global.undo", self.undo)  # undo
         self.redo_action = self._add(edit, "Redo", "global.redo", self.redo)  # redo
+        edit.addSeparator()  # divider
+        self._add(edit, "Cut", "global.cut", self.cut)  # cut
+        self._add(edit, "Copy", "global.copy", self.copy)  # copy
+        self._add(edit, "Paste", "global.paste", self.paste)  # paste
+        self._add(edit, "Duplicate", "global.duplicate", self.duplicate)  # duplicate
+        self._add(edit, "Select all", "global.select_all", self.select_all)  # select all
+        edit.addSeparator()  # divider
+        self._add(edit, "Find…", "global.find", self.show_find)  # find
+        self._add(edit, "Find and replace…", "global.replace", lambda: self.show_find(replace=True))  # replace
+        edit.addSeparator()  # divider
+        self._add(edit, "Measure on the drawing", "global.measure", lambda: self.canvas_tool("measure"))  # measure
+        self._add(edit, "Add note", "global.add_note", lambda: self.canvas_tool("note"))  # sticky note
+        self._add(edit, "Add revision cloud", "global.add_cloud", lambda: self.canvas_tool("cloud"))  # cloud
+        self._add(edit, "Remove notes and clouds on this drawing", "", self.clear_annotations)  # clear
         view = mb.addMenu("&View")  # View menu
         self._add(view, "Switch workspace…", "global.switcher", self.show_switcher)  # switcher
         self._add(view, "Workspace map…", "global.map", self.show_map)  # map
@@ -206,7 +231,7 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         action = QAction(text, self)  # create it
         if action_id:  # has an entry in the shortcut registry
             self.shortcut_manager.add_menu_action(action_id, action)  # keys come from there (and follow Settings)
-        action.triggered.connect(slot)  # wire it
+        action.triggered.connect(lambda *_a: slot())  # wire it (the "checked" flag is not passed on)
         menu.addAction(action)  # add to menu
         return action  # return it
 
@@ -349,6 +374,8 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         if isinstance(page, WorkspaceWidget):  # real workspace
             page.activated(loc.carried)  # let it highlight the carried item
         self.shortcut_manager.activate(loc.workspace, page if isinstance(page, WorkspaceWidget) else None)  # this workspace's familiar keys
+        if isinstance(page, WorkspaceWidget):  # drawings with saved notes or clouds show them again
+            self._restore_annotations(page)  # overlays
         self.assistant.refresh_header()  # assistant sees the new workspace
 
     def current_workspace_id(self) -> str:  # id of the visible workspace
@@ -482,6 +509,8 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
             self._switch_project(Project.open(folder))  # open it
 
     def _switch_project(self, project: Project) -> None:  # replace the open project
+        if getattr(self, "autosave", None) is not None:  # the old project closes normally
+            self.autosave.end_session()  # remove its lock
         self.ctx.project = project  # new project
         for page in list(self.pages.values()):  # drop old pages; they belong to the old project
             self.stack.removeWidget(page)  # remove from stack
@@ -489,16 +518,25 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
         self.pages.clear()  # forget them
         project.model.changed.connect(lambda *_: self._refresh_signals())  # signals dock follows the new model
         project.undo.changed.connect(self._refresh_edit_actions)  # edit menu follows the new undo stack
-        self.ctx.settings.recent_projects = [str(project.folder)] + [p for p in self.ctx.settings.recent_projects if p != str(project.folder)][:9]  # recent list
-        self.ctx.settings.save()  # remember it
+        self._remember_recent(project.folder)  # recent list
         self._refresh_signals()  # fill signals
         self.nav = NavigationHistory("hub")  # fresh history
         self.nav.changed.connect(self._show_location)  # reconnect
         self._show_location(self.nav.current)  # show the hub
+        self._start_autosave()  # copies and crash lock for the new project
         self.ctx.log(f"Opened project {project.model.name}")  # console note
+        self.offer_recovery()  # a crash or unsaved changes left a copy
 
     def save_project(self) -> None:  # Ctrl S
+        for page in self.pages.values():  # open editors write their own files first
+            fn = getattr(page, "save_files", None)  # PCB and other file-based editors
+            if callable(fn):  # has one
+                try:  # one failing editor must not stop the save
+                    fn()  # write
+                except Exception as exc:  # report it
+                    self.ctx.report("Warning", f"Could not save {getattr(page, 'spec', None) and page.spec.title}: {exc}", "")  # Problems
         path = self.ctx.project.save()  # write model
+        self.autosave.discard()  # the saved file has everything now
         self.ctx.log(f"Saved {path}")  # console note
 
     def apply_theme(self) -> None:  # shell in the global theme, each workspace page in its own (or the global one)
@@ -534,5 +572,216 @@ class MainWindow(QMainWindow):  # the one window of Axiom Studio
                 event.ignore()  # keep the window open
                 return  # stop
             if answer == QMessageBox.Save:  # user wants to save
-                self.ctx.project.save()  # save
+                self.save_project()  # save everything
+            else:  # discarded on purpose
+                self.ctx.project.dirty = False  # so the autosave copy is dropped too
+        self.autosave.end_session()  # normal close: no crash lock left behind
         event.accept()  # close
+
+    # ---- editor basics shared by every workspace -------------------------------------------
+    def _start_autosave(self) -> None:  # copies of the model every two minutes, and a lock that shows a crash next time
+        self.autosave = editing.Autosave(self.ctx.project)  # for this project
+        self.autosave.extra_savers = [lambda: [getattr(p, "save_files")() for p in self.pages.values() if callable(getattr(p, "save_files", None))]]  # open editors flush first
+        self.autosave.start_session()  # lock file
+        timer = getattr(self, "autosave_timer", None)  # one timer per window
+        if timer is None:  # first project
+            timer = QTimer(self)  # timer
+            timer.timeout.connect(lambda: self.autosave.write())  # copy when something changed
+            self.autosave_timer = timer  # keep it
+        timer.start(self.autosave.interval_s * 1000)  # every two minutes
+
+    def offer_recovery(self, ask: bool = True) -> bool:  # restore an autosaved copy after a crash or unsaved close
+        info = editing.check_recovery(self.ctx.project.folder)  # anything there?
+        if info is None:  # nothing
+            return False  # no change
+        if ask:  # normal use: the user chooses
+            answer = QMessageBox.question(self, "Recover unsaved work?", info.describe() + "\n\nRestore it? (No keeps the last saved project; the copy is deleted.)", QMessageBox.Yes | QMessageBox.No)  # ask
+            if answer != QMessageBox.Yes:  # keep the saved file
+                self.autosave.discard()  # forget the copy
+                return False  # no change
+        editing.recover(self.ctx.project)  # load the copy into the open model
+        self.reload_workspaces(list(self.pages))  # redraw open pages
+        self.ctx.log("Recovered the autosaved copy. Save (Ctrl+S) to keep it.")  # console
+        return True  # recovered
+
+    def _restore_annotations(self, page) -> None:  # notes and clouds saved for this workspace's drawings
+        from .edit_tools import AnnotationStore, CanvasOverlay, views_of  # overlay helpers
+        store = getattr(self.ctx, "_axiom_annotations", None)  # shared store
+        if store is None or str(store.path.parent) != str(self.ctx.project.folder):  # none or another project's
+            store = AnnotationStore(self.ctx.project.folder)  # load
+            self.ctx._axiom_annotations = store  # share
+        for title, view in views_of(page):  # each 2D drawing
+            key = f"{page.spec.id}/{title}"  # its key
+            if store.data.get(key) and getattr(view, "_axiom_overlay", None) is None:  # has notes, no overlay yet
+                view._axiom_overlay = CanvasOverlay(view, store, key)  # show them
+
+    def _remember_recent(self, folder) -> None:  # most recent project first
+        self.ctx.settings.recent_projects = editing.push_recent(self.ctx.settings.recent_projects, folder)  # new list
+        try:  # settings folder may be read-only
+            self.ctx.settings.save()  # remember
+        except OSError:  # cannot write
+            pass  # keep it in memory
+
+    def _fill_recent_menu(self) -> None:  # File > Open recent
+        self.recent_menu.clear()  # old entries
+        for folder in editing.existing_recent(self.ctx.settings.recent_projects):  # still on disk
+            act = self.recent_menu.addAction(folder)  # one entry
+            act.triggered.connect(lambda _c=False, f=folder: self.open_recent(f))  # open it
+        if self.recent_menu.isEmpty():  # nothing yet
+            self.recent_menu.addAction("(no recent projects)").setEnabled(False)  # placeholder
+
+    def open_recent(self, folder: str) -> None:  # open a project from the recent list
+        if folder == str(self.ctx.project.folder):  # already open
+            return  # nothing to do
+        self._switch_project(Project.open(folder))  # open it
+
+    def _focused_text(self):  # the text box with the cursor, if any (it keeps its own cut/copy/paste)
+        from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QPlainTextEdit, QTextEdit  # text widgets
+        w = QApplication.focusWidget()  # focus
+        return w if isinstance(w, (QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox)) else None  # text box or nothing
+
+    def _page(self):  # the open workspace page
+        return self.pages.get(self.current_workspace_id())  # page or None
+
+    def _not_here(self, what: str) -> None:  # honest note when a workspace has no such tool yet
+        self.ctx.log(f"{what} is not available in this workspace yet (see docs/ROADMAP.md).")  # console
+
+    def copy(self, cut: bool = False) -> editing.ClipboardPayload | None:  # Ctrl+C (Ctrl+X with cut=True)
+        box = self._focused_text()  # text box?
+        if box is not None:  # text
+            (box.cut if cut and hasattr(box, "cut") else box.copy)() if hasattr(box, "copy") else None  # its own clipboard
+            return None  # handled
+        page = self._page()  # workspace
+        fn = getattr(page, "copy_selection", None)  # its copy
+        if not callable(fn):  # none
+            self._not_here("Copy")  # say so
+            return None  # nothing
+        payload = fn()  # copy
+        if payload is None:  # nothing selected
+            self.ctx.log("Nothing selected to copy.")  # console
+            return None  # nothing
+        self.clipboard.put(payload)  # in-app clipboard
+        mime = QMimeData()  # system clipboard: our format plus plain text
+        mime.setData(editing.CLIPBOARD_MIME, payload.to_json().encode("utf-8"))  # objects
+        mime.setText(payload.text)  # summary for other programs
+        QApplication.clipboard().setMimeData(mime)  # publish
+        if cut:  # remove the originals
+            page.delete_selection()  # same undo stack
+        self.ctx.log(f"{'Cut' if cut else 'Copied'} {payload.count} object(s)")  # console
+        return payload  # for tests
+
+    def cut(self) -> editing.ClipboardPayload | None:  # Ctrl+X
+        return self.copy(cut=True)  # copy, then delete
+
+    def paste(self) -> int:  # Ctrl+V
+        box = self._focused_text()  # text box?
+        if box is not None:  # text
+            if hasattr(box, "paste"):  # has paste
+                box.paste()  # its own paste
+            return 0  # handled
+        page = self._page()  # workspace
+        fn = getattr(page, "paste_payload", None)  # its paste
+        if not callable(fn):  # none
+            self._not_here("Paste")  # say so
+            return 0  # nothing
+        payload = self.clipboard.payload  # in-app copy
+        data = QApplication.clipboard().mimeData()  # system clipboard (another Axiom window may have copied)
+        if data is not None and data.hasFormat(editing.CLIPBOARD_MIME):  # our format there
+            sys_payload = editing.ClipboardPayload.from_json(bytes(data.data(editing.CLIPBOARD_MIME)).decode("utf-8"))  # parse
+            if sys_payload is not None and (payload is None or sys_payload.to_json() != payload.to_json()):  # newer than ours
+                self.clipboard.put(sys_payload)  # use it
+        payload = self.clipboard.take()  # for this paste
+        if payload is None:  # empty
+            self.ctx.log("The clipboard is empty.")  # console
+            return 0  # nothing
+        n = fn(payload, self.clipboard.paste_count)  # paste
+        self.ctx.log(f"Pasted {n} object(s)")  # console
+        return n  # count
+
+    def duplicate(self) -> int:  # Ctrl+D
+        fn = getattr(self._page(), "duplicate_selection", None)  # workspace duplicate
+        if not callable(fn):  # none
+            self._not_here("Duplicate")  # say so
+            return 0  # nothing
+        return fn()  # count
+
+    def select_all(self) -> int:  # Ctrl+A
+        box = self._focused_text()  # text box?
+        if box is not None and hasattr(box, "selectAll"):  # text
+            box.selectAll()  # its own
+            return 0  # handled
+        fn = getattr(self._page(), "select_all", None)  # workspace select all
+        if not callable(fn):  # none
+            self._not_here("Select all")  # say so
+            return 0  # nothing
+        return fn()  # count
+
+    def show_find(self, replace: bool = False) -> None:  # Ctrl+F / Ctrl+H
+        from .find_dialog import FindDialog  # loaded on first use
+        if self.find_dialog is None:  # first time
+            self.find_dialog = FindDialog(self)  # build
+        self.find_dialog.replace_with.setVisible(True)  # always offered
+        self.find_dialog.show()  # open (not modal)
+        self.find_dialog.raise_()  # in front
+        (self.find_dialog.replace_with if replace and self.find_dialog.query.text() else self.find_dialog.query).setFocus()  # ready to type
+
+    def goto_hit(self, hit) -> None:  # open the place of a find result
+        if hit.workspace:  # a workspace owns it
+            self.open_workspace(hit.workspace)  # go there
+        page = self.pages.get(hit.workspace)  # its page
+        fn = getattr(page, "show_hit", None)  # workspace knows how to show it
+        if callable(fn):  # yes
+            fn(hit)  # show it
+        if hit.source == "model" and "part_id" in hit.location:  # a model part: carry it as the selection
+            part = self.ctx.project.model.parts.get(hit.location["part_id"])  # part
+            if part:  # still there
+                self.ctx.project.selection.set([SelectionItem("part", part.id, part.designator)])  # select
+        self.ctx.log(f"Find: {hit.label}")  # console
+
+    def _print_info(self) -> dict:  # title-strip fields
+        wid = self.current_workspace_id()  # workspace
+        return {"project": self.ctx.project.model.name, "workspace": "Settings" if wid == SETTINGS_ID else by_id(wid).title}  # fields
+
+    def print_workspace(self) -> bool:  # Ctrl+P
+        from .printing import pages_of, print_pages  # printing helpers
+        page = self._page()  # workspace
+        return bool(page) and print_pages(pages_of(page), self._print_info(), self, preview=False)  # printer dialog
+
+    def print_preview(self) -> bool:  # File > Print preview
+        from .printing import pages_of, print_pages  # printing helpers
+        page = self._page()  # workspace
+        return bool(page) and print_pages(pages_of(page), self._print_info(), self, preview=True)  # preview window
+
+    def export_pdf(self, path: str | None = None):  # File > Export PDF (path given by tests and the assistant)
+        from .printing import export_pdf, pages_of  # printing helpers
+        page = self._page()  # workspace
+        if page is None:  # nothing open
+            return None  # nothing
+        if path is None:  # ask
+            default = str(self.ctx.project.path(f"outputs/{self.current_workspace_id()}.pdf"))  # suggestion
+            path, _f = QFileDialog.getSaveFileName(self, "Export PDF", default, "PDF (*.pdf)")  # file
+            if not path:  # cancelled
+                return None  # nothing
+        out = export_pdf(pages_of(page), path, self._print_info())  # write
+        self.ctx.log(f"Exported {out}")  # console
+        return out  # file
+
+    def canvas_tool(self, mode: str):  # Edit > Measure / Add note / Add revision cloud on the visible drawing
+        from .edit_tools import overlay_for  # overlay helper
+        page = self._page()  # workspace
+        ov = overlay_for(page, self.ctx) if page is not None else None  # its drawing overlay
+        if ov is None:  # no 2D drawing here
+            self._not_here({"measure": "Measuring", "note": "Notes", "cloud": "Revision clouds"}[mode])  # say so (3D views are planned)
+            return None  # nothing
+        ov.set_mode("" if ov.mode == mode else mode)  # same item again turns it off
+        hints = {"measure": "Measure: click points; Enter ends, Esc clears. Three points or more also give the area.", "note": "Note: click where the note goes.", "cloud": "Revision cloud: drag round the area."}  # hints
+        self.ctx.log(hints[mode] if ov.mode else "Drawing tool off")  # console
+        return ov  # for tests
+
+    def clear_annotations(self) -> int:  # Edit > Remove notes and clouds on this drawing
+        from .edit_tools import overlay_for  # overlay helper
+        page = self._page()  # workspace
+        ov = overlay_for(page, self.ctx) if page is not None else None  # overlay
+        n = ov.clear_annotations() if ov is not None else 0  # remove
+        self.ctx.log(f"Removed {n} note(s) and cloud(s)")  # console
+        return n  # count
