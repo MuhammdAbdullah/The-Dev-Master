@@ -40,7 +40,8 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Interface', 'Rebuild errors list', PARTIAL, 'Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.'),  # rebuild errors list
     RoadmapItem('Interface', 'Version history with compare', PLANNED, 'Project history folder exists; no CAD compare view yet.'),  # version history with compare
     RoadmapItem('View', 'Shaded 3D view with orbit, zoom, standard views', DONE, "Axiom's own simple viewer."),  # shaded 3d view with orbit, zoom, standard views
-    RoadmapItem('View', 'Display styles (shaded, wireframe)', DONE, 'Shaded with edges and hidden-lines-removed are planned.'),  # display styles
+    RoadmapItem('View', 'Display styles (shaded, wireframe)', DONE, 'Shaded (with dark lines on sharp edges) and wireframe. Hidden-line display in the 3D view is planned (drawings already do it).'),  # display styles
+    RoadmapItem('View', 'View cube and CAD-style viewport', DONE, 'Clickable view cube (click a face to look at it), edge lines, blue-grey gradient background, axis triad. Axiom drawn, own look.'),  # view cube
     RoadmapItem('View', 'Section view', PARTIAL, 'Feature parts: cut at an x, y or z plane and keep either side (display only; mass and STEP stay whole). Not for the chassis or in drawings yet; no interactive plane drag.'),  # section view
     RoadmapItem('View', 'Perspective and orthographic', PARTIAL, 'Orthographic only.'),  # perspective and orthographic
     RoadmapItem('View', 'Camera and lighting presets', PLANNED, ''),  # camera and lighting presets

@@ -52,6 +52,14 @@ RIBBON = {  # command tabs in the familiar order
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
+# Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15), "Sketch": (4, 6, 9), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+
+RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
+                " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed
+                " #CadRibbon QFrame#RibbonSep{background:#C5CAD3;max-width:1px;min-width:1px;margin:4px 3px;} #CadRibbon QTabBar::tab{background:#E4E7EC;color:#374151;padding:3px 12px;border:1px solid #C5CAD3;border-bottom:none;margin-right:1px;}"  # separators and tabs
+                " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
+
 
 class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
@@ -74,6 +82,8 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         self.view = MeshView()  # viewport
         self.view.light_style = True  # soft grey background with a ground shadow
         self.view.show_triad = True  # axes in the corner
+        self.view.show_cube = True  # clickable view cube in the top-right corner
+        self.view.show_edges = True  # dark lines on sharp edges, as CAD tools draw them
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click menu
         self.view.customContextMenuRequested.connect(self._view_menu)  # shortcut menu
         self.view.set_view("Trimetric", *STANDARD_VIEWS["Trimetric"])  # familiar starting view
@@ -104,12 +114,14 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     def _build_ribbon(self) -> QWidget:  # command ribbon: big buttons, tabs underneath
         box = QFrame()  # ribbon frame
         box.setObjectName("CadRibbon")  # style hook
-        box.setStyleSheet("#CadRibbon{border-bottom:1px solid rgba(128,128,128,0.35);} QToolButton{border:none;padding:2px 3px;font-size:11px;background:transparent;} QToolButton:hover:enabled{background:rgba(79,142,247,0.18);} QToolButton:disabled{color:#7E848C;}")  # flat buttons like a ribbon
+        box.setStyleSheet(RIBBON_STYLE)  # light ribbon like the familiar tool
+        self.ribbon_tabs_widget = box  # for tests
         col = QVBoxLayout(box)  # buttons over tabs
         col.setContentsMargins(4, 2, 4, 0)  # tight
         col.setSpacing(0)  # tight
         self.ribbon_pages = QStackedWidget()  # one row of buttons per tab
         self.ribbon_tabs = QTabBar()  # tabs under the buttons, as in the familiar tool
+        self.ribbon_tabs.setShape(QTabBar.RoundedSouth)  # tabs hang under the buttons
         self.ribbon_tabs.setDrawBase(False)  # no extra line
         self.ribbon_tabs.setExpanding(False)  # tabs only as wide as their names
         for tab, tools in RIBBON.items():  # each tab
@@ -117,7 +129,12 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
             row = QHBoxLayout(page)  # buttons side by side
             row.setContentsMargins(0, 0, 0, 0)  # tight
             row.setSpacing(2)  # tight
-            for label, kind, method, note in tools:  # each tool
+            for n, (label, kind, method, note) in enumerate(tools):  # each tool
+                if n in RIBBON_GROUPS.get(tab, ()):  # a new group starts here
+                    sep = QFrame()  # thin line
+                    sep.setObjectName("RibbonSep")  # style hook
+                    sep.setFrameShape(QFrame.VLine)  # vertical
+                    row.addWidget(sep)  # between groups
                 row.addWidget(self._tool_button(label, kind, method, note))  # big button
             row.addStretch(1)  # push left
             self.ribbon_pages.addWidget(page)  # add row

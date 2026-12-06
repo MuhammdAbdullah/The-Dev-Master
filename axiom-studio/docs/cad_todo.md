@@ -37,7 +37,8 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## View
 
 - [x] **Shaded 3D view with orbit, zoom, standard views**: Axiom's own simple viewer.
-- [x] **Display styles (shaded, wireframe)**: Shaded with edges and hidden-lines-removed are planned.
+- [x] **Display styles (shaded, wireframe)**: Shaded (with dark lines on sharp edges) and wireframe. Hidden-line display in the 3D view is planned (drawings already do it).
+- [x] **View cube and CAD-style viewport**: Clickable view cube (click a face to look at it), edge lines, blue-grey gradient background, axis triad. Axiom drawn, own look.
 - [~] **Section view**: Feature parts: cut at an x, y or z plane and keep either side (display only; mass and STEP stay whole). Not for the chassis or in drawings yet; no interactive plane drag.
 - [~] **Perspective and orthographic**: Orthographic only.
 - [ ] **Camera and lighting presets**: 
@@ -100,4 +101,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 13 work, 31 partly, 21 planned.
+Totals: 14 work, 31 partly, 21 planned.
