@@ -2,18 +2,6 @@
 name: Axiom Studio installer
 # When to build
 on:
-  # Pushes to the main build branch publish "axiom-studio-latest"
-  push:
-    # Only this branch (feature branches build through their pull request)
-    branches: [axiom-studio]
-    # Only when the app or this workflow changes
-    paths: ["axiom-studio/**", ".github/workflows/axiom-release.yml"]
-  # Pull requests that change the packaging publish "axiom-studio-packaging-preview"
-  pull_request:
-    # Into the main build branch
-    branches: [axiom-studio]
-    # Only packaging changes (other PRs do not need a 1-2 hour installer build)
-    paths: ["axiom-studio/packaging/**", ".github/workflows/axiom-release.yml"]
   # Manual run from the Actions tab
   workflow_dispatch:
 # Only the newest build of a branch matters: cancel older runs (each run takes one to two hours)
