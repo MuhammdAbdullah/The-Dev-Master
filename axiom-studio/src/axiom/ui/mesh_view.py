@@ -26,6 +26,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         super().__init__()  # Qt widget setup
         self.setMinimumSize(320, 240)  # usable size
         self.bodies: list[tuple[list[Tri], QColor, tuple[float, float, float]]] = []  # (triangles, colour, offset)
+        self.body_style: list[tuple[int, list[QColor] | None]] = []  # per body: (alpha, per-triangle colours or None); parallel to bodies
         self.yaw, self.pitch, self.zoom = -35.0, 25.0, 1.0  # view angles in degrees and zoom
         self._drag: QPointF | None = None  # mouse drag start
         self.light_style = False  # True: soft grey CAD background with a ground shadow
@@ -44,12 +45,14 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
 
     def clear(self) -> None:  # remove all bodies
         self.bodies.clear()  # empty
+        self.body_style.clear()  # their translucency and per-triangle colours
         self.body_keys.clear()  # their names
         self._body_pick.clear()  # their pick data
         self.update()  # repaint
 
-    def add_body(self, tris: list[Tri], colour: str = "#F5A524", offset: tuple[float, float, float] = (0, 0, 0), key: str | None = None, pick=None) -> None:  # add a mesh (key names the body for hide/show and picking; pick is an engines.picking.PickMesh whose triangles are tris)
+    def add_body(self, tris: list[Tri], colour: str = "#F5A524", offset: tuple[float, float, float] = (0, 0, 0), key: str | None = None, pick=None, alpha: int = 255, tri_colours: list[str] | None = None) -> None:  # add a mesh (key names the body for hide/show and picking; pick is an engines.picking.PickMesh whose triangles are tris; alpha < 255 draws a translucent surface; tri_colours gives one unlit colour per triangle, for curvature and zebra analysis)
         self.bodies.append((tris, QColor(colour), offset))  # keep it
+        self.body_style.append((alpha, [QColor(c) for c in tri_colours] if tri_colours else None))  # how to paint it
         self.body_keys.append(key)  # its name
         self._body_pick.append(pick)  # its face and edge map
         self.update()  # repaint
@@ -131,6 +134,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             if self._body_hidden(body_no):  # hidden
                 continue  # skip
             creases = self.crease_flags(tris) if self.show_edges else None  # sharp edges of this body
+            alpha, tcols = self.body_style[body_no] if body_no < len(self.body_style) else (255, None)  # translucency and analysis colours
             for ti, t in enumerate(tris):  # each triangle
                 v = [tuple(t[k][i] + off[i] - centre[i] for i in range(3)) for k in range(3)]  # centred vertices
                 ax, ay, az = (v[1][i] - v[0][i] for i in range(3))  # edge 1
@@ -139,7 +143,12 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
                 length = math.sqrt(sum(c * c for c in n)) or 1.0  # normal length
                 shade = 0.35 + 0.65 * abs(sum(n[i] * light[i] for i in range(3)) / length)  # flat shading, two-sided
                 s = [self._project(p, cx, cy, scale, eye) for p in v]  # projected corners
-                faces.append((body_no, sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), self._tint(marks, body_no, ti, colour).darker(int(100 / max(shade, 0.05))), creases[ti] if creases else None))  # keep face
+                shown = self._tint(marks, body_no, ti, tcols[ti] if tcols and ti < len(tcols) else colour)  # picked or analysis colour
+                shown = shown if tcols else shown.darker(int(100 / max(shade, 0.05)))  # analysis colours are not shaded, so they read true
+                if alpha < 255:  # translucent surface body
+                    shown = QColor(shown)  # copy
+                    shown.setAlpha(alpha)  # see-through
+                faces.append((body_no, sum(p[2] for p in s) / 3, QPolygonF([QPointF(p[0], p[1]) for p in s]), shown, creases[ti] if creases else None))  # keep face
         body_depth = {}  # mean depth of each body
         for f in faces:  # each face
             body_depth.setdefault(f[0], []).append(f[1])  # collect depths

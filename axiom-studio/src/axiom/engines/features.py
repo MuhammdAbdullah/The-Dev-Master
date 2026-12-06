@@ -152,7 +152,7 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
     return faces  # faces
 
 
-def _loop_wire(loop, z: float):  # exact OpenCASCADE wire for a closed chain of lines, arcs and splines (None when degenerate)
+def _loop_wire(loop, z: float, end=None):  # exact OpenCASCADE wire for a closed chain of lines, arcs and splines (None when degenerate)
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire  # builders
     from OCP.GC import GC_MakeArcOfCircle  # arc through three points
     from OCP.GeomAPI import GeomAPI_Interpolate  # fit-point spline
@@ -165,7 +165,7 @@ def _loop_wire(loop, z: float):  # exact OpenCASCADE wire for a closed chain of 
     nodes = loop_nodes(loop)  # join points, chain order
     mw = BRepBuilderAPI_MakeWire()  # wire
     for k, (e, fwd) in enumerate(loop):  # each edge
-        p0, p1 = nodes[k], nodes[(k + 1) % len(nodes)]  # its ends in chain order (the joins are shared exactly)
+        p0, p1 = nodes[k], (nodes[k + 1] if k + 1 < len(nodes) else (end or nodes[0]))  # its ends (an open chain passes its last end point) in chain order (the joins are shared exactly)
         a, b = gp_Pnt(p0[0], p0[1], z), gp_Pnt(p1[0], p1[1], z)  # points
         if a.Distance(b) < EPS and e.kind != "spline":  # zero length
             continue  # skip
@@ -464,8 +464,11 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
             raise FeatureError(f"{ft.name}: {exc}") from None  # name it
         except Exception as exc:  # OpenCASCADE failure
             raise FeatureError(f"{ft.name}: the CAD kernel could not build this feature ({type(exc).__name__}: {exc})") from exc  # name it
-        if shape is None or shape.IsNull():  # kernel returned nothing
+        if (shape is None or shape.IsNull()) and not ft.kind.startswith("surf_"):  # kernel returned nothing (a surface feature may leave the part without a solid)
             raise FeatureError(f"{ft.name}: the result is empty")  # clear error
+    if "__surf__" in tools:  # surface bodies exist: the part is the solid plus the surfaces
+        from .surfaces import compose  # surface modelling
+        return compose(shape, tools["__surf__"][1])  # compound
     if shape is None:  # no features
         raise FeatureError("The part has no features yet")  # clear error
     return shape  # final
@@ -473,6 +476,9 @@ def build(features: list[Feature]):  # rebuild the part from its history; return
 
 def _apply(ft: Feature, shape, tools: dict):  # apply one feature
     p, kind = ft.p, ft.kind  # shorthand
+    if kind.startswith("surf_"):  # surface modelling lives in engines/surfaces.py
+        from .surfaces import apply as apply_surface  # dispatch
+        return apply_surface(ft, shape, tools)  # surface bodies are kept in tools; returns the solid
     if kind in ("extrude", "revolve", "loft", "sweep", "rib"):  # add or remove material from sketches
         tool = {"extrude": _tool_extrude, "revolve": _tool_revolve, "loft": _tool_loft, "sweep": _tool_sweep, "rib": _tool_rib}[kind](p)  # the solid, in sketch coordinates
         tool = _place(tool, _sketch_of(p))  # on the sketch's plane
@@ -611,7 +617,13 @@ def section(shape, axis: str, at: float, keep: str = "below"):  # the part cut b
 # ---- results ------------------------------------------------------------------------
 def mass_props(shape, density: float):  # mass properties through the CAD engine's helper
     from .cad import occt_mass_props  # shared with the chassis
-    return occt_mass_props(shape, density)  # volume, mass, centre, inertia
+    from .surfaces import solids_only  # surface bodies have no volume
+    solid = solids_only(shape)  # the solid part
+    if solid is None:  # surfaces only: the kernel's volume of an open shell is meaningless
+        from .cad import MassProps  # record
+        x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
+        return MassProps(0.0, 0.0, ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), (0.0,) * 6, "OpenCASCADE (OCP)", "Surface bodies only: no volume or mass until they are knitted into a solid or thickened. Centre is the middle of the bounding box.")  # zero
+    return occt_mass_props(solid, density)  # volume, mass, centre, inertia
 
 
 def save_features(path: Path, features: list[Feature]) -> None:  # write cad/part.json

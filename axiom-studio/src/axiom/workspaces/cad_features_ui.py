@@ -4,7 +4,7 @@ from __future__ import annotations  # allow modern type hints
 
 from dataclasses import dataclass  # records
 
-from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
+from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLineEdit, QSpinBox, QVBoxLayout, QLabel  # widgets
 
 from ..engines.assembly import MATE_KINDS  # assembly mate names
 from ..engines.fasteners import KINDS as FASTENER_KINDS, SIZES as FASTENER_SIZES  # fastener library choices
@@ -148,6 +148,8 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
                     w.setCurrentText(str(f.default))  # select it
                 if f.pick and (picks or {}).get(f.pick) and not initial:  # new feature with a selection: use it
                     w.setCurrentText("picked")  # default
+            elif f.kind == "text":  # free text (a list of names or numbers)
+                w = QLineEdit(str(f.default))  # text box
             elif f.kind == "int":  # whole number
                 w = QSpinBox()  # counter
                 w.setRange(int(f.low), int(f.high))  # limits
@@ -161,6 +163,8 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
             if initial and f.key in initial:  # editing: start from the stored value
                 if isinstance(w, QComboBox):  # drop-down
                     w.setCurrentText(str(initial[f.key]))  # select it
+                elif isinstance(w, QLineEdit):  # text
+                    w.setText(str(initial[f.key]))  # set it
                 else:  # number
                     w.setValue(initial[f.key])  # set it
             self.widgets[f.key] = w  # keep it
@@ -176,5 +180,5 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
     def values(self) -> dict:  # what the user entered
         out = {}  # result
         for key, w in self.widgets.items():  # each input
-            out[key] = w.currentText() if isinstance(w, QComboBox) else w.value()  # text or number
+            out[key] = w.currentText() if isinstance(w, QComboBox) else w.text() if isinstance(w, QLineEdit) else w.value()  # text or number
         return out  # values

@@ -71,7 +71,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **Mass properties**: 
 - [~] **Measure distances and angles**: Smallest distance between two components, with the closest points; or pick two faces or edges in the 3D view for the smallest distance, the distance between the click points and the angle (two flat faces: between outward normals and interior angle; two straight edges: acute angle). No vertex snapping, radius or diameter readout, or persistent measurement annotations yet.
 - [~] **Interference detection**: Same check as in Assembly: overlap volume per pair, reported in the Problems tab.
-- [ ] **Curvature display**: 
+- [~] **Curvature display**: Evaluate > Curvature colours the part by mean, Gaussian or largest or smallest principal curvature, computed exactly by OpenCASCADE at every mesh vertex (checked: cylinder 1/r, sphere 1/r and 1/r squared; hollows are negative). Zebra stripes show how smoothly faces join. The viewport paints one flat colour per triangle without lighting, so it is coarser than a per-pixel display; undefined points (poles, folds) are grey.
 
 ## Side panels
 
@@ -93,7 +93,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [~] **Sheet metal**: Base flange from a sketch (circles become holes), edge flange and hem (front, back, left, right or edge N; up or down; any angle, inside radius), corner relief, bend allowance BA = angle x (R + K x T), flat pattern with flat area and DXF export (saved in cad/sheetmetal.json). Checks: flange under 2 x thickness, radius under the material minimum, K outside 0 to 1. Typical K and radius values only, verify with your shop. Jog, sketched bend, mouse-picked edges, forming tools and springback are planned.
 - [ ] **Weldments and structural members**: 
-- [ ] **Surfaces**: 
+- [~] **Surfaces**: Surface bodies sit in the feature history next to the solid: extruded, revolved, swept, lofted, ruled, planar and boundary (fill or four-edge blend) surfaces from sketches (open lines and arcs too); offset; knit with a sewing tolerance and a report of the gaps closed and the edges left open (knit to a solid when closed); trim by a plane or a surface; extend (planes, cylinders, cones and other analytic patches, or free-form patches the kernel accepts); fill holes; delete face with or without fill; thicken to a solid. Checked against cylinder 2 pi r h, sphere 4 pi r squared, cone pi r slant, offset sphere, thicken volume area times thickness and knit of six box faces to a 6000 mm3 solid. Surfaces are shown translucent. Not done: curvature continuity (G1, G2) controls, trimmed-surface extend, picking surfaces for trims in the 3D view, surfaces in the assembly.
 - [ ] **Mold tools**: 
 - [ ] **Direct editing (move face, delete face)**: 
 
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 43 partly, 7 planned.
+Totals: 17 work, 45 partly, 5 planned.
