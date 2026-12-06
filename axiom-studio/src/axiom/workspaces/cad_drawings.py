@@ -6,6 +6,8 @@ import json  # saved options
 
 from PySide6.QtWidgets import QInputDialog  # simple prompts
 
+from ..engines import cad  # STEP writer
+from ..engines import configurations as cfgs  # variants of the part
 from ..engines import drawing_gdt as gdt  # GD&T frames
 from ..engines import drawing_views as dvw  # formats and views
 
@@ -33,6 +35,51 @@ class DrawingMixin:  # ribbon Drawing tab actions
     def _ask_text(self, title: str, prompt: str, default: str) -> str | None:  # one-line prompt (tests replace this)
         text, ok = QInputDialog.getText(self, title, prompt, text=default)  # dialog
         return text if ok else None  # value or cancel
+
+    # ---- which configuration the drawing shows -------------------------------------
+    def drawing_configuration(self) -> str:  # "" = the drawing follows the active configuration
+        return str(self.drawing_options().get("config", ""))  # saved name
+
+    def _export_config_step(self, name: str) -> None:  # build one configuration of the part and write its STEP, which the drawing reads
+        from ..engines import features as ftr  # builder
+        shape = ftr.build(self._effective_list(self.features, self.configset.find(name)))  # that variant
+        path = self.ctx.project.path(cfgs.step_file(name))  # file
+        path.parent.mkdir(parents=True, exist_ok=True)  # cad folder
+        cad.occt_write_step(shape, path)  # write
+
+    def set_drawing_configuration(self, name: str) -> bool:  # the drawing shows this configuration of the part ("" = follow the active one)
+        if name and name not in self.configset.names():  # unknown
+            self.ctx.report("Warning", f"Drawing: '{name}' is not a configuration of the part (known: {', '.join(self.configset.names())}).", "cad")  # explain
+            return False  # refused
+        data = self.drawing_options()  # options
+        if name:  # a fixed configuration
+            try:  # build it first
+                self._export_config_step(name)  # file for the drawing
+            except Exception as exc:  # does not build
+                self.ctx.report("Error", f"CAD: Drawing: configuration '{name}' does not build: {exc}", "cad")  # explain
+                return False  # refused
+            data["config"] = name  # store
+        else:  # follow
+            data.pop("config", None)  # forget
+        self._save_drawing_options(data, f"shows configuration {name or '(the active one)'}")  # save
+        return True  # done
+
+    def refresh_drawing_configuration(self) -> None:  # the part changed: the exported STEP of the drawing's configuration follows
+        name = self.drawing_configuration()  # saved
+        if not name or not self.features:  # nothing to follow
+            return  # done
+        if name not in self.configset.names():  # deleted behind our back
+            return  # the drawing falls back to the active part
+        try:  # keep quiet; the rebuild errors list already says why
+            self._export_config_step(name)  # rewrite
+        except Exception:  # does not build now
+            pass  # the older file stays
+
+    def forget_drawing_configuration(self, name: str) -> None:  # a configuration was deleted
+        if self.drawing_configuration() == name:  # the drawing used it
+            data = self.drawing_options()  # options
+            data.pop("config", None)  # follow the part again
+            self._save_drawing_options(data, f"configuration {name} was deleted; the drawing follows the active one again")  # save
 
     # ---- actions that take values (used by tests and the prompts) -------------------
     def add_section_drawing_view(self, axis: str, at: float) -> bool:  # section view A-A on the drawing

@@ -107,6 +107,11 @@ class ConfigurationsMixin:  # mixed into the CAD Workspace
             old.params, old.suppressed = old_state  # put back
             self._rebuild_part(quiet=True)  # restore the shape
             return False  # failed
+        if self.configset.active != name:  # a variant that is not on screen may still be in the assembly or on the drawing
+            if hasattr(self, "refresh_drawing_configuration"):  # drawing mixin present
+                self.refresh_drawing_configuration()  # its STEP follows
+            if self.assembly.components and self._refresh_assembly(quiet=True):  # components in this variant follow
+                self._redraw()  # picture
         self._save_configurations()  # file
         return True  # done
 
@@ -115,11 +120,18 @@ class ConfigurationsMixin:  # mixed into the CAD Workspace
         if c is None:  # base or unknown
             return False  # refused
         self.configset.configs.remove(c)  # gone
+        self.forget_configuration_users(name)  # assemblies and drawings that used it
         if self.configset.active == name:  # it was active
             self.configset.active = cfg.BASE  # back to the base part
             self._rebuild_and_save("Configuration Default")  # rebuild
         self._save_configurations()  # file
         return True  # done
+
+    def forget_configuration_users(self, name: str) -> None:  # components and the drawing that showed a deleted configuration go back to following the part
+        if hasattr(self, "forget_assembly_configuration"):  # assembly mixin present
+            self.forget_assembly_configuration(name)  # components
+        if hasattr(self, "forget_drawing_configuration"):  # drawing mixin present
+            self.forget_drawing_configuration(name)  # drawing
 
     def set_active_configuration(self, name: str) -> bool:  # switch variant and rebuild
         if name not in self.configset.names():  # unknown

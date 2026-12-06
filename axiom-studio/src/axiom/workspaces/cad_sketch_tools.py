@@ -54,10 +54,13 @@ class SketchToolsMixin:  # mixed into the CAD workspace
         sketch = self.sketch_view.sketch  # current sketch
         kind = "length" if ent.kind == "line" else "diameter" if ent.kind == "circle" else "radius"  # which dimension
         old = [r for r in sketch.relations if r["kind"] == kind and r["ents"] == [ent.id]]  # same dimension before
+        slot = sketch.relations.index(old[0]) if old else None  # where it sat: links address dimensions by position, so the replacement goes back to the same place
         for r in old:  # replace it
             sketch.relations.remove(r)  # drop
         try:  # add and solve
             sketch.add_dimension(kind, ent, value)  # driving dimension
+            if slot is not None and slot < len(sketch.relations) - 1:  # moved to the end by add_dimension
+                sketch.relations.insert(slot, sketch.relations.pop())  # back in place
         except ValueError as exc:  # conflict
             sketch.relations += old  # keep what we had
             self.ctx.report("Warning", str(exc), "cad")  # explain

@@ -323,6 +323,10 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
         self.dim_which = QComboBox()  # which size of a rectangle
         self.dim_which.addItems(["width", "height"])  # choices
         form.addRow("Size", self.dim_value)  # row
+        self.dim_fx = QLineEdit()  # fx: a variable or expression that drives the size
+        self.dim_fx.setPlaceholderText("fx: variable or expression, for example width / 2")  # hint
+        self.dim_fx.setToolTip("Link this size to a variable or an expression. Features that use this sketch then follow the variable. Leave empty for a plain number.")  # help
+        form.addRow("fx", self.dim_fx)  # row
         form.addRow("Rectangle side", self.dim_which)  # row
         col.addLayout(form)  # add
         apply = QPushButton("Apply dimension")  # drive the size
@@ -546,10 +550,19 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
         if not ent:  # nothing
             self.ctx.report("Warning", "Select a sketch entity first", "cad")  # explain
             return  # stop
+        expr = self.dim_fx.text().strip()  # a variable or expression typed in the fx box
+        if expr:  # the size comes from it
+            value, err = self.evaluate_fx(expr, "mm")  # evaluate with the variables
+            if err:  # does not evaluate
+                self.ctx.report("Warning", f"Dimension fx: {err}", "cad")  # explain
+                return  # nothing changed
+            self.dim_value.setValue(value)  # shown
         if not self.apply_driving_dimension(ent, self.dim_value.value()):  # lines, circles and arcs become driving dimensions
             self.sketch_view.sketch.set_size(ent, self.dim_value.value(), self.dim_which.currentText())  # rectangles are resized directly
         self.sketch_view.update()  # repaint
         self._sketch_changed()  # save and refresh
+        if expr:  # keep the link so the size follows the variables
+            self.link_sketch_dimension(ent, expr, self.dim_which.currentText())  # features that use this sketch follow
         self._sketch_selected()  # new label
 
     def _sketch_selected(self) -> None:  # show the picked entity and its size
@@ -632,8 +645,10 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
         return f"{base} {n}"  # free name
 
     def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts())  # form
-        return dlg.values() if dlg.exec() else None  # values or cancel
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts(), eqs=self.equations, overrides=self._variable_overrides())  # form
+        ok = dlg.exec()  # show
+        self._fx_links = dlg.fx_links() if ok else {}  # numbers the user linked with the fx buttons
+        return dlg.values() if ok else None  # values or cancel
 
     def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
         if not self._ocp_ok():  # kernel missing
@@ -651,8 +666,9 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
         if tool in ("linear_pattern", "circular_pattern", "mirror") and not any(f.kind in self.ADDERS for f in self.features):  # nothing to repeat
             self.ctx.report("Warning", f"{fui.SPECS[tool][0]}: add a feature to repeat first.", "cad")  # explain
             return False  # stop
+        self._fx_links = {}  # filled by the dialog
         values = self._ask_params(tool)  # dialog
-        return bool(values) and self.add_feature(tool, values)  # add it
+        return bool(values) and self.add_feature(tool, values, self._fx_links)  # add it (and its fx links)
 
     def feat_extrude(self) -> bool: return self._start_feature("extrude")  # ribbon: Extrude
     def feat_cut(self) -> bool: return self._start_feature("cut")  # ribbon: Extruded cut
@@ -670,7 +686,7 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
     def feat_rib(self) -> bool: return self._start_feature("rib")  # ribbon: Rib
     def feat_draft(self) -> bool: return self._start_feature("draft")  # ribbon: Draft
 
-    def add_feature(self, tool: str, values: dict) -> bool:  # add one feature to the history and rebuild; False when it does not build
+    def add_feature(self, tool: str, values: dict, links: dict | None = None) -> bool:  # add one feature to the history and rebuild; False when it does not build; links = {parameter: expression} from the fx buttons
         kind, params = fui.make_params(tool, values)  # feature kind and parameters
         if not self._freeze_sketches(params):  # the dialog gives sketch names; the feature stores the sketches themselves so they survive later edits
             return False  # a sketch is missing
@@ -690,6 +706,8 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
         self.part_shape = shape  # result
         self.record_build(ftr.BuildReport(shape, names))  # clean state, names for picking
         self._after_part_change(feature.name)  # save and redraw
+        if links:  # numbers that follow variables
+            return self.set_feature_links(feature.name, links, set(links))  # create the links (rebuilds)
         return True  # done
 
     def section_view(self) -> bool:  # ribbon Evaluate > Section view
@@ -771,10 +789,12 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
-        return dlg.exec() and self.update_feature(index, dlg.values())  # apply
+        mine = {ln.param: ln.expr for ln in self.equations.links if ln.feature == f.name}  # numbers already linked
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts(),
+                                eqs=self.equations, overrides=self._variable_overrides(), links=mine)  # form with stored values
+        return dlg.exec() and self.update_feature(index, dlg.values(), dlg.fx_links(), set(dlg.fx))  # apply
 
-    def update_feature(self, index: int, values: dict) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build
+    def update_feature(self, index: int, values: dict, links: dict | None = None, managed: set | None = None) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build; links = {parameter: expression} of the fx fields (managed = every field that has an fx button, so an unlinked one loses its link)
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its tool
         _kind, params = fui.make_params(tool, values)  # new parameters
@@ -789,6 +809,8 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
             self._rebuild_part(quiet=True)  # restore the shape
             return False  # failed
         self._after_part_change(f.name)  # save and redraw
+        if links is not None or managed:  # the fx buttons were in play
+            return self.set_feature_links(f.name, links or {}, managed or set())  # links follow the dialog
         return True  # done
 
     def set_rollback(self, index: int | None) -> None:  # move the rollback bar: build only up to this feature, or None for all
@@ -850,6 +872,8 @@ class Workspace(RebuildErrorsMixin, EquationsMixin, RefPlanesMixin, SketchToolsM
             self.ctx.project.model.files["part_step"] = "cad/part.step"  # remember
             self.ctx.log(f"{what}: part rebuilt, {m.mass_kg * 1000:.1f} g.")  # console
         self.part_label.setText(text)  # show it
+        if hasattr(self, "refresh_drawing_configuration"):  # a drawing may show another configuration
+            self.refresh_drawing_configuration()  # its STEP follows the change
         if self.assembly.components:  # the part may be a component
             self._refresh_assembly(quiet=True)  # follow the change
         self._redraw()  # picture

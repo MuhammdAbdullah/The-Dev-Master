@@ -4,8 +4,9 @@ Every face and edge of the part gets a text name while the feature list is built
 
 from __future__ import annotations  # modern hints
 
-LIMITS = ("Names follow the kernel's operation history, so a pick survives moved, resized or split faces and edges as long as the features that made them keep their order and the sketch keeps its edge order. "
-          "If a feature is inserted that changes which sketch edge is which, or a face is merged into another, a stored name may point at a different face than before (the pick is reported when its name is deleted, not when it is re-used). "
+LIMITS = ("Names follow the kernel's operation history, so a pick survives moved, resized or split faces and edges as long as the features that made them keep their order. "
+          "Side faces of a sketch feature are named by the sketch entity number and its role (for example o0.e3.side, or o0.e2.side1 for the second side of a rectangle), so adding, reordering or deleting OTHER sketch entities does not re-point a name; the geometric match from profile edge to entity can fail when two entities overlap exactly (the lower number wins) and a name is lost when its own entity is deleted. "
+          "A face merged into another can still make a stored name point at a different face (the pick is reported when its name is deleted, not when it is re-used). "
           "A picked face that was split into several resolves to all pieces for fillet, chamfer and shell, and is reported as ambiguous for a hole.")  # honest limits
 MAX_NAME = 160  # longer names are shortened with a hash so they stay readable in the Properties page
 
@@ -15,6 +16,35 @@ def _shorten(name: str) -> str:  # keep names bounded
         return name  # as is
     import hashlib  # short digest
     return name[:60] + "~" + hashlib.md5(name.encode()).hexdigest()[:10]  # shortened
+
+
+def profile_roles(sketch, edges: list) -> list[tuple[int, str]]:  # for each profile edge (in sketch coordinates): (entity number, role) found by where the edge's middle lies on the sketch's entities
+    import math  # distances
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve of an edge
+    from . import sketch_geom as sg  # primitives of entities
+    out: list[tuple[int, str]] = []  # result
+    for edge in edges:  # each profile edge
+        c = BRepAdaptor_Curve(edge)  # its curve
+        pt = c.Value((c.FirstParameter() + c.LastParameter()) / 2.0)  # a point in its middle
+        x, y = pt.X(), pt.Y()  # sketch plane coordinates
+        best = (1e18, -1, "side")  # distance, entity, role
+        for ent in sorted(sketch.entities, key=lambda q: q.id):  # lowest number wins a tie
+            for k, prim in enumerate(sg.primitives(ent)):  # pieces
+                if prim[0] == "seg":  # straight piece
+                    x1, y1, x2, y2 = prim[1:5]  # ends
+                    dx, dy = x2 - x1, y2 - y1  # direction
+                    n2 = dx * dx + dy * dy  # squared length
+                    t = 0.0 if n2 == 0 else max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / n2))  # nearest point on the piece
+                    d = math.hypot(x - (x1 + t * dx), y - (y1 + t * dy))  # distance
+                else:  # circle or arc
+                    d = abs(math.hypot(x - prim[1], y - prim[2]) - prim[3])  # distance to the circle
+                    if prim[5] < 359.999 and not sg._on_arc(prim, x, y):  # outside the arc's range
+                        d = 1e9  # not this one
+                if d < best[0] - 1e-7:  # clearly closer
+                    role = f"side{k}" if ent.kind == "rect" else "side"  # a rectangle has four sides
+                    best = (d, ent.id, role)  # keep
+        out.append((best[1], best[2]))  # winner
+    return out  # roles
 
 
 def _centre(shape) -> tuple[float, float, float]:  # a repeatable sort key for pieces of one split shape
