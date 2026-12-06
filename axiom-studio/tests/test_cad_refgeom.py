@@ -140,11 +140,6 @@ def test_refset_roundtrip_axes_points(tmp_path):
     assert rg.load_refs(tmp_path / "none.json").planes == []
 
 
-def test_tests_import_this_copy():
-    import axiom
-    assert "refplanes" in axiom.__file__
-
-
 # ---- workspace ----------------------------------------------------------------------
 from axiom.core.project import Project  # noqa: E402
 from axiom.core.settings import ApiKeyStore, Settings  # noqa: E402
