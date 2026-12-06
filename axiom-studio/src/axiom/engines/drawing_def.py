@@ -8,6 +8,7 @@ import math  # geometry
 from dataclasses import dataclass, field
 
 from . import drawing_gdt as gdt  # feature control frames
+from . import drawing_layout as lay_out  # label placement
 from . import drawing_refs as refs  # references and holes
 from . import drawing_sections as sec  # section variants, break, iso
 from . import drawing_std as std  # fits, sheets, title block
@@ -18,7 +19,7 @@ from .features import FeatureError, bbox  # solid helpers
 from .manufacturing import Sheet  # drawing sheet
 
 LIMITS_DEF = ("The drawing is rebuilt from the solid each time; dimensions and symbols stay attached to model points and circles that are still found within the snap distance, otherwise they are listed as dangling and drawn in red at their last place. "
-              "Auto-placement of dimension lines is simple (no collision avoidance): drag views and change offsets to tidy a sheet. Not a certified manufacturing drawing.")  # honest note
+              "Dimension texts avoid each other and parallel dimension lines are stacked at 7 mm (they do not avoid view linework): drag views and change offsets to tidy a sheet. Not a certified manufacturing drawing.")  # honest note
 
 VIEWSET = dict(dvw.VIEWSET, **{"Back": ((0, 1, 0), (-1, 0, 0)), "Bottom": ((0, 0, -1), (1, 0, 0))})  # name -> (toward viewer, screen x)
 GRID = {"first": {"Front": (0, 1), "Left side": (1, 1), "Top": (0, 0)}, "third": {"Top": (0, 1), "Front": (0, 0), "Right side": (1, 0)}}  # primary views' cells (col, row), row 1 above row 0
@@ -345,6 +346,7 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
     # ---- draw the frame for real -----
     std.draw_frame(sheet, d.fmt, info, projection, dvw.LIMITS_VIEWS + " " + LIMITS_DEF, d.revisions, d.zones)
     sheet.scale = info["scale"]
+    lay_out.attach(sheet, (ax0, ay0, ax1, ay1))  # dimension texts avoid each other
     layout: dict = {}
     # ---- draw views -----
     for pid in order:
@@ -675,7 +677,7 @@ def _auto_dimensions(sheet: Sheet, d: DrawingDef, shape, feat, holes, pieces, la
         rr = hole["diameter"] / 2 * lay["scale"]
         if not d.hole_callouts:
             sheet.layer = "DIM"
-            sheet.text(cs[0] + rr + 2.5, cs[1] + 1, f"Ø{_fmt_val(hole['diameter'])}", 3.0)
+            sym.place_text(sheet, cs[0] + rr + 2.5, cs[1] + 1, f"Ø{_fmt_val(hole['diameter'])}", 3.0, {"slide": (0.0, 1.0), "push": (1.0, 0.0), "attach": (cs[0] + rr, cs[1])})
         sym.centre_mark(sheet, cs[0], cs[1], rr)
         i = count.get(vname, 0)
         count[vname] = i + 1
@@ -709,8 +711,7 @@ def _hole_callouts(sheet: Sheet, holes: list, layout: dict, by_name: dict, feat)
         tip = (cs[0] + rr * math.cos(a), cs[1] + rr * math.sin(a))
         sheet.line(*tip, tx, ty)
         sym.arrow(sheet, *tip, -math.cos(a), -math.sin(a), 3.0)
-        sheet.layer = "TEXT"
-        sheet.text(tx + 1, ty - 1, text, 3.0)
+        sym.place_text(sheet, tx + 1, ty - 1, text, 3.0, {"slide": (0.0, -1.0), "push": (1.0, 0.0), "attach": (tx, ty)})
     sheet.layer = "OUTLINE"
 
 

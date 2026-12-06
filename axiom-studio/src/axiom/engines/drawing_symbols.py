@@ -25,18 +25,58 @@ def arrow(sheet: Sheet, x: float, y: float, dx: float, dy: float, size: float = 
 
 
 # ---- dimension lines ----------------------------------------------------------------------
-def _put_value(sheet: Sheet, cx: float, y: float, main: str, up: str = "", lo: str = "", size: float = TEXT_H, boxed: bool = False) -> None:  # value text centred at cx with its baseline at y, tolerance stacked at the right
+def _clamp_to_box(pt: tuple, box: tuple) -> tuple:  # nearest point of a box to a point
+    return (min(max(pt[0], box[0]), box[2]), min(max(pt[1], box[1]), box[3]))
+
+
+def _place_box(sheet: Sheet, box: tuple, ctx: dict | None) -> tuple[float, float]:  # offset that keeps a label box clear of the texts already on the sheet (none when the sheet has no placer); draws the leader when the label had to leave its dimension line
+    placer = getattr(sheet, "placer", None)
+    if placer is None:
+        return 0.0, 0.0
+    placer.sync(sheet)
+    ctx = ctx or {}
+    dx, dy = placer.find(box, ctx.get("slide"), ctx.get("push"), first=ctx.get("first"))
+    att = ctx.get("attach")
+    if att is not None and (dx or dy):
+        moved = (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+        tgt = _clamp_to_box(att, moved)
+        if math.hypot(tgt[0] - att[0], tgt[1] - att[1]) > 0.8:  # a leader only when the text left the line by a visible distance
+            old = sheet.layer
+            sheet.layer = "DIM"
+            sheet.line(*att, *tgt)
+            sheet.layer = old
+    return dx, dy
+
+
+def _put_value(sheet: Sheet, cx: float, y: float, main: str, up: str = "", lo: str = "", size: float = TEXT_H, boxed: bool = False, ctx: dict | None = None) -> None:  # value text centred at cx with its baseline at y, tolerance stacked at the right; ctx (slide, push, first, attach) lets the label move clear of other texts
     sheet.layer = "TEXT"
     w = text_width(main, size)
     stack = max(text_width(up, size * 0.7), text_width(lo, size * 0.7)) if (up or lo) else 0.0  # width of the stacked tolerance
     x = cx - (w + stack) / 2  # left of the whole group
+    pad = size * 0.6 if boxed else 0.0
+    box = (x - pad, y - (0.5 * size if lo else 0.15 * size), x + w + (stack + 0.5 if stack else 0.0) + pad, y + (1.2 * size if up else 1.0 * size))
+    dx, dy = _place_box(sheet, box, ctx)
+    x, y = x + dx, y + dy
     sheet.text(x, y, main, size)
     if up or lo:
-        sheet.text(x + w + 0.5, y + size * 0.45, up, size * 0.7)  # upper deviation
+        sheet.text(x + w + 0.5, y + size * 0.5, up, size * 0.7)  # upper deviation
         sheet.text(x + w + 0.5, y - size * 0.35, lo, size * 0.7)  # lower deviation
     if boxed:  # reference dimension in brackets
         sheet.text(x - size * 0.6, y, "(", size); sheet.text(x + w + stack + 0.3, y, ")", size)
     sheet.layer = "DIM"
+
+
+def place_text(sheet: Sheet, x: float, y: float, text: str, size: float = TEXT_H, ctx: dict | None = None) -> tuple[float, float]:  # a plain text that avoids the others; returns where it was drawn
+    lines = text.split("\n")
+    w = max(text_width(t, size) for t in lines)
+    box = (x, y - size * 1.5 * (len(lines) - 1) - 0.15 * size, x + w, y + size)
+    dx, dy = _place_box(sheet, box, ctx)
+    old = sheet.layer
+    sheet.layer = "TEXT"
+    for k, t in enumerate(lines):
+        sheet.text(x + dx, y + dy - k * size * 1.5, t, size)
+    sheet.layer = old
+    return x + dx, y + dy
 
 
 def dim_linear(sheet: Sheet, p1: tuple, p2: tuple, offset: float, orient: str, text: tuple | str, size: float = TEXT_H) -> dict:  # linear dimension between two sheet points; orient 'h' (measures x), 'v' (measures y) or 'a' (aligned with the points); offset is the distance of the dimension line from the points (positive: up or right, or to the left of the direction p1 -> p2 for 'a'). Returns the geometry used
@@ -46,6 +86,8 @@ def dim_linear(sheet: Sheet, p1: tuple, p2: tuple, offset: float, orient: str, t
     if orient == "h":  # horizontal
         y = (max(p1[1], p2[1]) + offset) if offset >= 0 else (min(p1[1], p2[1]) + offset)  # dimension line height
         s = 1 if offset >= 0 else -1
+        if getattr(sheet, "placer", None) is not None:  # keep parallel dimension lines apart
+            y = sheet.placer.stack("h", min(p1[0], p2[0]), max(p1[0], p2[0]), y, s)
         for p in (p1, p2):  # extension lines
             sheet.line(p[0], p[1] + s * gap if abs(y - p[1]) > gap else p[1], p[0], y + s * over)
         a, b = sorted((p1[0], p2[0]))
@@ -55,6 +97,8 @@ def dim_linear(sheet: Sheet, p1: tuple, p2: tuple, offset: float, orient: str, t
     elif orient == "v":  # vertical
         x = (max(p1[0], p2[0]) + offset) if offset >= 0 else (min(p1[0], p2[0]) + offset)
         s = 1 if offset >= 0 else -1
+        if getattr(sheet, "placer", None) is not None:
+            x = sheet.placer.stack("v", min(p1[1], p2[1]), max(p1[1], p2[1]), x, s)
         for p in (p1, p2):
             sheet.line(p[0] + s * gap if abs(x - p[0]) > gap else p[0], p[1], x + s * over, p[1])
         a, b = sorted((p1[1], p2[1]))
@@ -84,11 +128,15 @@ def dim_linear(sheet: Sheet, p1: tuple, p2: tuple, offset: float, orient: str, t
         arrow(sheet, *start, ux, uy); arrow(sheet, *end, -ux, -uy)
         mid = (end[0] + ux * (6 + text_width(main, size) / 2 + 1), end[1] + uy * (6 + text_width(main, size) / 2 + 1))
         outside = True
+    tw = text_width(main, size) + (text_width(up or lo, size * 0.7) + 0.5 if (up or lo) else 0.0)
     if orient == "v":  # text beside the vertical line (kept horizontal, readable from the bottom)
         tx = mid[0] - 1.2 - text_width(main, size) / 2 if offset >= 0 else mid[0] - 1.2 - text_width(main, size) / 2
-        _put_value(sheet, tx, mid[1] - size / 2, main, up, lo, size)
+        ctx = {"slide": (0.0, 1.0), "push": (1.0 if offset >= 0 else -1.0, 0.0), "first": (2.4 if offset >= 0 else tw + 2.4), "attach": mid}
+        _put_value(sheet, tx, mid[1] - size / 2, main, up, lo, size, ctx=ctx)
     else:
-        _put_value(sheet, mid[0], mid[1] + 1.0, main, up, lo, size)
+        sgn = 1.0 if (orient != "h" or offset >= 0) else -1.0
+        ctx = {"slide": (1.0, 0.0), "push": (0.0, sgn), "first": (2.4 if sgn > 0 else size + 2.4), "attach": mid}
+        _put_value(sheet, mid[0], mid[1] + 1.0, main, up, lo, size, ctx=ctx)
     return {"start": start, "end": end, "length": length, "arrows_outside": outside, "text_at": mid}  # geometry
 
 
@@ -105,7 +153,7 @@ def dim_diameter(sheet: Sheet, centre: tuple, r: float, angle_deg: float, text: 
     arrow(sheet, *p_far, ux, uy)
     tx = p_far[0] + ux * (3.0 + text_width(main, size) / 2)
     ty = p_far[1] + uy * (3.0 + text_width(main, size) / 2)
-    _put_value(sheet, tx, ty + 0.8, main, up, lo, size)
+    _put_value(sheet, tx, ty + 0.8, main, up, lo, size, ctx={"slide": (ux, uy), "push": (-uy, ux), "attach": p_far})
     return {"tips": (p_near, p_far), "text_at": (tx, ty)}
 
 
@@ -119,7 +167,7 @@ def dim_radius(sheet: Sheet, centre: tuple, r: float, angle_deg: float, text: tu
     sheet.line(centre[0], centre[1], tip[0] + ux * ext, tip[1] + uy * ext)
     arrow(sheet, *tip, ux, uy)
     tx, ty = tip[0] + ux * (2.5 + text_width(main, size) / 2), tip[1] + uy * (2.5 + text_width(main, size) / 2)
-    _put_value(sheet, tx, ty + 0.8, main, up, lo, size)
+    _put_value(sheet, tx, ty + 0.8, main, up, lo, size, ctx={"slide": (ux, uy), "push": (-uy, ux), "attach": tip})
     return {"tip": tip, "text_at": (tx, ty)}
 
 
@@ -140,7 +188,8 @@ def dim_angular(sheet: Sheet, vertex: tuple, a: tuple, b: tuple, radius: float, 
         if d_end < radius + 2:
             sheet.line(*end, vertex[0] + (radius + 2) * math.cos(math.radians(ang)), vertex[1] + (radius + 2) * math.sin(math.radians(ang)))
     mid = math.radians(a0 + sweep / 2)
-    _put_value(sheet, vertex[0] + (radius + 2 + text_width(text, size) / 2) * math.cos(mid), vertex[1] + (radius + 2) * math.sin(mid) - size / 2, text, "", "", size)
+    _put_value(sheet, vertex[0] + (radius + 2 + text_width(text, size) / 2) * math.cos(mid), vertex[1] + (radius + 2) * math.sin(mid) - size / 2, text, "", "", size,
+               ctx={"slide": (-math.sin(mid), math.cos(mid)), "push": (math.cos(mid), math.sin(mid)), "attach": (vertex[0] + radius * math.cos(mid), vertex[1] + radius * math.sin(mid))})
     return {"angle": sweep}
 
 
@@ -149,10 +198,10 @@ def dim_ordinate(sheet: Sheet, origin: tuple, items: list[tuple], horizontal: bo
     for p, t in [(origin, "0")] + list(items):
         if horizontal:
             sheet.line(p[0], p[1] + 1.0, p[0], line_at)  # leader from the feature
-            _put_value(sheet, p[0] + 0.3 + text_width(t, size) / 2, line_at + 0.8, t, "", "", size)
+            _put_value(sheet, p[0] + 0.3 + text_width(t, size) / 2, line_at + 0.8, t, "", "", size, ctx={"slide": (1.0, 0.0), "push": (0.0, 1.0), "attach": (p[0], line_at)})
         else:
             sheet.line(p[0] + 1.0, p[1], line_at, p[1])
-            _put_value(sheet, line_at + 1.0 + text_width(t, size) / 2, p[1] + 0.8, t, "", "", size)
+            _put_value(sheet, line_at + 1.0 + text_width(t, size) / 2, p[1] + 0.8, t, "", "", size, ctx={"slide": (0.0, 1.0), "push": (1.0, 0.0), "attach": (line_at, p[1])})
 
 
 # ---- centre marks and lines -----------------------------------------------------------------
@@ -217,9 +266,12 @@ def break_line(sheet: Sheet, p: tuple, q: tuple, amplitude: float = 1.5) -> None
 
 # ---- notes ------------------------------------------------------------------------------------
 def note(sheet: Sheet, x: float, y: float, text: str, size: float = 3.5, leader_to: tuple | None = None) -> None:  # note with its first line's baseline at (x, y), more lines below; optional leader to a point
-    sheet.layer = "TEXT"
-    for i, line in enumerate(text.split("\n")):
-        sheet.text(x, y - i * size * 1.5, line, size)
+    if getattr(sheet, "placer", None) is not None:  # keep clear of other texts
+        x, y = place_text(sheet, x, y, text, size, {"slide": (1.0, 0.0), "push": (0.0, 1.0), "first": 2.4})
+    else:
+        sheet.layer = "TEXT"
+        for i, line in enumerate(text.split("\n")):
+            sheet.text(x, y - i * size * 1.5, line, size)
     if leader_to is not None:
         sheet.layer = "DIM"
         sx, sy = x - 1.0, y + size * 0.4
