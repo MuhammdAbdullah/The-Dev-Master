@@ -22,7 +22,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [ ] **Reference planes, axes and points**: Default planes and origin are listed in the tree but cannot be picked yet.
 - [x] **Materials and mass properties**: Material picker, volume, mass, centre of mass and inertia from OpenCASCADE.
 - [~] **Equations and global variables**: Chassis parameters act as variables; no equations between them yet.
-- [ ] **Configurations (variants of one part)**: 
+- [~] **Configurations (variants of one part)**: Named variants that override top-level feature numbers (depth, diameter, size, ...) and suppress states; switch the active one and the part rebuilds (checked by volume of each variant). Saved in cad/configurations.json. Sketch dimensions, assembly components and drawings do not follow configurations yet; no design tables.
 
 ## Interface
 
@@ -30,10 +30,10 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **Feature tree icons**: Every row has an icon by feature type; suppressed and rolled-back features go grey.
 - [x] **Command search box**: Type a command name in the ribbon search; planned commands say so.
 - [~] **Right-click shortcut menu in the 3D view**: Views, display style and fit work; other entries planned.
-- [ ] **Mouse-gesture wheel**: Right-drag gesture menu.
+- [~] **Mouse-gesture wheel**: Right-drag in the 3D view opens a wheel of 8 commands (front, right, top, isometric, fit, perspective, wireframe, appearance); release over a sector to run it, release in the centre to cancel. A right click without a drag still opens the normal menu. Fixed command set, not customisable.
 - [~] **Rollback bar**: Right-click a feature: Roll back to here, Roll forward. Later features are greyed and not built. No draggable bar; new features can only be added at the end.
 - [~] **Rebuild errors list**: Errors name the failing feature and go to the Problems tab; no clickable per-feature list yet.
-- [ ] **Version history with compare**: Project history folder exists; no CAD compare view yet.
+- [~] **Version history with compare**: The part is snapshotted into the project history folder on every change; Evaluate > Version history lists them and shows a text diff of the feature lists (added, removed, changed numbers, suppressed, order). No graphical compare and no restore button yet.
 
 ## View
 
@@ -41,8 +41,8 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **Display styles (shaded, wireframe)**: Shaded (with dark lines on sharp edges) and wireframe. Hidden-line display in the 3D view is planned (drawings already do it).
 - [x] **View cube and CAD-style viewport**: Clickable view cube (click a face to look at it), edge lines, blue-grey gradient background, axis triad. Axiom drawn, own look.
 - [~] **Section view**: Feature parts: cut at an x, y or z plane and keep either side (display only; mass and STEP stay whole). Not for the chassis or in drawings yet; no interactive plane drag.
-- [~] **Perspective and orthographic**: Orthographic only.
-- [ ] **Camera and lighting presets**: 
+- [x] **Perspective and orthographic**: Toolbar toggle; perspective divide with an adjustable field of view (10 to 120 degrees); faces are ordered by distance from the eye. Painter-style software rendering, so interpenetrating faces can still show ordering artefacts.
+- [~] **Camera and lighting presets**: Isometric, dimetric, trimetric and default cameras; six light-direction presets (default, top, front, left, right, back). No saved custom cameras, no shadows, no headlight.
 - [ ] **Pick faces and edges, hide and show bodies**: 
 
 ## Assembly
@@ -79,7 +79,7 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **File explorer (project CAD files)**: Lists the project's cad folder.
 - [~] **Design library**: The fastener library only. Saved personal parts and templates are planned.
 - [~] **Appearances**: A colour for the chassis, the feature part and each component: material presets or any colour, saved with the project, listed in the Display tab. Colour only: no textures, shine, transparency or decals; not per face.
-- [ ] **Custom properties**: 
+- [x] **Custom properties**: Name/value pairs (Part number, Vendor, Description, Cost and your own) for the part, chassis and each component, saved in cad/properties.json. They appear in the Documents BOM (Mechanical lines) and the part number is used on the CAD part drawing. Text only: no cost roll-up, no property-driven drawing notes.
 - [ ] **Simulation advisor**: 
 
 ## Axiom links
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 15 work, 35 partly, 17 planned.
+Totals: 17 work, 38 partly, 12 planned.

@@ -21,6 +21,11 @@ from .cad_assembly import AssemblyMixin, ROLE_COMPONENT  # assembly: components,
 from .cad_drawings import DrawingMixin  # drawing options: sections, details, GD&T, sheet formats
 from .cad_appearance import AppearanceMixin  # colours per part and component
 from .cad_sheetmetal import SheetMetalMixin  # sheet metal: flanges, hems, flat pattern
+from .cad_configurations import ConfigurationsMixin  # variants of the part
+from ..engines import configurations as cfgs  # variant maths
+from .cad_history_ui import HistoryMixin  # version history
+from .cad_properties import PropertiesMixin  # custom properties
+from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -46,7 +51,7 @@ RIBBON = {  # command tabs in the familiar order
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "clearance_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
-                 ("Section view", "section", "section_view", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
+                 ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
                 ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
@@ -67,7 +72,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -92,6 +97,7 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
         self.view.show_edges = True  # dark lines on sharp edges, as CAD tools draw them
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click menu
         self.view.customContextMenuRequested.connect(self._view_menu)  # shortcut menu
+        self._install_gesture_wheel()  # right-drag radial menu
         self.view.set_view("Trimetric", *STANDARD_VIEWS["Trimetric"])  # familiar starting view
         self.sketch_view = SketchView()  # 2D sketch canvas
         self.sketch_view.changed.connect(self._sketch_changed)  # keep tree and file up to date
@@ -103,6 +109,8 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
         self.sketches, self.extrudes = sk.load_sketches(self._sketch_file())  # saved sketches and extrudes
         self.features = ftr.load_features(self._part_file())  # saved feature history
         self._init_appearance()  # saved colours
+        self._init_properties()  # saved custom properties
+        self._init_configurations()  # saved variants
         self._init_assembly()  # saved components and mates
         self._init_sheetmetal()  # saved sheet metal part
         self.interference_result: list = []  # last interference check
@@ -202,7 +210,7 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
         self.tree.customContextMenuRequested.connect(self._tree_menu)  # suppress, delete
         self.tree.itemDoubleClicked.connect(lambda item, _c: self.edit_feature(item.data(0, Qt.UserRole)) if item.data(0, Qt.UserRole) is not None else None)  # double-click edits a feature
         pages = [("tree", "Feature tree", self._tree_page()), ("propman", "Properties (chassis parameters and mass)", self._properties_page()),  # working pages
-                 ("config", "Configurations: planned", self._planned_page("Configurations (variants of one part) are planned. See the Roadmap.")),  # planned
+                 ("config", "Configurations (variants of the part)", self._config_page()),  # variants
                  ("display", "Display manager (colours)", self._display_page())]  # colours
         for i, (kind, tip, page) in enumerate(pages):  # each tab
             btn = QToolButton()  # tab button
@@ -358,10 +366,10 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
         hide.setEnabled(False)  # greyed out
         appearance = self._view_button("appearance", "Appearance (colour of the part or a component)")  # works
         appearance.clicked.connect(lambda _c=False: self.appearance_tool())  # open the dialog
-        persp = self._view_button("views3d", "Perspective: planned (orthographic only today)")  # planned
-        persp.setEnabled(False)  # greyed out
-        camera = self._view_button("fit", "Camera and lighting presets: planned")  # planned
-        camera.setEnabled(False)  # greyed out
+        persp = self._view_button("views3d", "Perspective")  # toggle
+        self._wire_perspective(persp)  # checkable
+        camera = self._view_button("fit", "Camera presets")  # menu
+        self._wire_camera_menu(camera)  # presets
         for w in (fit, views, style, section, hide, appearance, persp, camera):  # order
             row.addWidget(w)  # add
         row.addStretch(1)  # centre
@@ -443,15 +451,15 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
         self.task_stack.addWidget(self.files_list)  # File explorer page
         planned_panes = [("library", "Design library"), ("appearance", "Appearances"), ("params", "Custom properties"), ("stress", "Simulation advisor")]  # not built yet
         for _kind, name in planned_panes:  # each planned pane
-            self.task_stack.addWidget(self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # honest page
+            self.task_stack.addWidget(self._properties_pane() if name == "Custom properties" else self._planned_page(f"{name} is planned and not built yet. See the Roadmap."))  # real pane or honest page
         row.addWidget(self.task_stack, 1)  # pane area
         strip = QVBoxLayout()  # icon strip
         strip.setContentsMargins(2, 6, 2, 6)  # margin
         group = QButtonGroup(panel)  # one pane at a time
-        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned") for k, n in planned_panes]  # strip buttons
+        tabs = [("roadmap", "Roadmap (what works and what is planned)"), ("folder", "File explorer")] + [(k, f"{n}: planned" if n != "Custom properties" else "Custom properties (part number, vendor, description, cost)") for k, n in planned_panes]  # strip buttons
         for i, (kind, tip) in enumerate(tabs):  # each button
             btn = QToolButton()  # strip button
-            btn.setIcon(make_icon(kind, "#4F8EF7" if i < 2 else "#8A9099", 22))  # planned ones grey
+            btn.setIcon(make_icon(kind, "#4F8EF7" if i in (0, 1, 4) else "#8A9099", 22))  # planned ones grey
             btn.setIconSize(QSize(20, 20))  # size
             btn.setToolTip(tip)  # what it is
             btn.setCheckable(True)  # tab-like
@@ -707,7 +715,8 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
         return True  # done
 
     def _effective(self) -> list:  # the features that are built: all of them, or up to the rollback bar
-        return self.features if self.rollback is None else self.features[:self.rollback + 1]  # list
+        base = self.features if self.rollback is None else self.features[:self.rollback + 1]  # up to the rollback bar
+        return cfgs.apply(base, self.active_config())  # as seen by the active configuration
 
     def _freeze_sketches(self, params: dict) -> bool:  # replace sketch names in a dialog result by copies of the sketches (keeping the names); False if one is missing
         for key in ("sketch", "sketch_b"):  # profile, and path or second profile
@@ -787,6 +796,7 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
 
     def _after_part_change(self, what: str) -> None:  # save, redraw, update numbers
         ftr.save_features(self._part_file(), self.features)  # history file
+        self.snapshot_part(what)  # version history
         text = "No features yet."  # label
         if self.part_shape is not None:  # a body exists
             m = ftr.mass_props(self.part_shape, self._part_density())  # volume, mass, inertia
@@ -859,6 +869,8 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
     def _show_task_pane(self, index: int) -> None:  # switch the right task pane
         if index == 1:  # File explorer
             self.refresh_files()  # current files
+        if index == 4:  # Custom properties
+            self._fill_properties_table()  # current targets
         self.task_stack.setCurrentIndex(index)  # show it
 
     def refresh_files(self) -> None:  # list the project's CAD files
@@ -884,8 +896,12 @@ class Workspace(DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, W
         menu.addAction("Section view...", self.section_view)  # works for feature parts
         if self.section is not None:  # a section is showing
             menu.addAction("Clear section", self.clear_section)  # back to whole
+        persp = menu.addAction("Perspective view")  # works
+        persp.setCheckable(True)  # on / off
+        persp.setChecked(self.view.perspective)  # current
+        persp.toggled.connect(self.view.set_perspective)  # switch
         menu.addSeparator()  # planned below
-        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)", "Perspective (Planned)", "Mouse-gesture wheel (Planned)"):  # not built
+        for name in ("Sketch on plane (Planned)", "Edit feature (Planned)", "Hide body (Planned)", "Measure (Planned)"):  # not built
             menu.addAction(name).setEnabled(False)  # shown greyed out
         menu.popup(self.view.mapToGlobal(pos))  # show it
         self._last_menu = menu  # keep for tests
