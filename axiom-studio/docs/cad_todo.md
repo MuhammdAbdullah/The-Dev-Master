@@ -53,17 +53,17 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [~] **Mates (coincident, concentric, distance, angle)**: Position mates with a gap: rest on, under, beside (x or y), centre, flush bottom; solved in order. No concentric or angle mates, no face picking, no solver for loops.
 - [~] **Exploded view**: Exploded drawing with an explode slider; no step-by-step explode editor yet.
 - [~] **Interference and clearance check**: Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.
-- [~] **Fasteners library (screws, nuts, standoffs)**: Socket head cap screws (ISO 4762), hex nuts (ISO 4032), plain washers (ISO 7089) and hex standoffs, M2 to M12, built from the standard tables and inserted as assembly components (mates, interference and clearance work on them). No threads, no automatic placement into holes, not in the BOM yet.
+- [~] **Fasteners library (screws, nuts, standoffs)**: Socket head cap screws (ISO 4762), hex nuts (ISO 4032), plain washers (ISO 7089) and hex standoffs, M2 to M12, built from the standard tables and inserted as assembly components (mates, interference and clearance work on them). No threads, no automatic placement into holes. They are counted in the assembly BOM (Documents and manufacturing).
 - [ ] **Motion study timeline**: Robot motion runs in the Robotics workspace (Gazebo).
 
 ## Drawing
 
 - [~] **Standard three views**: The CAD feature part is drawn from its real solid by hidden-line projection (front, top, left side; first-angle; hidden edges dashed). Other bodies are still drawn from bounding boxes.
-- [~] **Dimensions**: Overall sizes, plus hole diameters on the CAD feature part. No tolerances, no dimensions picked from edges.
-- [~] **Title block and sheet formats (ISO, ANSI)**: ISO-style A3 frame and title block; ANSI formats planned.
-- [~] **Balloons and BOM table**: On the exploded view.
-- [ ] **Section and detail views**: FreeCAD TechDraw.
-- [ ] **GD&T symbols and tolerances**: 
+- [~] **Dimensions**: Overall sizes plus hole diameters on the CAD feature part. With Drawing > Auto dimensions the sheet also gets hole positions from the left and bottom edges (axis-aligned circular holes only). No tolerances, no dimensions picked from edges.
+- [~] **Title block and sheet formats (ISO, ANSI)**: ISO-style A3 frame and title block, plus ANSI A (279.4 x 215.9), B (431.8 x 279.4), C (558.8 x 431.8) and D (863.6 x 558.8 mm) with frame and title block (Drawing > Sheet format; ANSI sheets default to third-angle projection). Simplified frame: no zone letters or numbers, title block is not the full standard layout; the PDF page matches the sheet size.
+- [~] **Balloons and BOM table**: Balloons on the exploded view. The CAD assembly BOM sheet in Documents and manufacturing lists every component including fasteners, grouped by designation with quantities (item, designation, quantity, type). No balloons on the CAD assembly drawing, no custom columns.
+- [~] **Section and detail views**: Section views cut the solid with an x, y or z plane (keeps the lower side), project the cut with 45 degree hatching on the cut face, draw the cutting plane with arrows and letters, and label SECTION A-A. Detail views cut a circle out of any view and enlarge it by a chosen zoom with the letter and scale label. Axis-aligned planes only: no offset or aligned sections, no half sections, hatch is not material specific, no break views.
+- [~] **GD&T symbols and tolerances**: Feature control frames drawn on the sheet: 14 characteristic symbols (flatness, perpendicularity, position, and so on), tolerance value, diameter zone, MMC/LMC and up to three datum letters, datum feature symbols and leaders. Annotations only: nothing is checked against the model, no automatic placement on faces, no dimension tolerances.
 - [x] **Export PDF, DXF and SVG**: From Documents and manufacturing.
 
 ## Evaluate
@@ -102,4 +102,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 15 work, 33 partly, 19 planned.
+Totals: 15 work, 35 partly, 17 planned.
