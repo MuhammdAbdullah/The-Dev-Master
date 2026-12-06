@@ -20,6 +20,7 @@ class Field:  # one input in a feature dialog
     choices: tuple = ()  # for kind == "choice"; "@sketch" and "@source" are filled from the part
     low: float = -10000.0  # smallest value
     high: float = 10000.0  # largest value
+    pick: str = ""  # "edge" or "face": the choice list gets a "picked" entry that uses what is selected in the 3D view
 
 
 # kind -> (title, mode, fields). Mode is "add" or "cut" for extrude and revolve, "" otherwise.
@@ -29,9 +30,9 @@ SPECS: dict[str, tuple[str, str, list[Field]]] = {  # what each tool asks for
     "revolve": ("Revolve", "add", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("axis", "Axis", "choice", "y", ("x", "y")), Field("angle", "Angle", "deg", 360.0, low=1.0, high=360.0)]),  # revolve a profile
     "revolved_cut": ("Revolved cut", "cut", [Field("sketch", "Sketch", "choice", "", ("@sketch",)), Field("axis", "Axis", "choice", "y", ("x", "y")), Field("angle", "Angle", "deg", 360.0, low=1.0, high=360.0)]),  # revolve a cut
     "hole": ("Hole", "", [Field("x", "X", "mm", 0.0), Field("y", "Y", "mm", 0.0), Field("d", "Diameter", "mm", 4.0, low=0.01), Field("depth", "Depth (0 = through)", "mm", 0.0, low=0.0),  # drill
-                          Field("type", "Type", "choice", "plain", ("plain", "counterbore", "countersink")), Field("cbore_d", "Counterbore diameter", "mm", 8.0, low=0.01), Field("cbore_depth", "Counterbore depth", "mm", 3.0, low=0.01), Field("csink_d", "Countersink diameter", "mm", 8.0, low=0.01)]),  # styles
-    "fillet": ("Fillet", "", [Field("size", "Radius", "mm", 2.0, low=0.01), Field("edges", "Edges", "choice", "vertical", EDGE_RULES)]),  # round edges
-    "chamfer": ("Chamfer", "", [Field("size", "Distance", "mm", 1.0, low=0.01), Field("edges", "Edges", "choice", "top", EDGE_RULES)]),  # bevel edges
+                          Field("type", "Type", "choice", "plain", ("plain", "counterbore", "countersink")), Field("cbore_d", "Counterbore diameter", "mm", 8.0, low=0.01), Field("cbore_depth", "Counterbore depth", "mm", 3.0, low=0.01), Field("csink_d", "Countersink diameter", "mm", 8.0, low=0.01), Field("face", "Drill into face (x, y measured on it)", "choice", "top", ("top",), pick="face")]),  # styles; "picked" adds a clicked flat face
+    "fillet": ("Fillet", "", [Field("size", "Radius", "mm", 2.0, low=0.01), Field("edges", "Edges", "choice", "vertical", EDGE_RULES, pick="edge")]),  # round edges
+    "chamfer": ("Chamfer", "", [Field("size", "Distance", "mm", 1.0, low=0.01), Field("edges", "Edges", "choice", "top", EDGE_RULES, pick="edge")]),  # bevel edges
     "linear_pattern": ("Linear pattern", "", [Field("source", "Feature to repeat", "choice", "", ("@source",)), Field("count", "Copies (with the original)", "int", 3, low=2, high=500), Field("dx", "Spacing X", "mm", 10.0), Field("dy", "Spacing Y", "mm", 0.0), Field("dz", "Spacing Z", "mm", 0.0)]),  # rows
     "circular_pattern": ("Circular pattern", "", [Field("source", "Feature to repeat", "choice", "", ("@source",)), Field("count", "Copies (with the original)", "int", 4, low=2, high=500), Field("angle", "Total angle", "deg", 360.0, low=1.0, high=360.0), Field("cx", "Axis X", "mm", 0.0), Field("cy", "Axis Y", "mm", 0.0)]),  # round an axis
     "mirror": ("Mirror", "", [Field("source", "Feature to mirror", "choice", "", ("@source",)), Field("plane", "Mirror plane", "choice", "x", ("x", "y", "z")), Field("at", "Plane position", "mm", 0.0)]),  # mirror
@@ -39,7 +40,7 @@ SPECS: dict[str, tuple[str, str, list[Field]]] = {  # what each tool asks for
     "sweep": ("Sweep", "add", [Field("sketch", "Profile (sketch; x = sideways, y = up)", "choice", "", ("@sketch",)), Field("sketch_b", "Path (sketch of connected lines)", "choice", "", ("@sketch",)), Field("z0", "Path height", "mm", 0.0)]),  # profile along a plan-view path
     "rib": ("Rib", "add", [Field("sketch", "Sketch with the rib lines", "choice", "", ("@sketch",)), Field("thickness", "Wall thickness", "mm", 2.0, low=0.01), Field("depth", "Rib height", "mm", 5.0, low=0.01), Field("z0", "Start height", "mm", 0.0)]),  # thin walls on lines
     "draft": ("Draft", "", [Field("angle", "Draft angle", "deg", 2.0, low=0.1, high=44.0)]),  # mould release angle
-    "shell": ("Shell", "", [Field("thickness", "Wall thickness", "mm", 2.0, low=0.01), Field("open", "Open face", "choice", "top", ("top", "bottom"))]),  # hollow out
+    "shell": ("Shell", "", [Field("thickness", "Wall thickness", "mm", 2.0, low=0.01), Field("open", "Open face", "choice", "top", ("top", "bottom"), pick="face")]),  # hollow out
 }
 
 PLACEMENT = [Field("x", "X", "mm", 0.0), Field("y", "Y", "mm", 0.0), Field("z", "Z", "mm", 0.0), Field("rx", "Turn about X", "deg", 0.0, low=-360.0, high=360.0),  # where a component sits
@@ -123,7 +124,7 @@ class SectionDialog(QDialog):  # asks for the section plane
 
 
 class FeatureDialog(QDialog):  # asks for one feature's parameters
-    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None, extra: dict | None = None):  # build the form (initial = values being edited; extra = more named choice lists, for assembly dialogs)
+    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None, extra: dict | None = None, picks: dict | None = None):  # build the form (initial = values being edited; extra = more named choice lists, for assembly dialogs; picks = {"edge": n, "face": n} currently selected in the 3D view)
         super().__init__(parent)  # base
         self.tool = tool  # which tool
         extra = extra or {}  # named lists
@@ -137,9 +138,16 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
                 w = QComboBox()  # picker
                 token = f.choices[0] if f.choices and str(f.choices[0]).startswith("@") else None  # a list filled from the part, or None
                 items = list(extra[token] if token in extra else sketches if token == "@sketch" else sources if token == "@source" else f.choices)  # real choices
+                if f.pick and ((picks or {}).get(f.pick) or (initial or {}).get(f.key) == "picked"):  # selected items can be used
+                    items.append("picked")  # "use selected edges / faces"
                 w.addItems([str(i) for i in items])  # fill
+                if f.pick:  # say what picked means
+                    n = (picks or {}).get(f.pick, 0)  # how many are selected
+                    w.setToolTip(f"picked = use the {f.pick}s selected in the 3D view ({n} selected now)")  # hint
                 if str(f.default) in [str(i) for i in items]:  # preset
                     w.setCurrentText(str(f.default))  # select it
+                if f.pick and (picks or {}).get(f.pick) and not initial:  # new feature with a selection: use it
+                    w.setCurrentText("picked")  # default
             elif f.kind == "int":  # whole number
                 w = QSpinBox()  # counter
                 w.setRange(int(f.low), int(f.high))  # limits

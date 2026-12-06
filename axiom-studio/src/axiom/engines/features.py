@@ -9,7 +9,7 @@ from pathlib import Path  # files
 
 from .sketch import Sketch  # Axiom sketches feed the extrude and revolve features
 
-LIMITS = "Exact OpenCASCADE solids. Edges and faces are picked by rule (for example 'top' or 'vertical'), not by clicking in the 3D view yet. Sketch relations are not solved."  # honest limits
+LIMITS = "Exact OpenCASCADE solids. Edges and faces are chosen by rule (for example 'top' or 'vertical') or by clicking them in the 3D view; clicked picks are stored as descriptors (type, position, direction, size) and matched again after a rebuild, which is not true topological naming. Sketch relations are not solved."  # honest limits
 EPS = 1e-6  # geometric tolerance, mm
 
 
@@ -322,13 +322,45 @@ def _tool_hole(p: dict, top_z: float):  # drill, counterbore or countersink cutt
     return tool  # cutter
 
 
+def _tool_hole_on_face(p: dict, shape):  # hole drilled into a picked flat face, into the part; x, y are measured on that face from the world origin projected onto its plane (so on a horizontal face they equal the world x, y)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    from .picking import Topology  # numbering
+    topo = Topology(shape)  # explore
+    idx = picked_indices(shape, p.get("picked"), "face")[0]  # the one face
+    info = topo.faces[idx]  # its facts
+    if info.normal is None:  # curved
+        raise FeatureError("A hole can only be placed on a flat face")  # clear error
+    n = info.normal  # outward
+    c = info.centre  # a point on the plane
+    off = n[0] * c[0] + n[1] * c[1] + n[2] * c[2]  # plane offset along the normal
+    origin = (n[0] * off, n[1] * off, n[2] * off)  # world origin projected onto the plane
+    ref = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)  # a direction not parallel to the normal
+    d = ref[0] * n[0] + ref[1] * n[1] + ref[2] * n[2]  # component along the normal
+    xd = (ref[0] - d * n[0], ref[1] - d * n[1], ref[2] - d * n[2])  # in-plane x direction
+    frame = gp_Ax3(gp_Pnt(*origin), gp_Dir(*n), gp_Dir(*xd))  # face coordinate system, z out of the part
+    local = _tool_hole(p, 0.0)  # drill from z = 0 down along -z (into the part)
+    t = gp_Trsf()  # local -> world
+    t.SetTransformation(frame)  # world -> local
+    return BRepBuilderAPI_Transform(local, t.Inverted(), True).Shape()  # cutter in place
+
+
 # ---- edge and face selection by rule ------------------------------------------------
 EDGE_RULES = ("all", "vertical", "top", "bottom", "top_outer", "bottom_outer", "horizontal")  # what fillet, chamfer can pick
 
 
-def select_edges(shape, rule: str) -> list:  # edges chosen by rule
-    from OCP.BRep import BRep_Tool  # points
-    from OCP.TopExp import TopExp  # vertices
+def picked_indices(shape, descs, kind: str) -> list[int]:  # indices in this shape of the faces or edges a feature stored as pick descriptors
+    from .picking import Topology  # numbering and matching
+    if not descs:  # nothing stored
+        raise FeatureError(f"No {kind}s are picked. Select {kind}s in the 3D view first, or choose a rule.")  # clear error
+    return Topology(shape).resolve_all(list(descs), kind)  # robust match
+
+
+def select_edges(shape, rule: str, picked=None) -> list:  # edges chosen by rule, or the picked ones when rule is 'picked'
+    if rule == "picked":  # clicked in the 3D view
+        from .picking import Topology  # numbering
+        topo = Topology(shape)  # explore
+        return [topo.edge_shapes[i] for i in picked_indices(shape, picked, "edge")]  # picked edges
     if rule not in EDGE_RULES:  # unknown rule
         raise FeatureError(f"Edge rule must be one of {', '.join(EDGE_RULES)}")  # clear error
     x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
@@ -401,7 +433,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         raise FeatureError("Add a base feature (extrude or revolve) first")  # clear error
     if kind == "hole":  # drilled hole
         top = bbox(shape)[5]  # top of the part
-        tool = _tool_hole(p, float(p.get("top_z", top)))  # cutter
+        tool = _tool_hole_on_face(p, shape) if p.get("face") == "picked" else _tool_hole(p, float(p.get("top_z", top)))  # cutter
         tools[ft.name] = ("cut", tool)  # remember
         return _cut(shape, tool)  # drill
     if kind in ("fillet", "chamfer"):  # round or bevel edges
@@ -410,7 +442,7 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         if size <= 0:  # nonsense
             raise FeatureError(f"{kind.capitalize()} size must be greater than zero")  # clear error
         maker = BRepFilletAPI_MakeFillet(shape) if kind == "fillet" else BRepFilletAPI_MakeChamfer(shape)  # builder
-        for e in select_edges(shape, p.get("edges", "vertical")):  # picked edges
+        for e in select_edges(shape, p.get("edges", "vertical"), p.get("picked")):  # chosen edges
             maker.Add(size, e)  # add it
         maker.Build()  # run
         if not maker.IsDone():  # failed
@@ -466,7 +498,13 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         t = float(p["thickness"])  # wall thickness
         if t <= 0:  # nonsense
             raise FeatureError("Wall thickness must be greater than zero")  # clear error
-        faces = _shape_list([_face_at(shape, p.get("open", "top"))])  # faces to open
+        if p.get("open") == "picked":  # faces clicked in the 3D view
+            from .picking import Topology  # numbering
+            topo = Topology(shape)  # explore
+            opened = [topo.face_shapes[i] for i in picked_indices(shape, p.get("picked"), "face")]  # picked faces
+        else:  # highest or lowest flat face
+            opened = [_face_at(shape, p.get("open", "top"))]  # the face
+        faces = _shape_list(opened)  # faces to open
         maker = BRepOffsetAPI_MakeThickSolid()  # builder
         maker.MakeThickSolidByJoin(shape, faces, -t, 1e-3)  # walls grow inward
         maker.Build()  # run
