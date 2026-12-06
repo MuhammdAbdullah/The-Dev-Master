@@ -486,6 +486,9 @@ def _apply(ft: Feature, shape, tools: dict):  # apply one feature
         return _fuse(shape, tool) if mode == "add" else _cut(shape, tool)  # combine
     if shape is None:  # everything else needs a body
         raise FeatureError("Add a base feature (extrude or revolve) first")  # clear error
+    if kind == "direct":  # direct edit of faces and bodies (move, offset, delete, replace face, split)
+        from . import direct_edit  # edit engine
+        return direct_edit.apply(shape, p)  # edited body
     if kind == "hole":  # drilled hole
         top = bbox(shape)[5]  # top of the part
         tool = _tool_hole_on_face(p, shape) if p.get("face") == "picked" else _tool_hole(p, float(p.get("top_z", top)))  # cutter
