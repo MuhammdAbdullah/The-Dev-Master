@@ -30,7 +30,7 @@ from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
 from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
 from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
-from ..ui.mesh_view import MeshView  # 3D viewport
+from ..ui.gl_view import create_view  # 3D viewport: GPU view when enabled and available, else the software MeshView
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
 from . import cad_roadmap as rm  # what works and what is planned
@@ -95,7 +95,9 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self.canvas_layout.setContentsMargins(0, 0, 0, 0)  # viewport fills the centre
         self.canvas_layout.setSpacing(0)  # no gaps
         self.canvas_layout.addWidget(self._build_view_toolbar())  # view toolbar over the model
-        self.view = MeshView()  # viewport
+        self.view = create_view()  # viewport (software unless AXIOM_VIEWPORT=gl or the cad/viewport setting asks for the GPU view)
+        if hasattr(self.view, "gl_failed"):  # GPU view: report a failed start in the log, it paints in software meanwhile
+            self.view.gl_failed.connect(lambda why: self.ctx.log(f"GPU viewport unavailable, using software drawing: {why}"))  # message
         self.view.light_style = True  # soft grey background with a ground shadow
         self.view.show_triad = True  # axes in the corner
         self.view.show_cube = True  # clickable view cube in the top-right corner
@@ -364,7 +366,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         views.setPopupMode(QToolButton.InstantPopup)  # open on click
         style = self._view_button("style", "Display style")  # shaded or wireframe
         smenu = QMenu(style)  # styles
-        for name in ("shaded", "wireframe"):  # two styles
+        for name in ("shaded", "wireframe", "hidden"):  # styles (hidden-line needs the GPU view, see _set_display)
             smenu.addAction(name.capitalize(), lambda n=name: self._set_display(n))  # switch
         style.setMenu(smenu)  # attach
         style.setPopupMode(QToolButton.InstantPopup)  # open on click
@@ -917,6 +919,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         style = menu.addMenu("Display style")  # styles
         style.addAction("Shaded", lambda: self._set_display("shaded"))  # works
         style.addAction("Wireframe", lambda: self._set_display("wireframe"))  # works
+        style.addAction("Hidden line", lambda: self._set_display("hidden"))  # faces hide the edges behind them (GPU view)
         menu.addAction("Rebuild", self.rebuild)  # works
         menu.addAction("Appearance...", self.appearance_tool)  # colours
         menu.addAction("Section view...", self.section_view)  # works for feature parts
@@ -965,10 +968,16 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             self.ctx.log(f"Exported {self.result.step} and {self.result.stl}")  # where they are
 
     def _fit(self) -> None:  # zoom to fit
+        if hasattr(self.view, "fit"):  # GPU view also recentres after a pan
+            self.view.fit()  # fit
+            return  # done
         self.view.zoom = 1.0  # fit
         self.view.update()  # repaint
 
     def _set_display(self, mode: str) -> None:  # shaded or wireframe
+        if mode == "hidden" and not hasattr(self.view, "gl_failed"):  # the software view has no hidden-line style
+            self.ctx.log("Hidden-line display needs the GPU viewport (AXIOM_VIEWPORT=gl); showing shaded.")  # say so
+            mode = "shaded"  # nearest style
         self.view.display = mode  # store
         self.view.update()  # repaint
 

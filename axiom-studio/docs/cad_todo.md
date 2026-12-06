@@ -38,7 +38,8 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 ## View
 
 - [x] **Shaded 3D view with orbit, zoom, standard views**: Axiom's own simple viewer.
-- [x] **Display styles (shaded, wireframe)**: Shaded (with dark lines on sharp edges) and wireframe. Hidden-line display in the 3D view is planned (drawings already do it).
+- [x] **Display styles (shaded, wireframe)**: Shaded (with dark lines on sharp edges) and wireframe. Hidden-line display in the 3D view exists only in the GPU viewport (drawings already do it).
+- [~] **GPU 3D viewport (OpenGL)**: Optional OpenGL view (set AXIOM_VIEWPORT=gl, or the cad/viewport setting to gl or auto): real depth buffer (no more mis-sorted intersecting faces), smooth per-vertex shading with a 40 degree crease angle, B-rep edge lines, per-body transparency, per-face colours, hidden-line and wireframe styles, one-layer ground shadow, key and fill light with sky ambient, picking by ray cast, middle-drag and Shift-drag pan. Falls back to the software view when no OpenGL context exists or the shaders fail. The maths, meshes, shaders text and picking are tested without a GPU; the drawing calls were only checked with a recording fake and have NOT been run on a real screen or driver, so the default stays software. No true ambient occlusion or cast shadows on the model, no wide anti-aliased lines; per-face colours and transparency have a Python API but no dialog yet.
 - [x] **View cube and CAD-style viewport**: Clickable view cube (click a face to look at it), edge lines, blue-grey gradient background, axis triad. Axiom drawn, own look.
 - [~] **Section view**: Feature parts: cut at an x, y or z plane and keep either side (display only; mass and STEP stay whole). Not for the chassis or in drawings yet; no interactive plane drag.
 - [x] **Perspective and orthographic**: Toolbar toggle; perspective divide with an adjustable field of view (10 to 120 degrees); faces are ordered by distance from the eye. Painter-style software rendering, so interpenetrating faces can still show ordering artefacts.
@@ -102,4 +103,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 17 work, 43 partly, 7 planned.
+Totals: 17 work, 44 partly, 7 planned.
