@@ -58,7 +58,11 @@ function Expand-Engine($e, $file) {  # unpack or silently install into a fresh s
     switch ($e.unpack) {  # how to get the files out
         "7z"   { 7z x -y "-o$stage" $file | Out-Null; if ($LASTEXITCODE) { throw "$($e.id): 7z failed" } }  # 7-Zip archive
         "zip"  { 7z x -y "-o$stage" $file | Out-Null; if ($LASTEXITCODE) { throw "$($e.id): unzip failed" } }  # zip (7-Zip handles long paths better than Expand-Archive)
-        "nsis" { $p = Start-Process -Wait -PassThru -FilePath $file -ArgumentList "/S /D=$stage"; if ($p.ExitCode) { throw "$($e.id): installer exit $($p.ExitCode)" } }  # NSIS silent install into the staging folder (/D must be last and unquoted)
+        "nsis" {  # NSIS silent install into the staging folder
+            $silent = if ($e.silent_args) { $e.silent_args } else { "/S" }  # per-engine switches (KiCad needs /allusers, else its UAC plugin exits 666660)
+            $p = Start-Process -Wait -PassThru -FilePath $file -ArgumentList "$silent /D=$stage"  # /D must be last and unquoted
+            if ($p.ExitCode) { throw "$($e.id): installer exit $($p.ExitCode)" }  # stop on failure
+        }
         default { throw "$($e.id): unknown unpack '$($e.unpack)'" }  # manifest error
     }
     return $stage  # unpacked files
