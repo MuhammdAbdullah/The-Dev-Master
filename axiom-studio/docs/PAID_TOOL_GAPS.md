@@ -429,7 +429,7 @@ Ordered by how often engineers, electricians and students use each feature in th
 * [ ] Problems list that jumps to the faulty object; visible undo history list
 * [ ] Properties panel that edits many selected objects at once; zoom to selection, named views, unit switch (mm / inch / mil)
 
-- [x] Factory 3D foundation, items 1 to 5 of the Factory 3D plan (PR 32: Panda3D + Bullet; gizmo, multi-select and free rotation still open): GPU renderer, 3D scene model, editing in 3D, camera modes, rigid-body physics — Factory I/O; everything else in the factory plan builds on these
+- [x] Factory 3D foundation, items 1 to 5 of the Factory 3D plan (PR 42: Panda3D + Bullet; gizmo, multi-select and free rotation still open): GPU renderer, 3D scene model, editing in 3D, camera modes, rigid-body physics — Factory I/O; everything else in the factory plan builds on these
 
 ### Tier 2: weekly use
 
