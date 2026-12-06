@@ -45,6 +45,8 @@ class LibSymbol:  # one library symbol ready to place
     power: bool = False  # power symbol (its value is a global net name)
     units: int = 1  # number of units (gates)
     raw: list = field(default_factory=list)  # S-expression to embed in a schematic's lib_symbols
+    show_pin_names: bool = True  # (pin_names hide) turns pin names off, as on generic connectors
+    show_pin_numbers: bool = True  # (pin_numbers hide) turns pin numbers off, as on passives
 
     @property  # computed
     def prefix(self) -> str:  # reference prefix such as R, U, #PWR
@@ -150,7 +152,20 @@ def symbol_from_node(node: list, lib_name: str, parent: LibSymbol | None = None)
             elif sexpr.head(child) == "property" and str(child[1]) in props:  # a field
                 child[2] = props[str(child[1])]  # own value
     power = bool(sexpr.find(node, "power")) or (parent.power if parent else False)  # power flag
-    return LibSymbol(f"{lib_name}:{name}", pins, gfx, props, power, units, raw)  # finished symbol
+    names_node = sexpr.find(node, "pin_names") or (sexpr.find(parent.raw, "pin_names") if parent else None)  # pin name settings (own or inherited)
+    numbers_node = sexpr.find(node, "pin_numbers") or (sexpr.find(parent.raw, "pin_numbers") if parent else None)  # pin number settings
+    show_names = not _hidden_flag(names_node)  # KiCad 7 writes (pin_names hide), KiCad 9 (pin_names (hide yes))
+    show_numbers = not _hidden_flag(numbers_node)  # same for numbers
+    return LibSymbol(f"{lib_name}:{name}", pins, gfx, props, power, units, raw, show_names, show_numbers)  # finished symbol
+
+
+def _hidden_flag(node: list | None) -> bool:  # true when a (pin_names ...) or (pin_numbers ...) node says hide
+    if not node:  # not given
+        return False  # shown
+    if S("hide") in node[1:]:  # KiCad 7 bare flag
+        return True  # hidden
+    hide = sexpr.find(node, "hide")  # KiCad 8+ (hide yes)
+    return bool(hide) and (len(hide) < 2 or str(hide[1]) != "no")  # hidden unless it says no
 
 
 def parse_symbol_lib(text: str, lib_name: str) -> dict[str, LibSymbol]:  # every symbol of one .kicad_sym file
@@ -209,7 +224,8 @@ def footprint_from_node(node: list, lib_id: str) -> LibFootprint:  # build a Lib
             ys += [p.y - p.h / 2, p.y + p.h / 2]  # y extents
     body = (min(xs), min(ys), max(xs), max(ys)) if xs else (-1, -1, 1, 1)  # extents
     tht = any(p.kind == "thru_hole" for p in pads)  # through-hole part
-    return LibFootprint(lib_id, pads, lines, copy.deepcopy(node), body, 8.0 if tht else 1.2)  # finished footprint
+    height = 2.5 if "PinHeader" in lib_id or "PinSocket" in lib_id else 8.0 if tht else 1.2  # header plastic is about 2.5 mm; other through-hole parts are taller
+    return LibFootprint(lib_id, pads, lines, copy.deepcopy(node), body, height)  # finished footprint
 
 
 # ---------------------------------------------------------------- built-in library (drawn by Axiom, KiCad syntax)
@@ -240,13 +256,13 @@ def _circle(cx: float, cy: float, r: float, fill: str = "none") -> list:  # one 
     return [S("circle"), [S("center"), cx, cy], [S("radius"), r], [S("stroke"), [S("width"), 0.254], [S("type"), S("default")]], [S("fill"), [S("type"), S(fill)]]]  # node
 
 
-def _symbol(name: str, ref: str, value: str, body: list, pins: list, desc: str, keywords: str = "", fp: str = "", power: bool = False, hide_pin_numbers: bool = False, extra: list | None = None) -> list:  # one library (symbol ...) node
+def _symbol(name: str, ref: str, value: str, body: list, pins: list, desc: str, keywords: str = "", fp: str = "", power: bool = False, hide_pin_numbers: bool = False, extra: list | None = None, hide_pin_names: bool = False) -> list:  # one library (symbol ...) node
     node = [S("symbol"), name]  # head
     if power:  # power symbol
         node.append([S("power")])  # flag
     if hide_pin_numbers:  # passives hide pin numbers
         node.append([S("pin_numbers"), S("hide")])  # flag
-    node += [[S("pin_names"), [S("offset"), 0.508]], [S("in_bom"), S("no" if power else "yes")], [S("on_board"), S("no" if power else "yes")]]  # flags
+    node += [[S("pin_names"), [S("offset"), 0.508], *([S("hide")] if hide_pin_names else [])], [S("in_bom"), S("no" if power else "yes")], [S("on_board"), S("no" if power else "yes")]]  # flags
     node += [_prop("Reference", ref, 2.54, 2.54, 0, power), _prop("Value", value, 2.54, -2.54), _prop("Footprint", fp, 0, 0, 0, True), _prop("Datasheet", "~", 0, 0, 0, True), _prop("ki_keywords", keywords, 0, 0, 0, True), _prop("ki_description", desc, 0, 0, 0, True)]  # fields
     node += extra or []  # extra fields such as Sim.Device
     node.append([S("symbol"), f"{name}_0_1", *body])  # body drawing
@@ -275,7 +291,7 @@ def _builtin_symbols() -> list[list]:  # every built-in symbol, drawn by Axiom i
     for n in (2, 3, 4, 6, 8):  # single-row connectors
         pins = [_pin("passive", str(i + 1), f"Pin_{i + 1}", -5.08, 2.54 * (n // 2) - 2.54 * i, 0, 3.81) for i in range(n)]  # pins down the left side
         top = 2.54 * (n // 2) + 1.27  # body top
-        out.append(_symbol(f"Conn_01x{n:02d}", "J", f"Conn_01x{n:02d}", [_rect(-1.27, top, 1.27, top - 2.54 * n, "background")], pins, f"Generic connector, single row, 01x{n:02d}", "connector header", f"Connector_PinHeader_2.54mm:PinHeader_1x{n:02d}_P2.54mm_Vertical"))  # connector
+        out.append(_symbol(f"Conn_01x{n:02d}", "J", f"Conn_01x{n:02d}", [_rect(-1.27, top, 1.27, top - 2.54 * n, "background")], pins, f"Generic connector, single row, 01x{n:02d}", "connector header", f"Connector_PinHeader_2.54mm:PinHeader_1x{n:02d}_P2.54mm_Vertical", hide_pin_names=True))  # connector (pin names hidden, as in KiCad)
     out.append(_symbol("V_DC", "V", "5", [_circle(0, 0, 2.54), _poly([(0, 1.905), (0, 0.635)]), _poly([(-0.635, 1.27), (0.635, 1.27)]), _poly([(-0.635, -1.27), (0.635, -1.27)])], [_pin("passive", "1", "+", 0, 5.08, 270, 2.54), _pin("passive", "2", "-", 0, -5.08, 90, 2.54)], "DC voltage source (simulation only)", "simulation source", "", hide_pin_numbers=True, extra=[_prop("Sim.Device", "V", 0, 0, 0, True)]))  # sim source
     return out  # built-in symbols
 

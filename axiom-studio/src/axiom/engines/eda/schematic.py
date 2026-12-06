@@ -379,8 +379,8 @@ class Schematic:  # one schematic sheet
             for pin, at in self.pins_of(sym):  # each pin
                 k = _key(at)  # point key
                 find(k)  # register it
-                if lib and lib.power:  # power port: its value names a global net
-                    power_names[k] = sym.value  # remember the name
+                if lib and lib.power and pin.etype == "power_in":  # power port (hidden power input pin): its value names a global net
+                    power_names[k] = sym.value  # remember the name (PWR_FLAG has a power output pin, so it names nothing, as in KiCad)
                 elif pin.hidden and pin.etype == "power_in":  # hidden power pin: KiCad joins it to the global net of its name
                     power_names[k] = pin.name  # implicit power net
                     pins.append((PinRef(sym.ref, pin.number, pin.name, pin.etype, at, sym.uuid), k))  # still a pin of the part
@@ -567,7 +567,7 @@ class Schematic:  # one schematic sheet
     def netlist(self, kicad_names: bool = True) -> dict[str, list[tuple[str, str]]]:  # net name -> [(reference, pin number)] for the board
         out = {}  # result
         for net in self.nets():  # each net
-            members = sorted({(p.ref, p.number) for p in net.pins if not p.ref.endswith("?")}, key=lambda t: (_ref_sort(t[0]), t[1]))  # pins
+            members = sorted({(p.ref, p.number) for p in net.pins if not p.ref.endswith("?") and not p.ref.startswith("#")}, key=lambda t: (_ref_sort(t[0]), t[1]))  # pins (power ports and flags, named "#...", are not parts)
             if members:  # skip empty nets
                 out[net.kicad_name if kicad_names else net.name] = members  # keep it (KiCad names by default, so boards match KiCad's own update)
         return out  # nets

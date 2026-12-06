@@ -655,21 +655,27 @@ def _name(item) -> str:  # short description of a copper item for messages
     return "item"  # anything else
 
 
-def _fracture(polys: list[Polygon]) -> list[Polygon]:  # turn polygons with holes into hole-free pieces (KiCad stores fills without holes)
+def _fracture(polys: list[Polygon], depth: int = 0) -> list[Polygon]:  # turn polygons with holes into hole-free pieces (KiCad stores fills without holes)
     out = []  # results
     for p in polys:  # each polygon
         if not p.interiors:  # no holes
             out.append(p)  # keep it
             continue  # next
-        cuts = []  # thin slits from each hole down to the outside
-        _x0, y0, _x1, _y1 = p.bounds  # extents
-        for ring in p.interiors:  # each hole
-            x, y = min(ring.coords, key=lambda c: (c[1], c[0]))  # its top-most point (y down: smallest y)
-            cuts.append(box(x - 1e-4, y0 - 1, x + 1e-4, y))  # slit up to the edge
-        pieces = p.difference(unary_union(cuts))  # cut the slits
-        geoms = [pieces] if isinstance(pieces, Polygon) else list(getattr(pieces, "geoms", []))  # pieces
+        _x0, y0, _x1, y1 = p.bounds  # extents
+        if depth < 8:  # normal way: thin slits, like KiCad's fracture
+            cuts = []  # thin slits from each hole up to the outside
+            for ring in p.interiors:  # each hole
+                x, y = min(ring.coords, key=lambda c: (c[1], c[0]))  # its top-most point (y down: smallest y)
+                cuts.append(box(x - 1e-4, y0 - 1, x + 1e-4, y + 1e-3))  # slit up to the edge, reaching just into the hole
+            pieces = p.difference(unary_union(cuts))  # cut the slits
+        else:  # slits did not open every hole (rounding): split straight through the first hole instead
+            cx = p.interiors[0].centroid.x  # a line through the middle of that hole
+            pieces = [p.intersection(box(_x0 - 1, y0 - 1, cx, y1 + 1)), p.intersection(box(cx, y0 - 1, _x1 + 1, y1 + 1))]  # left and right halves (kept apart)
+        parts = pieces if isinstance(pieces, list) else [pieces]  # one or two results
+        geoms = [g for part in parts for g in ([part] if isinstance(part, Polygon) else list(getattr(part, "geoms", [])))]  # flat list of pieces
         for g in geoms:  # each piece
-            out += _fracture([g]) if isinstance(g, Polygon) and g.interiors else ([g] if isinstance(g, Polygon) else [])  # repeat if holes remain
+            if isinstance(g, Polygon) and not g.is_empty:  # real area
+                out += _fracture([g], depth + 1) if g.interiors else [g]  # repeat if holes remain
     return out  # hole-free polygons
 
 

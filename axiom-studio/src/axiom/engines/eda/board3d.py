@@ -49,17 +49,18 @@ def board_meshes(board: Board) -> list[tuple[list[Tri], str]]:  # (triangles, co
         tris = [tri for g in geoms for tri in _prism_tris(g, 0.0, t)]  # board body
         out.append((tris, "#1E6B33"))  # solder-mask green
         del holes  # not needed further
-    copper_top, copper_bottom = [], []  # pad copper
-    for f in board.footprints:  # pads
+    for f in board.footprints:  # pads, one group per part so the painter's sort keeps them under that part's body
+        copper = []  # this part's pad copper
         for p in f.pads:  # each pad
             if p.kind == "np_thru_hole":  # plain hole
                 continue  # no copper
             poly = board.pad_shape(f, p)  # pad shape
             if "F.Cu" in p.layers or "*.Cu" in p.layers:  # top copper
-                copper_top += _prism_tris(poly, t, t + 0.04)  # thin pad
+                copper += _prism_tris(poly, t, t + 0.04)  # thin pad
             if "B.Cu" in p.layers or "*.Cu" in p.layers:  # bottom copper
-                copper_bottom += _prism_tris(poly, -0.04, 0.0)  # thin pad
-    out.append((copper_top + copper_bottom, "#D4AF37"))  # gold pads
+                copper += _prism_tris(poly, -0.04, 0.0)  # thin pad
+        if copper:  # something to draw
+            out.append((copper, "#D4AF37"))  # gold pads
     for f in board.footprints:  # part bodies
         poly = f.courtyard().buffer(-0.15) if f.courtyard().area > 1 else f.courtyard()  # slightly inside the courtyard
         if poly.is_empty or not isinstance(poly, Polygon):  # odd shape

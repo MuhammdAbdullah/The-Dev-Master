@@ -210,6 +210,10 @@ class BoardView(EditorView):  # the PCB canvas
         self._route_timer.timeout.connect(self._walkaround_preview)  # search
         self.refresh()  # first drawing
 
+    @property  # read-only view of the parts on the board
+    def items_by_ref(self) -> dict:  # reference -> footprint (kept for older callers and tests)
+        return {fp.ref: fp for fp in self.board.footprints}  # one entry per placed part
+
     # ---- drawing ------------------------------------------------------------------------
     def refresh(self) -> None:  # recompute ratsnest and repaint
         self.ratsnest = self.board.ratsnest() if self.show_ratsnest else []  # missing connections

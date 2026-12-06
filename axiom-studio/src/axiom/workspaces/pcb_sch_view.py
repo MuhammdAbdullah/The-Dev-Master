@@ -98,7 +98,8 @@ class SymbolItem(QGraphicsItem):  # one placed symbol drawn from its library gra
         font = QFont("Arial")  # readable sans font
         font.setPixelSize(2)  # text is drawn in mm units, so this is about 1.3 mm cap height
         p.setFont(font)  # use it
-        show_numbers = len(lib.unit_pins(self.sym.unit)) > 2 and not lib.power  # passives hide pin numbers
+        show_numbers = lib.show_pin_numbers and len(lib.unit_pins(self.sym.unit)) > 2 and not lib.power  # passives hide pin numbers
+        show_names = lib.show_pin_names and show_numbers  # connectors hide pin names (KiCad pin_names hide)
         for pin in lib.unit_pins(self.sym.unit):  # pin names and numbers (unmirrored text)
             if pin.hidden or lib.power:  # nothing to write
                 continue  # skip
@@ -108,7 +109,7 @@ class SymbolItem(QGraphicsItem):  # one placed symbol drawn from its library gra
             outer_dir = t.map(QPointF(pin.x, pin.y)) - t.map(QPointF(pin.x + math.cos(a), pin.y + math.sin(a)))  # pointing out of the body
             p.setPen(QColor(C["ghost"] if self.ghost else C["text"]))  # text colour
             vertical = abs(outer_dir.y()) > 0.5  # pin points up or down
-            if pin.name not in ("~", "") and show_numbers:  # named pin
+            if pin.name not in ("~", "") and show_names:  # named pin
                 w = 1.05 * len(pin.name)  # text width guess in mm
                 if vertical:  # write the name along the pin, reading upwards
                     p.save()  # keep state
@@ -214,9 +215,8 @@ class SchematicView(EditorView):  # the schematic canvas
         for lab in self.doc.labels:  # labels
             self._draw_label(lab, any(s is lab for s in self.selected))  # draw it
         for t in self.doc.texts:  # notes
-            item = sc.addSimpleText(t.text)  # text
+            item = sc.addSimpleText(t.text, _mm_font(1.8))  # text in mm units
             item.setBrush(QColor(C["select"] if any(s is t for s in self.selected) else C["text"]))  # colour
-            item.setScale(0.5)  # small
             item.setPos(t.at[0], t.at[1] - 1.5)  # place
             self.items_by_obj[id(t)] = item  # remember
         if self.ghost_sym is not None:  # keep the placing ghost
@@ -229,11 +229,10 @@ class SchematicView(EditorView):  # the schematic canvas
     def _draw_label(self, lab: NetLabel, selected: bool, ghost: bool = False) -> list:  # one net label (text above a short flag line)
         sc = self.scene()  # scene
         colour = QColor(C["ghost"] if ghost else C["select"] if selected else C["label"])  # colour
-        text = sc.addSimpleText(lab.text)  # label text
+        text = sc.addSimpleText(lab.text, _mm_font(1.8))  # label text, 1.8 mm font like KiCad's 1.27 mm text plus line spacing
         text.setBrush(colour)  # colour
-        text.setScale(0.5)  # about 1.6 mm high
         right = lab.rot in (180, 270)  # text runs left of the point
-        w = text.boundingRect().width() * 0.5  # text width in mm
+        w = text.boundingRect().width()  # text width in mm
         text.setPos(lab.at[0] - (w if right else 0), lab.at[1] - 2.2)  # above the connection point
         items = [text]  # parts of the label
         if lab.kind == "global_label":  # flag outline around the text (port shape)
@@ -603,6 +602,12 @@ class SchematicView(EditorView):  # the schematic canvas
         self.tool_press(QPointF(x0, y0))  # press
         self.tool_move(QPointF(x1, y1))  # move (no event: treated as button held)
         self.tool_release(QPointF(x1, y1))  # release
+
+
+def _mm_font(size_mm: float) -> QFont:  # font whose size is given in scene units (the sheet is drawn in mm)
+    font = QFont("Arial")  # readable sans font
+    font.setPixelSize(max(1, round(size_mm)))  # Qt needs whole pixels; 1 px = 1 mm here
+    return font  # ready
 
 
 def _increment(text: str) -> str:  # NET1 -> NET2, D0 -> D1 (familiar auto-increment of label names)

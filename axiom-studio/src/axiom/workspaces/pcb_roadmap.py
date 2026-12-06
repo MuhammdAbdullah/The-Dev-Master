@@ -49,6 +49,7 @@ ROADMAP: list[RoadmapItem] = [  # ordered by how often people use them
     RoadmapItem("Outputs", "Gerber, drill, pick-and-place, STEP", PARTIAL, "Through kicad-cli when KiCad is installed; Axiom's own STEP without KiCad."),  # outputs
     RoadmapItem("Interface", "Projects, Components, Navigator, Properties, Messages panels", DONE, "Familiar layout; Tab edits the object being placed."),  # panels
     RoadmapItem("Interface", "Familiar keys (P W, P N, Ctrl+W, Space, X, Y, L, *, Shift+R ...)", PARTIAL, "Modal keys work while placing and routing; menu keys come through the shared shortcut list."),  # keys
+    RoadmapItem("Interface", "Example design to learn from", DONE, "File > Open example: RB-1 two-channel LED driver, schematic finished and parts placed on the board, ready to route."),  # example
     RoadmapItem("Interface", "Hosting KiCad's own editors in the window", PLANNED, "Not needed for most work now that Axiom has its own editors; kept as an option for rare tools."),  # kicad hosting
 ]  # end of roadmap
 
