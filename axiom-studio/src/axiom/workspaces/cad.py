@@ -24,6 +24,9 @@ from ..ui.workspace_base import WorkspaceWidget  # skeleton
 from . import cad_roadmap as rm  # what works and what is planned
 
 STATUS_COLOUR = {rm.DONE: "#2E9E44", rm.PARTIAL: "#C98A00", rm.PLANNED: "#8A9099"}  # roadmap colours
+# Feature tree icons: a row's leading word -> icon kind (features from the history use their own kind instead)
+TREE_ICONS = (("Solid bodies", "folder"), ("Material", "appearance"), ("Front plane", "plane"), ("Top plane", "plane"), ("Right plane", "plane"), ("Origin", "constraint"),  # fixed rows
+              ("Parameters", "params"), ("Extrude", "extrude"), ("Cut", "cut"), ("Holes", "hole"), ("Hole", "hole"), ("Sketch", "sketch"), ("Assembly", "component"), ("Mate", "mate"), ("PCB", "pcb"), ("Chassis", "component"))  # more rows
 STANDARD_VIEWS = {"Front": (0.0, 0.0), "Back": (180.0, 0.0), "Top": (0.0, 89.0), "Bottom": (0.0, -89.0), "Right": (-90.0, 0.0), "Left": (90.0, 0.0), "Isometric": (-45.0, 35.26), "Trimetric": (-30.0, 22.0)}  # yaw, pitch per view
 
 # Ribbon: tab -> list of (label, icon kind, method name or None when planned, roadmap note)
@@ -187,6 +190,7 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         self.tree = QTreeWidget()  # feature tree (replaces the base tree)
         self.tree.setHeaderHidden(True)  # no header, like the familiar tool
         self.tree.setIndentation(16)  # room for arrows
+        self.tree.setIconSize(QSize(18, 18))  # small feature icons
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)  # right-click on features
         self.tree.customContextMenuRequested.connect(self._tree_menu)  # suppress, delete
         self.tree.itemDoubleClicked.connect(lambda item, _c: self.edit_feature(item.data(0, Qt.UserRole)) if item.data(0, Qt.UserRole) is not None else None)  # double-click edits a feature
@@ -974,7 +978,31 @@ class Workspace(AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
         if self.ctx.project.model.files.get("kicad_pcb"):  # a board exists
             pcb = QTreeWidgetItem(self.tree, ["PCB (from Circuit and PCB)"])  # assembly member
             QTreeWidgetItem(pcb, ["Mates (planned)"])  # honest placeholder
+        self._decorate_tree()  # icons like the familiar feature manager
         root.setExpanded(True)  # show the part's rows
+
+    def _decorate_tree(self) -> None:  # an icon on every tree row: grey when suppressed or rolled back
+        def walk(item) -> None:  # each row and its children
+            index = item.data(0, Qt.UserRole)  # feature number (history rows only)
+            text = item.text(0)  # row text
+            kind = None  # icon kind
+            grey = False  # suppressed or not built
+            feats = getattr(self, "features", [])  # history
+            if isinstance(index, int) and 0 <= index < len(feats):  # a history feature
+                f = feats[index]  # it
+                kind = "cut" if f.kind == "extrude" and f.p.get("mode") == "cut" else "revolve" if f.kind == "revolve" else f.kind  # tool icon
+                kind = {"linear_pattern": "pattern", "circular_pattern": "cpattern"}.get(kind, kind)  # icon names
+                grey = f.suppressed or text.endswith("[rolled back]")  # not part of the result
+            else:  # fixed rows and user-made rows
+                kind = next((k for lead, k in TREE_ICONS if text.startswith(lead)), None)  # by leading word
+                if item.data(0, ROLE_COMPONENT):  # assembly component
+                    kind = "component"  # box
+            if kind:  # known row
+                item.setIcon(0, make_icon(kind, "#9AA0A8" if grey else "#2F6FDE", 20))  # small icon
+            for i in range(item.childCount()):  # children
+                walk(item.child(i))  # recurse
+        for i in range(self.tree.topLevelItemCount()):  # top rows
+            walk(self.tree.topLevelItem(i))  # decorate
 
     def rebuild(self) -> None:  # rebuild the chassis from the parameters
         self.params = self._read_inputs()  # current values
