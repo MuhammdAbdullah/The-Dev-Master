@@ -20,13 +20,13 @@ SURFACE_SPECS: dict[str, tuple[str, str, list[Field]]] = {  # kind -> (title, mo
     "surf_loft": ("Lofted surface", "", [Field("sketch", "First profile (sketch)", "choice", "", ("@sketch",)), Field("sketch_b", "Second profile (sketch)", "choice", "", ("@sketch",)), Field("height", "Height between them", "mm", 20.0, low=0.01), Z0, Field("style", "Surface", "choice", "smooth", ("smooth", "ruled"))]),  # through profiles
     "surf_ruled": ("Ruled surface", "", [Field("sketch", "First edge or outline (sketch)", "choice", "", ("@sketch",)), Field("sketch_b", "Second edge or outline (sketch)", "choice", "", ("@sketch",)), Field("height", "Height between them", "mm", 20.0, low=0.01), Z0]),  # straight between
     "surf_planar": ("Planar surface", "", [SKETCH, Z0]),  # flat faces
-    "surf_boundary": ("Boundary surface", "", [Field("sketch", "Closed outline (sketch)", "choice", "", ("@sketch",)), Z0, Field("style", "Fit", "choice", "fill", ("fill", "coons"))]),  # patch inside an outline
+    "surf_boundary": ("Boundary surface", "", [Field("sketch", "Closed outline (sketch)", "choice", "", ("@sketch",)), Z0, Field("style", "Fit", "choice", "fill", ("fill", "coons")), Field("continuity", "Continuity at the edges", "choice", "G0", ("G0", "G1")), Field("neighbour", "Match tangent to (for G1)", "choice", "(none)", ("@bodyopt",))]),  # patch inside an outline
     "surf_offset": ("Offset surface", "", [SOURCE, Field("distance", "Distance (along the surface normal)", "mm", 2.0, low=-1000.0)]),  # parallel copy
     "surf_knit": ("Knit", "", [Field("sources", "Surfaces (names separated by commas, or (all))", "text", "(all)"), Field("tolerance", "Sewing tolerance", "mm", 0.01, low=0.0001), Field("solid", "Make a solid when closed", "choice", "no", ("no", "yes"))]),  # sew
-    "surf_trim": ("Trim surface", "", [SOURCE, Field("by", "Trim with", "choice", "z plane", ("x plane", "y plane", "z plane", "surface")), Field("at", "Plane position", "mm", 0.0), Field("tool", "Trimming surface (when trimming with a surface)", "choice", "", ("@surface",)), Field("keep", "Keep", "choice", "above", ("above", "below", "largest", "smallest"))]),  # cut
+    "surf_trim": ("Trim surface", "", [SOURCE, Field("by", "Trim with", "choice", "z plane", ("x plane", "y plane", "z plane", "surface"), pick="sface"), Field("at", "Plane position", "mm", 0.0), Field("tool", "Trimming surface (when trimming with a surface)", "choice", "", ("@surface",)), Field("keep", "Keep", "choice", "above", ("above", "below", "largest", "smallest"))]),  # cut (Trim with: "picked" uses the faces clicked in the 3D view as the trimming tool)
     "surf_extend": ("Extend surface", "", [SOURCE, Field("length", "Length", "mm", 5.0, low=0.01), Field("side", "Side", "choice", "all", ("all", "u0", "u1", "v0", "v1"))]),  # longer
-    "surf_fill": ("Fill surface", "", [SOURCE, Field("style", "Patch", "choice", "auto", ("auto", "planar")), Field("tolerance", "Sewing tolerance", "mm", 0.01, low=0.0001)]),  # close holes
-    "surf_delete": ("Delete face", "", [BODY, Field("faces", "Faces (numbers like 1,3 or top, bottom, largest, smallest)", "text", "top"), Field("fill", "Fill the hole", "choice", "yes", ("yes", "no"))]),  # remove faces
+    "surf_fill": ("Fill surface", "", [SOURCE, Field("style", "Patch", "choice", "auto", ("auto", "planar")), Field("continuity", "Continuity at the hole edge", "choice", "G0", ("G0", "G1")), Field("tolerance", "Sewing tolerance", "mm", 0.01, low=0.0001)]),  # close holes
+    "surf_delete": ("Delete face", "", [BODY, Field("faces_from", "Faces from", "choice", "list", ("list",), pick="sface"), Field("faces", "Faces in the list (numbers like 1,3 or top, bottom, largest, smallest)", "text", "top"), Field("fill", "Fill the hole", "choice", "yes", ("yes", "no")), Field("continuity", "Continuity of the fill", "choice", "G0", ("G0", "G1"))]),  # remove faces
     "surf_thicken": ("Thicken", "", [BODY, Field("thickness", "Thickness", "mm", 2.0, low=0.01), Field("side", "Direction", "choice", "outward", ("outward", "inward", "symmetric"))]),  # to solid
 }
 fui.SPECS.update(SURFACE_SPECS)  # the shared feature dialog knows them
@@ -48,10 +48,11 @@ class SurfacesMixin:  # methods added to the CAD workspace
         self.analysis_scale = 0.0  # curvature at the ends of the colour scale, 1/mm (last drawing)
         self._hint_default = "Drag to orbit · wheel to zoom · F to fit"  # the viewport help line
         self._legend_shown = False  # the viewport help line currently holds an analysis legend
+        self._surface_names: dict[str, str] = {}  # view key ("surface 1") -> name of that surface body, so a clicked face knows its body
 
     def surface_choices(self, upto: int | None = None) -> dict:  # named choice lists for the feature dialog: surface bodies that exist before feature number 'upto'
         names = srf.body_names(self.features, upto)  # bodies
-        return {"@surface": names, "@body": names + [srf.SOLID]}  # lists
+        return {"@surface": names, "@body": names + [srf.SOLID], "@bodyopt": ["(none)"] + names + [srf.SOLID]}  # lists
 
     # ---- ribbon tools ----------------------------------------------------------------------
     def _start_surface(self, tool: str) -> bool:  # ask for the numbers, then add the feature
@@ -140,6 +141,8 @@ class SurfacesMixin:  # methods added to the CAD workspace
         if not surfaces and self.analysis_mode == "off":  # an ordinary solid part
             return False  # plain
         offset = (shift, 0.0, 0.0)  # beside the chassis
+        names = srf.body_names(self._effective())  # body names in drawing order
+        self._surface_names = {f"surface {i}": n for i, n in enumerate(names, start=1)} if len(names) == len(surfaces) else {}  # keys to names (empty when they do not line up: clicked faces are then refused)
         if self.analysis_mode != "off":  # colour by curvature or stripes
             try:  # failures show as a normal drawing
                 fields = san.curvature_field(self.part_shape)  # exact values at the mesh vertices
