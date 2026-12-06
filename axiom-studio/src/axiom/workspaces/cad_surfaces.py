@@ -47,6 +47,10 @@ class SurfacesMixin:  # methods added to the CAD workspace
         self.analysis_mode = "off"  # off, mean, gaussian, max, min or zebra
         self.analysis_scale = 0.0  # curvature at the ends of the colour scale, 1/mm (last drawing)
         self._hint_default = "Drag to orbit · wheel to zoom · F to fit"  # the viewport help line
+        self.comb_on = False  # curvature comb drawn on the edges
+        self.comb_scale = 0.0  # comb scale in mm per (1/mm): 0 = automatic (longest tooth 12 % of the part)
+        self.draft_pull = (0.0, 0.0, 1.0)  # pull direction of the draft analysis
+        self.draft_required = 1.0  # draft angle every wall should reach, degrees
         self._legend_shown = False  # the viewport help line currently holds an analysis legend
         self._surface_names: dict[str, str] = {}  # view key ("surface 1") -> name of that surface body, so a clicked face knows its body
 
@@ -111,6 +115,20 @@ class SurfacesMixin:  # methods added to the CAD workspace
         text, ok = QInputDialog.getItem(self, "Curvature display", "Colour the model by", list(labels), 1, False)  # ask
         return bool(ok) and self.set_analysis(labels[text])  # apply
 
+    def draft_tool(self) -> bool:  # ribbon Mold tools > Draft analysis: walls under the required draft turn red, the side facing the pull (z) green, the other blue
+        return self.set_analysis("off" if self.analysis_mode == "draft" else "draft")  # toggle
+
+    def comb_tool(self) -> bool:  # ribbon Evaluate > Curvature comb: switch the comb on or off
+        return self.set_comb(not self.comb_on)  # toggle
+
+    def set_comb(self, on: bool, scale: float = 0.0) -> bool:  # curvature comb on every edge of the part (teeth point away from the centre of curvature, length = scale x curvature)
+        if on and self.part_shape is None:  # nothing to draw on
+            self.ctx.report("Warning", "Curvature comb: build a part or a surface first.", "cad")  # explain
+            return False  # refused
+        self.comb_on, self.comb_scale = on, scale  # remember
+        self._redraw()  # show it
+        return True  # done
+
     def zebra_tool(self) -> bool:  # ribbon Evaluate > Zebra stripes: switch on or off
         return self.set_analysis("off" if self.analysis_mode == "zebra" else "zebra")  # toggle
 
@@ -125,12 +143,29 @@ class SurfacesMixin:  # methods added to the CAD workspace
         self._redraw()  # show it
         return True  # done
 
+    def _draw_comb(self, offset) -> None:  # curvature comb of all edges as overlay lines (teeth grey-blue, envelope orange)
+        self.view.overlay_lines = []  # start clean
+        if not self.comb_on or self.part_shape is None:  # off
+            return  # nothing
+        try:  # failures just mean no comb
+            scale = self.comb_scale or san.comb_scale_for(self.part_shape)  # automatic scale
+            for c in san.curvature_comb(self.part_shape, scale):  # each edge
+                self.view.overlay_lines.append(([tuple(p[i] + offset[i] for i in range(3)) for p in c["envelope"]], "#F5A524"))  # envelope through the tooth tips
+                for p, tip in c["teeth"]:  # teeth
+                    if p != tip:  # curved here
+                        self.view.overlay_lines.append(([tuple(p[i] + offset[i] for i in range(3)), tuple(tip[i] + offset[i] for i in range(3))], "#7FA6D6"))  # tooth
+            self.comb_scale_used = scale  # for tests and the status line
+        except ftr.FeatureError as exc:  # explain
+            self.ctx.report("Warning", f"Curvature comb: {exc}", "cad")  # explain
+
     def _analysis_hint(self, mode: str, scale: float) -> str:  # legend text for the viewport
+        if mode == "draft":  # walls against the pull direction
+            return f"Draft analysis, pull along z: red = wall within {self.draft_required:g} degrees of the pull (needs draft), green faces the pull, blue faces away. Not aware of the parting line."  # legend
         if mode == "zebra":  # stripes
             return "Zebra stripes: smooth joins give continuous stripes; a kink shows as a break. Direction test, not a lit reflection."  # legend
         name = {"mean": "Mean", "gaussian": "Gaussian", "max": "Largest principal", "min": "Smallest principal"}[mode]  # name
         unit = "1/mm²" if mode == "gaussian" else "1/mm"  # unit
-        return f"{name} curvature: blue {-scale:.3g} to red {scale:.3g} {unit} (green = flat); convex positive. Grey = undefined."  # legend
+        return f"{name} curvature: blue {-scale:.3g} to red {scale:.3g} {unit} (green = flat); convex positive. Magenta = true singularity (no finite limit), grey = no value."  # legend
 
     def _draw_surface_part(self, shift: float) -> bool:  # draw the feature part when it has surface bodies or an analysis is on; False = the caller draws the plain solid
         if self._legend_shown and (self.part_shape is None or self.analysis_mode == "off"):  # the legend no longer applies
@@ -138,7 +173,7 @@ class SurfacesMixin:  # methods added to the CAD workspace
         if self.part_shape is None:  # nothing
             return False  # plain
         solids, surfaces = srf.split_bodies(self.part_shape)  # bodies
-        if not surfaces and self.analysis_mode == "off":  # an ordinary solid part
+        if not surfaces and self.analysis_mode == "off" and not self.comb_on:  # an ordinary solid part
             return False  # plain
         offset = (shift, 0.0, 0.0)  # beside the chassis
         names = srf.body_names(self._effective())  # body names in drawing order
@@ -146,7 +181,7 @@ class SurfacesMixin:  # methods added to the CAD workspace
         if self.analysis_mode != "off":  # colour by curvature or stripes
             try:  # failures show as a normal drawing
                 fields = san.curvature_field(self.part_shape)  # exact values at the mesh vertices
-                tris, cols, scale = san.colour_triangles(fields, self.analysis_mode)  # colours
+                tris, cols, scale = san.colour_triangles(fields, self.analysis_mode, direction=self.draft_pull if self.analysis_mode == "draft" else (0.0, 0.0, 1.0), required_draft=self.draft_required)  # colours
             except ftr.FeatureError as exc:  # nothing to analyse
                 self.ctx.report("Warning", f"Curvature: {exc}", "cad")  # explain
                 self.analysis_mode = "off"  # give up
@@ -154,6 +189,8 @@ class SurfacesMixin:  # methods added to the CAD workspace
                 self.analysis_scale = scale  # remember
                 self.view.add_body(tris, "#9AA4B1", offset, key="analysis", tri_colours=cols)  # unlit colours
                 self.view.hint, self._legend_shown = self._analysis_hint(self.analysis_mode, scale), True  # legend
+                self.view.legend = san.legend(self.analysis_mode, scale, self.draft_required)  # colour swatches
+                self._draw_comb(offset)  # comb on top
                 return True  # done
         self.view.hint, self._legend_shown = self._hint_default, False  # normal help
         if solids:  # the solid part, pickable as before
@@ -161,6 +198,7 @@ class SurfacesMixin:  # methods added to the CAD workspace
             self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), offset, key="part", pick=pm)  # grey body
         else:  # no solid: drop stale picks
             self._forget_body("part")  # forget
+        self._draw_comb(offset)  # comb over the plain drawing
         for i, body in enumerate(surfaces, start=1):  # each surface body: translucent, edges come from the view's edge lines (open boundaries too)
             key = f"surface {i}"  # name for hide and pick
             pm = self._tessellate_pick(key, body)  # mesh with pick maps

@@ -86,3 +86,23 @@ def test_dialog_offers_picked_only_when_faces_are_selected(page):
     assert [dlg.widgets["faces_from"].itemText(i) for i in range(dlg.widgets["faces_from"].count())] == ["list"]
     dlg = fui.FeatureDialog("surf_delete", [], [], None, extra=page.surface_choices(), picks={"sface": 1})
     assert dlg.widgets["faces_from"].currentText() == "picked"
+
+
+def test_curvature_comb_legend_and_draft_in_the_viewport(page):
+    assert page.add_feature("extrude", {"sketch": "Sketch 2", "depth": 10.0, "z0": 0.0})  # solid cylinder r = 5, h = 10
+    assert page.view.overlay_lines == [] and page.view.legend == []
+    assert page.set_comb(True)
+    lengths = [math.dist(*pts) for pts, colour in page.view.overlay_lines if len(pts) == 2]  # the teeth
+    assert lengths and max(lengths) == pytest.approx(0.12 * 10.0, rel=2e-2)  # automatic scale: longest tooth is 12 % of the 10 mm part (circle k = 1/5); the box of a meshed part is a little loose
+    assert page.view.body_keys == ["part"]  # the solid is still drawn and pickable
+    assert page.set_comb(False) and page.view.overlay_lines == []
+    assert page.set_analysis("gaussian")
+    assert len(page.view.legend) == 7 and page.view.legend[0][0].endswith("most negative") and "Magenta" in page.view.hint
+    assert page.set_analysis("draft")
+    assert [c for _l, c in page.view.legend] == ["#D72828", "#3CBE50", "#2F6FE0"] and "Draft analysis" in page.view.hint
+    assert page.draft_tool() and page.analysis_mode == "off" and page.view.legend == []  # the tool toggles
+
+
+def test_curvature_comb_and_draft_buttons_are_live(page):
+    for name in ("Curvature comb", "Draft analysis"):
+        assert page.tool_buttons[name].isEnabled(), name
