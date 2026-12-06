@@ -1,7 +1,0 @@
-Network Theory
-==============
-
-.. nbgallery::
-    :glob:
-
-    *

@@ -1,7 +1,0 @@
-Instrument Control
-==================
-
-.. nbgallery::
-    :glob:
-
-    *

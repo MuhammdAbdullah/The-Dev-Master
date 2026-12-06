@@ -1,7 +1,0 @@
-NetworkSets
-===========
-
-.. nbgallery::
-    :glob:
-
-    *

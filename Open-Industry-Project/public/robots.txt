@@ -1,6 +1,0 @@
-# Cloudflare's managed robots.txt (content signals, AI-training disallows) is prepended at the edge.
-# This file only adds the sitemap.
-User-agent: *
-Allow: /
-
-Sitemap: https://www.openindustryproject.org/sitemap.xml

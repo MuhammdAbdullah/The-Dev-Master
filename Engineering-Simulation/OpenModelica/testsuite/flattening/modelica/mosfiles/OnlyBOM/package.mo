@@ -1,2 +1,0 @@
-package OnlyBOM
-end OnlyBOM;

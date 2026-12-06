@@ -1,7 +1,0 @@
-Mixed Mode
-==========
-
-.. nbgallery::
-    :glob:
-
-    *

@@ -1,7 +1,0 @@
-Vector Fitting
-==============
-
-.. nbgallery::
-    :glob:
-
-    *

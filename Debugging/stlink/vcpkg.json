@@ -1,6 +1,0 @@
-{
-  "name": "stlink",
-  "dependencies": [
-    "libusb"
-  ]
-}

@@ -1,1 +1,0 @@
-Added the CC2746R20Q1, CC2764R20Q1 and CC2766R20Q1 targets.

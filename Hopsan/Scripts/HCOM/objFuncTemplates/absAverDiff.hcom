@@ -1,3 +1,0 @@
-#Absolute Average Difference
-error = <<<var1>>>-<<<var2>>>
-obj<<<id>>> = aver(abs(error))

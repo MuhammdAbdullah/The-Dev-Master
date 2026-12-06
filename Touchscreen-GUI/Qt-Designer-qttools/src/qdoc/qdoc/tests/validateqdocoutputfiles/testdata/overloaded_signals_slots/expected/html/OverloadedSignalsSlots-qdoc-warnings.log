@@ -1,8 +1,0 @@
-# QDoc Warning Log
-# Project: OverloadedSignalsSlots
-# Root: projectroot config
-# Path-Format: relative
-#
-
-src/testclass.h:20: [OverloadedSignalsSlots] (qdoc) warning: No documentation for signal 'TestClass::documentMe()'
-src/testclass.h:26: [OverloadedSignalsSlots] (qdoc) warning: No documentation for slot 'TestClass::processDocs(const QString &doc)'

@@ -1,3 +1,0 @@
-module CoapClientModule
-prefer :/qt/qml/CoapClientModule/
-Main 1.0 Main.qml

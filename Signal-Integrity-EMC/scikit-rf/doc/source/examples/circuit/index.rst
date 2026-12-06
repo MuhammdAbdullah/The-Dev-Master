@@ -1,7 +1,0 @@
-Circuit
-=======
-
-.. nbgallery::
-    :glob:
-
-    *

@@ -1,1 +1,0 @@
-Debugger: statement stepping takes the return address of the current function from the unwound stack instead of the return address register. Step into steps through the whole source line, also when the line branches back. A step that cannot find where to stop shows the error. The DAP server sends one `stopped` event for a step, for `configurationDone` and for a restart.

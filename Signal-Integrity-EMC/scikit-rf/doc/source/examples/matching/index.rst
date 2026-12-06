@@ -1,7 +1,0 @@
-Matching
-========
-
-.. nbgallery::
-    :glob:
-
-    *

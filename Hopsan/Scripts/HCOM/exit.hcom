@@ -1,3 +1,0 @@
-# This script waits three seconds then exit the program
-sleep 3
-exit

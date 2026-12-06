@@ -1,7 +1,0 @@
-Q-factor
-========
-
-.. nbgallery::
-    :glob:
-
-    *

@@ -1,8 +1,0 @@
-########################################################################################################################
-#  OpenStudio(R), Copyright (c) Alliance for Energy Innovation, LLC.
-#  See also https://openstudio.net/license
-########################################################################################################################
-
-require "#{File.dirname(__FILE__)}/openstudio"
-
-${RUBY_TEST_REQUIRES}

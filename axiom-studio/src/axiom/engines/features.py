@@ -125,14 +125,20 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
         if e.kind == "circle":  # circle
             edge = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1)), e.c)).Edge()  # circle edge
             faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # disc
-    from .sketch import _closed_line_loops, polygon_area  # reuse the loop finder
+    from .sketch import polygon_area  # signed area
+    from .sketch_geom import edge_loops, loop_polygon  # chains of edges
     polys = []  # polygons from rectangles and line loops
     for e in sketch.entities:  # rectangles
         if e.kind == "rect":  # rectangle
             x0, x1 = sorted((e.a, e.a + e.c))  # x range
             y0, y1 = sorted((e.b, e.b + e.d))  # y range
             polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # corners
-    polys += _closed_line_loops([e for e in sketch.entities if e.kind == "line"])  # loops of lines
+    loops = [lp for lp in edge_loops(sketch.entities) if any(e.kind != "line" for e, _f in lp)]  # chains with arcs or splines: exact curves
+    polys += [loop_polygon(lp) for lp in edge_loops(sketch.entities) if all(e.kind == "line" for e, _f in lp)]  # pure line loops
+    for lp in loops:  # build a wire from true arcs and splines
+        wire = _loop_wire(lp, z)  # wire
+        if wire is not None:  # usable
+            faces.append(BRepBuilderAPI_MakeFace(wire, True).Face())  # face
     for poly in polys:  # each polygon
         if abs(polygon_area(poly)) < EPS:  # degenerate
             continue  # skip
@@ -142,8 +148,45 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
         mp.Close()  # close it
         faces.append(BRepBuilderAPI_MakeFace(mp.Wire(), True).Face())  # face
     if not faces:  # nothing closed
-        raise FeatureError("The sketch has no closed outline. Draw a rectangle, a circle or lines that end where they started.")  # clear error
+        raise FeatureError("The sketch has no closed outline. Draw a rectangle, a circle or lines, arcs and splines that end where they started.")  # clear error
     return faces  # faces
+
+
+def _loop_wire(loop, z: float):  # exact OpenCASCADE wire for a closed chain of lines, arcs and splines (None when degenerate)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire  # builders
+    from OCP.GC import GC_MakeArcOfCircle  # arc through three points
+    from OCP.GeomAPI import GeomAPI_Interpolate  # fit-point spline
+    from OCP.gp import gp_Pnt  # point
+    try:  # OCP 8 keeps the array class in OCP.collections
+        from OCP.collections import HArray1_gp_Pnt as TColgp_HArray1OfPnt  # point array
+    except ImportError:  # older wheels
+        from OCP.TColgp import TColgp_HArray1OfPnt  # point array
+    from .sketch_geom import arc_point, arc_sweep, loop_nodes  # helpers
+    nodes = loop_nodes(loop)  # join points, chain order
+    mw = BRepBuilderAPI_MakeWire()  # wire
+    for k, (e, fwd) in enumerate(loop):  # each edge
+        p0, p1 = nodes[k], nodes[(k + 1) % len(nodes)]  # its ends in chain order (the joins are shared exactly)
+        a, b = gp_Pnt(p0[0], p0[1], z), gp_Pnt(p1[0], p1[1], z)  # points
+        if a.Distance(b) < EPS and e.kind != "spline":  # zero length
+            continue  # skip
+        if e.kind == "line":  # line
+            edge = BRepBuilderAPI_MakeEdge(a, b).Edge()  # straight edge
+        elif e.kind == "arc":  # arc: through the start, the middle and the end
+            mid = arc_point(e, e.d + arc_sweep(e) / 2)  # middle point
+            edge = BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(a, gp_Pnt(mid[0], mid[1], z), b).Value()).Edge()  # arc edge
+        else:  # spline through the fit points (end points snapped to the joins)
+            pts = [tuple(q) for q in e.pts]  # fit points
+            if not fwd:  # drawn backwards
+                pts = pts[::-1]  # flip
+            pts[0], pts[-1] = p0, p1  # snap
+            arr = TColgp_HArray1OfPnt(1, len(pts))  # array
+            for i, (x, y) in enumerate(pts, start=1):  # fill
+                arr.SetValue(i, gp_Pnt(x, y, z))  # point
+            interp = GeomAPI_Interpolate(arr, False, 1e-6)  # interpolate
+            interp.Perform()  # run
+            edge = BRepBuilderAPI_MakeEdge(interp.Curve()).Edge()  # spline edge
+        mw.Add(edge)  # join
+    return mw.Wire() if mw.IsDone() else None  # wire
 
 
 def _union(shapes: list):  # fuse a list of solids into one

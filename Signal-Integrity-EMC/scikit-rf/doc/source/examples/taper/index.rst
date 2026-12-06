@@ -1,7 +1,0 @@
-Taper
-=====
-
-.. nbgallery::
-    :glob:
-
-    *

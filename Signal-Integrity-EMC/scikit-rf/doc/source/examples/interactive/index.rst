@@ -1,7 +1,0 @@
-Interactive
-===========
-
-.. nbgallery::
-    :glob:
-
-    *

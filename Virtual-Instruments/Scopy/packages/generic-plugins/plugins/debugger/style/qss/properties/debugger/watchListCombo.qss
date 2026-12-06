@@ -1,5 +1,0 @@
-QComboBox[&&property&&=true] {
-	border: none;
-	background-color: transparent;
-	font-size: &font_size&;
-}

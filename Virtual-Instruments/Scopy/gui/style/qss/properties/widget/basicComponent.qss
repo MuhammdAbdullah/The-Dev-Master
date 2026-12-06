@@ -1,5 +1,0 @@
-*[&&property&&=true] {
-background-color: &background_primary&;
-border: &border_width& solid &interactive_subtle_disabled&; 
-border-radius: &radius_1&;
-}

@@ -1,6 +1,0 @@
-[package]
-name = "openmodelica_ext_native_marshal"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]

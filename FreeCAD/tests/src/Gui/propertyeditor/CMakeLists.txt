@@ -1,2 +1,0 @@
-setup_qt_test(PropertyItem)
-setup_qt_test(PropertyEditorFocus)

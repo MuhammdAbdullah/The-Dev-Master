@@ -1,9 +1,0 @@
-MFEM INLINE mesh v1.0
-
-type = hex
-nx = 8
-ny = 4
-nz = 32
-sx = 1.0
-sy = 0.5
-sz = 2.0

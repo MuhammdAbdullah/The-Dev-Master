@@ -1,5 +1,0 @@
-{
-  "doc": "Planet mesh.",
-  "abstract": true,
-  "superclass": "mindustry.graphics.g3d.GenericMesh"
-}
