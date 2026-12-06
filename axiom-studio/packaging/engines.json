@@ -403,9 +403,12 @@
       },
       {
         "name": "URDF checker",
-        "tool": "check_urdf",
-        "args": [],
-        "expect": "check_urdf"
+        "tool": "bash",
+        "args": [
+          "-c",
+          "echo '<robot name=\"t\"><link name=\"a\"/></robot>' | check_urdf -"
+        ],
+        "expect": "Successfully Parsed XML"
       }
     ]
   }
