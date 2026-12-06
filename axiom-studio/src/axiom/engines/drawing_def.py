@@ -43,7 +43,9 @@ class DrawingDef:  # everything needed to rebuild a drawing
     auto_dims: bool = True  # overall sizes and hole positions from the model
     zones: bool = True
     hole_table: dict | None = None  # {"view": "Top"} adds tags and a table
-    hole_callouts: bool = False  # one "4x Ø3.4 THRU" note per group of equal holes instead of single diameters
+    hole_callouts: bool = False  # one "4x Ø3.4 THRU" note per group of equal holes instead of single diameters (plus "CBORE Ø8 x 3 DEEP" or "CSK Ø8 x 90" for counterbores and countersinks, "M3x0.5 THRU" for threads)
+    hole_specs: list = field(default_factory=list)  # threads the solid does not carry: [{"thread": "M3", "centre": [x, y, z]}] or [{"thread": "M3", "diameter": 2.5}]
+    recognise_threads: bool = False  # call a hole tapped when its diameter equals the coarse metric tap drill (M3 2.5, M4 3.3, M5 4.2, M6 5, M8 6.8, M10 8.5, M12 10.2)
     snap_tol: float = 3.0  # mm: how far a reference may move and still re-attach
     bbox: list | None = None  # model extent at the last build (used to re-attach references)
 
@@ -320,7 +322,7 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
     info.setdefault("sheet", "1 of 1")
     probe = Sheet("p", "p", width=w, height=h)
     ax0, ay0, ax1, ay1 = std.draw_frame(probe, d.fmt, info, projection, dvw.LIMITS_VIEWS + " " + LIMITS_DEF, d.revisions, d.zones)
-    holes = refs.find_holes(shape, feat)
+    holes = refs.mark_threads(refs.find_holes(shape, feat), d.hole_specs, d.recognise_threads)
     table_rows: list[dict] = []
     if d.hole_table:
         vname = d.hole_table.get("view", "Top")
@@ -333,7 +335,7 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
         for k, hole in enumerate([x for x in holes if x["axis"] == axis_letter]):
             u, v = refs._project(hole["centre"], xd, yd)
             table_rows.append({"tag": std.zone_letters(26)[k % 24] + (str(k // 24 + 1) if k >= 24 else ""), "x": u - umin, "y": v - vmin, "diameter": hole["diameter"],
-                               "note": "THRU" if hole["through"] else (f"DEEP {hole['depth']:g}" if hole["depth"] else ""), "uv": (u, v), "view": vname, "hole": hole})
+                               "note": ((hole["thread"] + " ") if hole.get("thread") else "") + {"cbore": "CBORE ", "csk": "CSK "}.get(hole.get("style"), "") + ("THRU" if hole["through"] else (f"DEEP {hole['depth']:g}" if hole["depth"] else "")), "uv": (u, v), "view": vname, "hole": hole})
         ay1 -= (len(table_rows) + 1) * 5.0 + 6.0
     pad = 24.0 if d.auto_dims else 14.0
     area_w, area_h = ax1 - ax0 - 16, ay1 - ay0 - 14
@@ -712,7 +714,7 @@ def _auto_dimensions(sheet: Sheet, d: DrawingDef, shape, feat, holes, pieces, la
         rr = hole["diameter"] / 2 * lay["scale"]
         if not d.hole_callouts:
             sheet.layer = "DIM"
-            sym.place_text(sheet, cs[0] + rr + 2.5, cs[1] + 1, f"Ø{_fmt_val(hole['diameter'])}", 3.0, {"slide": (0.0, 1.0), "push": (1.0, 0.0), "attach": (cs[0] + rr, cs[1])})
+            sym.place_text(sheet, cs[0] + rr + 2.5, cs[1] + 1, "\n".join(sym.hole_callout_lines(dict(hole, count=1, through=hole["through"]))), 3.0, {"slide": (0.0, 1.0), "push": (1.0, 0.0), "attach": (cs[0] + rr, cs[1])})
         sym.centre_mark(sheet, cs[0], cs[1], rr)
         i = count.get(vname, 0)
         count[vname] = i + 1
@@ -735,11 +737,11 @@ def _hole_callouts(sheet: Sheet, holes: list, layout: dict, by_name: dict, feat)
         if pc is None or pc["id"] not in layout:
             continue
         lay = layout[pc["id"]]
-        first = next(h for h in holes if h["axis"] == g["axis"] and abs(h["diameter"] - g["diameter"]) < 1e-6)
+        first = next(h for h in holes if h["axis"] == g["axis"] and abs(h["diameter"] - g["diameter"]) < 1e-6 and h.get("style", "plain") == g["style"] and h.get("thread") == g["thread"])
         cs = lay["to3"](first["centre"])
         rr = g["diameter"] / 2 * lay["scale"]
         x0, y0, x1, y1 = lay["bbox"]
-        text = sym.hole_callout_text(g["count"], g["diameter"], g["through"], g["depth"])
+        text = "\n".join(sym.hole_callout_lines(g))
         tx, ty = x1 + 6, cs[1] + 10
         sheet.layer = "DIM"
         a = math.atan2(ty - cs[1], tx - cs[0])

@@ -352,8 +352,8 @@ def test_aux_view_of_a_cube_along_a_face_diagonal_and_inclined_face():
 def test_isometric_shaded_area_and_hidden_lines():
     cube = ft.build([ft.Feature("extrude", "C", {"sketch": rect(0, 0, 10, 10), "depth": 10})])
     v = sec.iso_view(cube, "shaded")
-    area = sum(abs(sum(p[i][0] * p[(i + 1) % 3][1] - p[(i + 1) % 3][0] * p[i][1] for i in range(3))) / 2 for p, _g in v.fills)
-    assert area == pytest.approx(math.sqrt(3) * 100, rel=1e-6)  # three faces, each 100 cos(54.74 deg) = 100 / sqrt(3)
+    area = sum(abs(sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p)))) / 2 for p, _g in v.fills)
+    assert area == pytest.approx(math.sqrt(3) * 100, rel=0.01)  # depth buffer rectangles (500 samples across): three faces, each 100 cos(54.74 deg) = 100 / sqrt(3)
     assert all(0 <= g <= 1 for _p, g in v.fills)
     e = v.extent()
     assert (e[2] - e[0]) == pytest.approx(10 * math.sqrt(2), abs=1e-6)  # hexagon width = a sqrt(2)

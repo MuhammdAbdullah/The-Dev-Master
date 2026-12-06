@@ -9,7 +9,7 @@ from .drawing_hlr import lines_for  # hidden-line projection
 from .features import FeatureError, _faces, bbox  # solid helpers
 
 LIMITS_SECTIONS = ("Offset, aligned and half sections are assembled from ordinary sections of the same solid, one strip of the view each; the bends of an offset cutting plane are not drawn in the section (ISO 128-40). "  # part 1
-                   "Aligned sections rotate the solid about a vertical axis through the pivot. Broken-out and break views need axis-aligned views. Shaded views sort triangles back to front (painter's method): fine for convex shapes, can show wrong overlaps on interlocking concave ones.")  # part 2
+                   "Aligned sections rotate the solid about an x, y or z axis through the pivot. Broken-out and break views need axis-aligned views. Shaded views use a depth buffer of 500 samples along the longer side, so concave and interlocking parts hide correctly, but the edges of the shaded areas are stepped by one sample (the outline is drawn exactly on top); gray is quantised to 40 levels.")  # part 2
 
 ISO_NORMAL = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))  # toward the viewer for the isometric view
 ISO_XDIR = (1 / math.sqrt(2), 1 / math.sqrt(2), 0.0)  # screen right
@@ -268,7 +268,11 @@ def face_normal_near(shape, point: tuple, tol: float = 1e-3) -> tuple | None:  #
 
 
 # ---- shaded view -------------------------------------------------------------------------------------------
-def shaded_fills(shape, normal, xdir, deflection: float | None = None) -> list[tuple[list, float]]:  # front-facing triangles of the solid as (polygon, gray) sorted back to front
+SHADE_PIXELS = 500  # depth buffer resolution along the longer side of the view
+SHADE_LEVELS = 40  # gray levels kept (neighbouring pixels of one level are merged into rectangles)
+
+
+def _front_triangles(shape, normal, xdir, deflection: float | None):  # front-facing triangles of the solid as screen coordinates, depth toward the viewer and gray
     from OCP.BRep import BRep_Tool
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.TopAbs import TopAbs_REVERSED
@@ -279,7 +283,7 @@ def shaded_fills(shape, normal, xdir, deflection: float | None = None) -> list[t
     n = _unit(normal)
     ydir = _cross(n, xdir)
     light = _unit(LIGHT)
-    tris = []
+    out = []
     for f in _faces(shape):
         loc = TopLoc_Location()
         tri = BRep_Tool.Triangulation_s(f, loc)
@@ -303,12 +307,75 @@ def shaded_fills(shape, normal, xdir, deflection: float | None = None) -> list[t
             nv = tuple(v / ln for v in nv)
             if sum(nv[k] * n[k] for k in range(3)) <= 1e-9:  # faces away from the viewer
                 continue
-            depth = sum(sum(p[k] * n[k] for k in range(3)) for p in (pa, pb, pc)) / 3  # toward the viewer
-            gray = 0.35 + 0.6 * max(0.0, sum(nv[k] * light[k] for k in range(3)))
-            poly = [(sum(p[k] * xdir[k] for k in range(3)), sum(p[k] * ydir[k] for k in range(3))) for p in (pa, pb, pc)]
-            tris.append((depth, poly, min(1.0, gray)))
-    tris.sort(key=lambda t: t[0])  # far first
-    return [(poly, g) for _d, poly, g in tris]
+            gray = min(1.0, 0.35 + 0.6 * max(0.0, sum(nv[k] * light[k] for k in range(3))))
+            uv = [(sum(p[k] * xdir[k] for k in range(3)), sum(p[k] * ydir[k] for k in range(3))) for p in (pa, pb, pc)]
+            dep = [sum(p[k] * n[k] for k in range(3)) for p in (pa, pb, pc)]
+            out.append((uv, dep, gray))
+    return out
+
+
+def shaded_fills(shape, normal, xdir, deflection: float | None = None, pixels: int = SHADE_PIXELS) -> list[tuple[list, float]]:  # shaded polygons of the visible surface as (polygon, gray). A depth buffer (z-buffer) of `pixels` samples along the longer side decides, per pixel centre, which triangle is nearest to the viewer; equal-gray runs are merged into rectangles, so the polygons never overlap and the order of drawing does not matter
+    import numpy as np
+    tris = _front_triangles(shape, normal, xdir, deflection)
+    if not tris:
+        return []
+    allu = [p[0] for uv, _d, _g in tris for p in uv]
+    allv = [p[1] for uv, _d, _g in tris for p in uv]
+    u0, v0 = min(allu), min(allv)
+    ps = max(max(allu) - u0, max(allv) - v0, 1e-9) / pixels  # pixel size in model mm
+    w, h = int((max(allu) - u0) / ps) + 1, int((max(allv) - v0) / ps) + 1
+    zbuf = np.full((h, w), -np.inf)
+    level = np.full((h, w), -1, dtype=np.int32)
+    for uv, dep, gray in tris:
+        xs = [(p[0] - u0) / ps - 0.5 for p in uv]  # pixel-centre coordinates of the corners
+        ys = [(p[1] - v0) / ps - 0.5 for p in uv]
+        ix0, ix1 = max(0, int(math.floor(min(xs)))), min(w - 1, int(math.ceil(max(xs))))
+        iy0, iy1 = max(0, int(math.floor(min(ys)))), min(h - 1, int(math.ceil(max(ys))))
+        if ix1 < ix0 or iy1 < iy0:
+            continue
+        den = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2])
+        if abs(den) < 1e-12:
+            continue
+        gx, gy = np.meshgrid(np.arange(ix0, ix1 + 1, dtype=float), np.arange(iy0, iy1 + 1, dtype=float))
+        l1 = ((ys[1] - ys[2]) * (gx - xs[2]) + (xs[2] - xs[1]) * (gy - ys[2])) / den
+        l2 = ((ys[2] - ys[0]) * (gx - xs[2]) + (xs[0] - xs[2]) * (gy - ys[2])) / den
+        l3 = 1.0 - l1 - l2
+        eps = -1e-9
+        inside = (l1 >= eps) & (l2 >= eps) & (l3 >= eps)
+        if not inside.any():
+            continue
+        z = l1 * dep[0] + l2 * dep[1] + l3 * dep[2]
+        sub = zbuf[iy0:iy1 + 1, ix0:ix1 + 1]
+        win = inside & (z > sub + 1e-9)  # nearer to the viewer wins (depth grows toward the viewer)
+        sub[win] = z[win]
+        level[iy0:iy1 + 1, ix0:ix1 + 1][win] = int(round(gray * SHADE_LEVELS))
+    # runs of equal level per row, then rows with the same run merged into taller rectangles
+    rects, open_runs = [], {}
+    for j in range(h + 1):
+        row = level[j] if j < h else np.full(w, -1, dtype=np.int32)
+        runs = set()
+        i = 0
+        while i < w:
+            q = int(row[i])
+            if q < 0:
+                i += 1
+                continue
+            k = i
+            while k + 1 < w and row[k + 1] == q:
+                k += 1
+            runs.add((i, k + 1, q))
+            i = k + 1
+        for key in list(open_runs):
+            if key not in runs:  # this rectangle ends at row j
+                j0 = open_runs.pop(key)
+                rects.append((key[0], j0, key[1], j, key[2]))
+        for key in runs:
+            open_runs.setdefault(key, j)
+    out = []
+    for xa, ya, xb, yb, q in rects:
+        a, b, c, d = u0 + xa * ps, v0 + ya * ps, u0 + xb * ps, v0 + yb * ps
+        out.append(([(a, b), (c, b), (c, d), (a, d)], q / SHADE_LEVELS))
+    return out
 
 
 def iso_view(shape, style: str = "hidden", name: str = "Isometric") -> dvw.ViewData:  # isometric view: 'hidden' (visible lines plus dashed hidden lines), 'visible' (hidden lines removed) or 'shaded' (filled faces with visible edges)

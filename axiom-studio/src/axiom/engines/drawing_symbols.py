@@ -386,6 +386,19 @@ def hole_callout_text(count: int, diameter: float, through: bool = True, depth: 
     return f"{prefix}Ø{diameter:g}{tail}"
 
 
+def hole_callout_lines(g: dict) -> list[str]:  # callout lines of a hole group (dict as made by drawing_refs.hole_groups): "4x Ø3.4 THRU" or "M3x0.5 THRU", then "CBORE Ø8 x 3 DEEP" or "CSK Ø8 x 90"
+    count = g.get("count", 1)
+    prefix = f"{count}x " if count > 1 else ""
+    tail = " THRU" if g.get("through") or g.get("depth") is None else f" DEEP {g['depth']:g}"
+    first = f"{prefix}{g['thread']}{tail}" if g.get("thread") else f"{prefix}Ø{g['diameter']:g}{tail}"
+    style = g.get("style", "plain")
+    if style == "cbore":
+        return [first, f"CBORE Ø{g['cbore_d']:g} x {g['cbore_depth']:g} DEEP"]
+    if style == "csk":
+        return [first, f"CSK Ø{g['csk_d']:g} x {round(g['csk_angle']):g}"]
+    return [first]
+
+
 def hole_table(sheet: Sheet, x: float, y: float, rows: list[dict], row_h: float = 5.0) -> float:  # table with its upper-left corner at (x, y): tag, x, y, diameter, kind; returns its height
     cols = [10.0, 18.0, 18.0, 18.0, 26.0]
     n = len(rows) + 1

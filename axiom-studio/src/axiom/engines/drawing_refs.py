@@ -167,22 +167,13 @@ def ref_point(ref: dict) -> tuple:  # a representative 3D point of a reference
 
 
 # ---- holes ---------------------------------------------------------------------------------------
-def find_holes(shape, feat: Features | None = None) -> list[dict]:  # holes: full circles with an axis along x, y or z, merged along the axis; each has diameter, axis letter, centre, through flag and depth
-    feat = feat or Features(shape)
-    box = feat.bbox
-    groups: dict[tuple, list] = {}
-    for c in feat.circles:
-        if not c["full"]:
-            continue
-        ax = next((k for k, v in AX.items() if abs(abs(_dot(c["axis"], v)) - 1) < 1e-6), None)
-        if ax is None:
-            continue
-        i = "xyz".index(ax)
-        other = tuple(round(c["c"][j], 3) for j in range(3) if j != i)  # position across the axis
-        groups.setdefault((ax, other, round(c["r"], 3)), []).append(c["c"][i])
+def _plain_groups(circles: list, ax: str, other: tuple, box: tuple) -> list[dict]:  # holes of one radius on one axis line, merged along the axis
+    i = "xyz".index(ax)
+    by_r: dict[float, list] = {}
+    for z, r in circles:
+        by_r.setdefault(round(r, 3), []).append(z)
     holes = []
-    for (ax, other, r), zs in groups.items():
-        i = "xyz".index(ax)
+    for r, zs in by_r.items():
         lo, hi = min(zs), max(zs)
         through = len(zs) >= 2 and abs(lo - box[i]) < 1e-3 and abs(hi - box[3 + i]) < 1e-3
         centre = [0.0, 0.0, 0.0]
@@ -192,15 +183,113 @@ def find_holes(shape, feat: Features | None = None) -> list[dict]:  # holes: ful
                 centre[j] = other[k]
                 k += 1
         centre[i] = (lo + hi) / 2
-        holes.append({"axis": ax, "centre": tuple(centre), "diameter": 2 * r, "through": through, "depth": (hi - lo) if len(zs) >= 2 else None, "ends": (lo, hi)})
+        holes.append({"axis": ax, "centre": tuple(centre), "diameter": 2 * r, "through": through, "depth": (hi - lo) if len(zs) >= 2 else None, "ends": (lo, hi), "style": "plain"})
+    return holes
+
+
+def _stepped(circles: list, ax: str, other: tuple, box: tuple) -> dict | None:  # a counterbored or countersunk hole: two radii on one axis line, the wide one starting at an outer face. None when the circles do not form one
+    i = "xyz".index(ax)
+    radii = sorted({round(r, 3) for _z, r in circles})
+    if len(radii) != 2:
+        return None
+    rs, rb = radii
+    big = sorted(z for z, r in circles if round(r, 3) == rb)
+    small = sorted(z for z, r in circles if round(r, 3) == rs)
+    lo_b, hi_b = box[i], box[3 + i]
+    entry = next((z for z in big if abs(z - lo_b) < 1e-3 or abs(z - hi_b) < 1e-3), None)
+    if entry is None or len(small) < 1:
+        return None
+    sign = -1.0 if abs(entry - hi_b) < 1e-3 else 1.0  # direction from the entry into the part along the axis
+    depth_of = lambda z: (z - entry) * sign  # distance from the entry face
+    if len(big) == 2:  # counterbore: big circles at the entry and at the floor
+        floor = next(z for z in big if z != entry) if big[0] != big[1] else None
+        if floor is None:
+            return None
+        cb_depth = depth_of(floor)
+        pilot = [depth_of(z) for z in small if depth_of(z) > cb_depth - 1e-3]  # circles of the pilot hole, from the floor on
+        style, extra = "cbore", {"cbore_d": 2 * rb, "cbore_depth": cb_depth}
+        if len(pilot) < 2:
+            return None
+        far = max(pilot)
+    elif len(big) == 1:  # countersink: the cone runs from the entry circle to the pilot's first circle
+        near = min(depth_of(z) for z in small)
+        if near <= 1e-6 or len(small) < 2:
+            return None
+        far = max(depth_of(z) for z in small)
+        style, extra = "csk", {"csk_d": 2 * rb, "csk_angle": math.degrees(2 * math.atan2(rb - rs, near)), "csk_depth": near}
+    else:
+        return None
+    exit_z = entry + sign * far
+    through = abs(exit_z - (lo_b if sign < 0 else hi_b)) < 1e-3
+    centre = [0.0, 0.0, 0.0]
+    k = 0
+    for j in range(3):
+        if j != i:
+            centre[j] = other[k]
+            k += 1
+    centre[i] = (entry + exit_z) / 2
+    return dict({"axis": ax, "centre": tuple(centre), "diameter": 2 * rs, "through": through, "depth": far, "ends": (min(entry, exit_z), max(entry, exit_z)), "style": style, "entry": entry, "dir": sign}, **extra)
+
+
+def find_holes(shape, feat: Features | None = None) -> list[dict]:  # holes: full circles with an axis along x, y or z, merged along the axis; each has diameter, axis letter, centre, through flag, depth and style ('plain', 'cbore' with cbore_d and cbore_depth, or 'csk' with csk_d and csk_angle). A counterbore or countersink is one hole with its pilot diameter, not two
+    feat = feat or Features(shape)
+    box = feat.bbox
+    lines: dict[tuple, list] = {}
+    for c in feat.circles:
+        if not c["full"]:
+            continue
+        ax = next((k for k, v in AX.items() if abs(abs(_dot(c["axis"], v)) - 1) < 1e-6), None)
+        if ax is None:
+            continue
+        i = "xyz".index(ax)
+        other = tuple(round(c["c"][j], 3) for j in range(3) if j != i)  # position across the axis
+        lines.setdefault((ax, other), []).append((c["c"][i], c["r"]))
+    holes = []
+    for (ax, other), circles in lines.items():
+        step = _stepped(circles, ax, other, box)
+        holes.extend([step] if step else _plain_groups(circles, ax, other, box))
     holes.sort(key=lambda h: (h["axis"], h["diameter"], h["centre"]))
     return holes
 
 
-def hole_groups(holes: list[dict]) -> list[dict]:  # group equal holes: count, diameter, through / depth
+# ISO 261 coarse metric threads: name -> (pitch, tap drill diameter), mm
+TAP_DRILLS = {"M2": (0.4, 1.6), "M2.5": (0.45, 2.05), "M3": (0.5, 2.5), "M4": (0.7, 3.3), "M5": (0.8, 4.2), "M6": (1.0, 5.0), "M8": (1.25, 6.8), "M10": (1.5, 8.5), "M12": (1.75, 10.2), "M14": (2.0, 12.0), "M16": (2.0, 14.0), "M20": (2.5, 17.5)}
+
+
+def thread_name(designation: str) -> str:  # "M3" -> "M3x0.5"; names that already carry a pitch are kept
+    if "x" in designation.lower():
+        return designation
+    pitch = TAP_DRILLS.get(designation, (None,))[0]
+    return f"{designation}x{pitch:g}" if pitch else designation
+
+
+def mark_threads(holes: list[dict], specs: list[dict] | None = None, recognise: bool = False, tol: float = 0.015) -> list[dict]:  # add a "thread" name to holes: from explicit specs (each {"thread": "M3", plus "centre": [x, y, z] and/or "diameter": d to say which holes}) and, when `recognise` is on, from a diameter equal to the coarse metric tap drill. A thread is not part of the solid, so a plain hole of exactly a tap-drill size is called out as tapped only when asked to
+    for h in holes:
+        h.pop("thread", None)
+        for sp in specs or []:
+            hit = True
+            if sp.get("centre") is not None:  # the two coordinates across the hole axis decide
+                hit &= math.dist([c for k, c in enumerate(sp["centre"]) if "xyz"[k] != h["axis"]], [c for k, c in enumerate(h["centre"]) if "xyz"[k] != h["axis"]]) < 0.05
+            if sp.get("diameter") is not None:
+                hit &= abs(sp["diameter"] - h["diameter"]) < tol
+            if hit and (sp.get("centre") is not None or sp.get("diameter") is not None):
+                h["thread"] = thread_name(sp["thread"])
+                break
+        else:
+            if recognise:
+                for name, (pitch, drill) in TAP_DRILLS.items():
+                    if abs(h["diameter"] - drill) <= tol:
+                        h["thread"] = f"{name}x{pitch:g}"
+                        break
+    return holes
+
+
+def hole_groups(holes: list[dict]) -> list[dict]:  # group equal holes: count, diameter, through / depth, style and thread
     groups: dict[tuple, dict] = {}
     for h in holes:
-        key = (h["axis"], round(h["diameter"], 3), h["through"], None if h["through"] else (round(h["depth"], 3) if h["depth"] is not None else None))
-        g = groups.setdefault(key, {"axis": h["axis"], "diameter": h["diameter"], "through": h["through"], "depth": h["depth"], "count": 0})
+        key = (h["axis"], round(h["diameter"], 3), h["through"], None if h["through"] else (round(h["depth"], 3) if h["depth"] is not None else None), h.get("style", "plain"),
+               round(h.get("cbore_d", 0.0), 3), round(h.get("cbore_depth", 0.0), 3), round(h.get("csk_d", 0.0), 3), round(h.get("csk_angle", 0.0), 1), h.get("thread"))
+        g = groups.setdefault(key, {"axis": h["axis"], "diameter": h["diameter"], "through": h["through"], "depth": h["depth"], "count": 0, "style": h.get("style", "plain"),
+                                    "cbore_d": h.get("cbore_d"), "cbore_depth": h.get("cbore_depth"), "csk_d": h.get("csk_d"), "csk_angle": h.get("csk_angle"), "thread": h.get("thread")})
         g["count"] += 1
     return sorted(groups.values(), key=lambda g: (g["axis"], -g["diameter"]))
