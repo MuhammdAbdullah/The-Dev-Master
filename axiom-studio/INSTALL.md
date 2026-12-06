@@ -38,6 +38,8 @@ Uninstall removes the program, every engine, the `AxiomStudio` WSL distro and it
 | sigrok-cli 0.7.2 with protocol decoders | Windows | Logic analyser decoders (optional: built-in UART, I2C and SPI decoders work without it) |
 | ROS 2 Jazzy, Gazebo Harmonic, MoveIt 2, ros2_control | WSL 2 distro `AxiomStudio` (Ubuntu 24.04) | Robotics |
 | OpenFOAM (v1912), plus Linux CalculiX, Gmsh, sigrok-cli | WSL 2 distro `AxiomStudio` | Analysis CFD |
+| Elmer 26.2.1, SU2 8.3.0 | WSL 2 distro `AxiomStudio` (built from source) | Analysis (heat, second CFD engine) |
+| openEMS 0.37 with Python modules, FastHenry2 | WSL 2 distro `AxiomStudio` (built from source) | Signal integrity and EMC |
 | OpenCASCADE (OCP), Gmsh Python, python-snap7, asyncua | Inside the app | CAD kernel, meshing, Siemens S7 and OPC UA links |
 
 The exact versions, download addresses and checksums of your build are in `C:\Program Files\Axiom Studio\engines\BUNDLED.txt`, and every licence is in `THIRD_PARTY_NOTICES.txt` (also in the Start menu).
@@ -48,8 +50,6 @@ WSL 2 needs Windows 10 22H2 or Windows 11 and virtualization turned on in the PC
 
 | Program | Needed for | Status |
 |---|---|---|
-| Elmer, SU2 | Extra thermal and CFD solvers | Not in the installer yet; install yourself and set the path in Settings |
-| openEMS, FastHenry2 | Field solver and inductance in Signal integrity | openEMS is not packaged for Ubuntu 24.04; not in the installer yet |
 | QElectroTech | Opening exported `.qet` drawings outside Axiom (not needed inside Axiom) | Not bundled |
 | MatIEC | Compiling PLC code to C (the built-in ST runtime works without it) | Not bundled |
 | Renode | Fuller STM32 peripheral simulation | Not bundled |
@@ -84,7 +84,7 @@ Not yet tried on Windows:
 - The virtual STM32 board (QEMU) debug session: it works on Linux, but on the Windows test machine QEMU's debug port has not opened so far. Still being fixed.
 - Flashing and debugging a real board over USB (OpenOCD with an ST-Link), the serial monitor on a real COM port, and driving real motors.
 - ROS 2, Gazebo, MoveIt 2 and OpenFOAM in WSL 2: checked inside the Linux image on the Linux build runner, but GitHub's Windows runners cannot run WSL 2, so importing the distro and running these tools from Windows has not been tried yet.
-- Elmer, openEMS and Renode (not bundled).
+- Renode (not bundled). Elmer, SU2, openEMS and FastHenry2 start inside the Linux image, but have not been run from Windows.
 - The AI assistant with a real API key.
 - Clicking through the installer by hand on a real PC with a screen. (The build does a silent install, an engine check of the installed copy and a silent uninstall on the Windows runner; see the release's ENGINE_CHECK_CI.txt.)
 

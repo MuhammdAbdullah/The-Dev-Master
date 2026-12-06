@@ -334,10 +334,10 @@
   "wsl": {
     "id": "wsl",
     "distro": "AxiomStudio",
-    "title": "Axiom Linux engines (Ubuntu 24.04 in WSL 2): ROS 2 Jazzy, Gazebo Harmonic, MoveIt 2, OpenFOAM, CalculiX, Gmsh, sigrok-cli",
+    "title": "Axiom Linux engines (Ubuntu 24.04 in WSL 2): ROS 2 Jazzy, Gazebo Harmonic, MoveIt 2, OpenFOAM, openEMS, Elmer, SU2, FastHenry2, CalculiX, Gmsh, sigrok-cli",
     "licence": "Many (each Ubuntu and ROS package keeps its own licence in /usr/share/doc/<package>/copyright inside the distro; list in WSL_PACKAGES.txt)",
     "homepage": "https://docs.ros.org/en/jazzy/",
-    "used_by": "Robotics (ROS 2, Gazebo, MoveIt 2), Analysis CFD (OpenFOAM), Signal integrity (openEMS)",
+    "used_by": "Robotics (ROS 2, Gazebo, MoveIt 2), Analysis (OpenFOAM, Elmer, SU2), Signal integrity (openEMS, FastHenry2)",
     "tools": [
       "ros2",
       "gz",
@@ -352,7 +352,12 @@
       "snappyHexMesh",
       "checkMesh",
       "foamToVTK",
-      "python3"
+      "python3",
+      "ElmerSolver",
+      "ElmerGrid",
+      "SU2_CFD",
+      "fasthenry",
+      "openEMS"
     ],
     "checks": [
       {
@@ -393,6 +398,12 @@
         "expect": "Usage"
       },
       {
+        "name": "URDF checker",
+        "tool": "check_urdf",
+        "args": [],
+        "expect": "check_urdf|URDF xml"
+      },
+      {
         "name": "openEMS (Python)",
         "tool": "python3",
         "args": [
@@ -402,10 +413,26 @@
         "expect": "AXIOM_OK"
       },
       {
-        "name": "URDF checker",
-        "tool": "check_urdf",
+        "name": "Elmer solver",
+        "tool": "ElmerSolver",
+        "args": [
+          "-v"
+        ],
+        "expect": "Version"
+      },
+      {
+        "name": "SU2",
+        "tool": "SU2_CFD",
+        "args": [
+          "--help"
+        ],
+        "expect": "SU2 v"
+      },
+      {
+        "name": "FastHenry2",
+        "tool": "fasthenry",
         "args": [],
-        "expect": "check_urdf|URDF xml"
+        "expect": "FastHenry"
       }
     ]
   }

@@ -47,7 +47,7 @@ def test_bundled_programs_match_app_discovery():  # the app finds engines\<id>\b
     names = {n.lower() for _, exes, _ in ENGINES.values() for n in exes}  # every program name the app looks for
     bundled = {Path(c["exe"]).stem.lower() for e in MANIFEST["engines"] for c in e["checks"] if c["exe"].endswith(".exe")}  # programs we ship
     bundled |= {t.lower() for t in MANIFEST["wsl"]["tools"]}  # WSL wrappers
-    for needed in ("kicad-cli", "freecadcmd", "ccx", "gmsh", "ngspice_con", "arm-none-eabi-gcc", "arm-none-eabi-gdb", "openocd", "qemu-system-arm", "hopsancli", "ros2", "simplefoam", "blockmesh", "toposet", "createpatch", "check_urdf"):  # what the workspaces call
+    for needed in ("kicad-cli", "freecadcmd", "ccx", "gmsh", "ngspice_con", "arm-none-eabi-gcc", "arm-none-eabi-gdb", "openocd", "qemu-system-arm", "hopsancli", "ros2", "simplefoam", "blockmesh", "toposet", "createpatch", "check_urdf", "elmersolver", "su2_cfd", "fasthenry", "openems"):  # what the workspaces call
         assert needed in names, f"app does not look for {needed}"  # the app knows the name
         assert needed in bundled, f"installer does not ship {needed}"  # and we ship it
 
