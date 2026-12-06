@@ -27,8 +27,18 @@ class DrawingMixin:  # ribbon Drawing tab actions
         path = self._drawing_path()  # file
         path.parent.mkdir(parents=True, exist_ok=True)  # cad folder
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")  # save
-        self.ctx.log(f"Drawing: {what}. Open Documents and manufacturing > Sheet '{'CAD part (exact geometry)'}' to see it.")  # console
+        self.ctx.log(f"Drawing: {what}. Documents and manufacturing > Sheet 'CAD part (exact geometry)' shows it.")  # console
+        self.status.setText(f"Drawing: {what}")  # visible status line on the CAD page
         self.ctx.project.dirty = True  # unsaved change
+
+    def show_drawing_sheet(self) -> bool:  # switch to Documents and render the CAD part sheet; False (with a message) when there is no part yet
+        if not self.ctx.project.path("cad/part.step").exists():  # nothing to draw
+            self.ctx.report("Warning", "Drawing: build a CAD feature part first (sketch, then Extrude); the option is saved and will show on the sheet then.", "cad")  # explain
+            self.status.setText("Drawing option saved; build a feature part to see the sheet")  # status line
+            return False  # no sheet
+        self.ctx.open_in.emit("docs")  # switch workspace (creates the page when needed)
+        self.ctx.show_sheet.emit("CAD part (exact geometry)")  # render it
+        return True  # shown
 
     def _ask_text(self, title: str, prompt: str, default: str) -> str | None:  # one-line prompt (tests replace this)
         text, ok = QInputDialog.getText(self, title, prompt, text=default)  # dialog
@@ -82,6 +92,11 @@ class DrawingMixin:  # ribbon Drawing tab actions
         self._save_drawing_options(data, "automatic dimensions " + ("on (overall sizes, hole diameters and positions)" if on else "off"))  # save
         return True  # done
 
+    def _and_show(self, ok: bool) -> bool:  # after a ribbon drawing tool worked, show the result
+        if ok:  # option saved
+            self.show_drawing_sheet()  # Documents, CAD part sheet
+        return ok  # unchanged result
+
     # ---- ribbon buttons -------------------------------------------------------------
     def drawing_section_tool(self) -> bool:  # ribbon Drawing > Section (drawing)
         text = self._ask_text("Section view", "Plane axis and position in mm (for example z, 15)", "z, 0")  # prompt
@@ -89,7 +104,7 @@ class DrawingMixin:  # ribbon Drawing tab actions
             return False
         try:  # parse
             axis, at = [t.strip() for t in text.split(",")]
-            return self.add_section_drawing_view(axis.lower(), float(at))  # add
+            return self._and_show(self.add_section_drawing_view(axis.lower(), float(at)))  # add, then show the sheet
         except ValueError:  # bad text
             self.ctx.report("Warning", "Section view: type the axis and a number, for example z, 15.", "cad")  # explain
             return False
@@ -100,7 +115,7 @@ class DrawingMixin:  # ribbon Drawing tab actions
             return False
         try:  # parse
             view, u, v, r, z = [t.strip() for t in text.split(",")]
-            return self.add_detail_drawing_view(view, float(u), float(v), float(r), float(z))  # add
+            return self._and_show(self.add_detail_drawing_view(view, float(u), float(v), float(r), float(z)))  # add, then show the sheet
         except ValueError:  # bad text
             self.ctx.report("Warning", "Detail view: type view, u, v, radius and zoom, for example Front, 5, 15, 4, 4.", "cad")  # explain
             return False
@@ -112,17 +127,17 @@ class DrawingMixin:  # ribbon Drawing tab actions
         try:  # parse
             parts = [t.strip() for t in text.split(",")]
             datums = parts[2].split() if len(parts) > 2 else []  # letters
-            return self.add_gdt_frame(parts[0], float(parts[1]), datums, diameter=parts[0] in ("position", "concentricity"))  # add
+            return self._and_show(self.add_gdt_frame(parts[0], float(parts[1]), datums, diameter=parts[0] in ("position", "concentricity")))  # add, then show the sheet
         except (ValueError, IndexError):  # bad text
             self.ctx.report("Warning", "GD&T: type symbol, tolerance and datum letters, for example position, 0.1, A B.", "cad")  # explain
             return False
 
     def drawing_ansi_tool(self) -> bool:  # ribbon Drawing > Sheet format
         text = self._ask_text("Sheet format", f"One of: {', '.join(dvw.FORMATS)}", "ANSI A")  # prompt
-        return text is not None and self.set_sheet_format(text.strip())  # set
+        return text is not None and self._and_show(self.set_sheet_format(text.strip()))  # set, then show the sheet
 
     def drawing_dimension_tool(self) -> bool:  # ribbon Drawing > Auto dimensions
-        return self.enable_auto_dimensions(True)  # turn on
+        return self._and_show(self.enable_auto_dimensions(True))  # turn on, then show the sheet
 
     def open_bom(self) -> None:  # ribbon Drawing > BOM table: the assembly BOM sheet lives in Documents
         self.ctx.open_in.emit("docs")  # switch workspace

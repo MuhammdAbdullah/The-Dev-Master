@@ -29,6 +29,8 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         self.bodies: list[tuple[list[Tri], QColor, tuple[float, float, float]]] = []  # (triangles, colour, offset)
         self.yaw, self.pitch, self.zoom = -35.0, 25.0, 1.0  # view angles in degrees and zoom
         self._drag: QPointF | None = None  # mouse drag start
+        self._drag_button = Qt.NoButton  # which button started the drag: left orbits, middle pans
+        self.pan = QPointF(0, 0)  # screen shift of the model centre in pixels (middle-button drag)
         self.light_style = False  # True: soft grey CAD background with a ground shadow
         self.show_triad = False  # True: x/y/z axes in the bottom-left corner
         self.show_cube = False  # True: clickable view cube in the top-right corner
@@ -40,7 +42,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         self.view_name = ""  # name of the standard view shown bottom-left (cleared when the user orbits)
         self.display = "shaded"  # "shaded" or "wireframe"
         self.ref_overlays: list[dict] = []  # reference planes, axes and points drawn over the model (see ui/refgeom_draw.py)
-        self.hint = "Drag to orbit · wheel to zoom · F to fit"  # help line
+        self.hint = "Drag to orbit · middle-drag to pan · wheel to zoom · F to fit"  # help line
         self.setFocusPolicy(Qt.StrongFocus)  # receive key presses (F)
         self._init_picking()  # face and edge picking (off until enabled)
 
@@ -121,7 +123,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         centre = [(lo[i] + hi[i]) / 2 for i in range(3)]  # centre
         size = max(hi[i] - lo[i] for i in range(3)) or 1.0  # largest extent
         scale = 0.8 * min(self.width(), self.height()) / size * self.zoom  # fit to view
-        cx, cy = self.width() / 2, self.height() / 2  # screen centre
+        cx, cy = self.width() / 2 + self.pan.x(), self.height() / 2 + self.pan.y()  # screen centre of the model (shifted by panning)
         light = self.light_dir  # light direction (see light presets)
         eye = self.camera_distance(size)  # None when orthographic
         self._frame_eye = eye  # picking and highlights project the same way
@@ -139,7 +141,8 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             painter.fillPath(path, QColor(0, 0, 0, 45))  # light shadow
         faces = []  # (depth, polygon, colour)
         marks = self._pick_marks()  # picked and hovered faces
-        for body_no, (tris, colour, off) in enumerate(self.bodies):  # each body
+        zdone = self.display == "shaded" and self.paint_zbuffer(painter, centre, cx, cy, scale, eye, size, light, marks)  # per-pixel visibility for meshes small enough; else the painter's sort below
+        for body_no, (tris, colour, off) in enumerate([] if zdone else self.bodies):  # each body
             if self._body_hidden(body_no):  # hidden
                 continue  # skip
             creases = self.crease_flags(tris) if (self.show_edges or self.display == "wireframe") else None  # sharp edges of this body (the wireframe shows only these)
@@ -195,6 +198,64 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             painter.drawText(14, self.height() - 12, f"*{self.view_name}")  # like a CAD view label
         painter.drawText(self.width() - painter.fontMetrics().horizontalAdvance(self.hint) - 10, self.height() - 12, self.hint)  # help line bottom-right
 
+    use_zbuffer = True  # per-pixel depth test for meshes up to zbuffer.MAX_TRIS triangles (needs numpy); False forces the painter's sort
+
+    def zbuffer_wanted(self) -> bool:  # True when this mesh is drawn with the z-buffer
+        if not self.use_zbuffer or self.display != "shaded":  # switched off, or wireframe
+            return False  # painter's path
+        try:  # numpy is optional
+            from . import zbuffer  # rasterizer
+        except ImportError:  # no numpy
+            return False  # painter's path
+        n = sum(len(tris) for i, (tris, _c, _o) in enumerate(self.bodies) if not self._body_hidden(i))  # visible triangles
+        return 0 < n <= zbuffer.MAX_TRIS  # small enough for the Python loop
+
+    def paint_zbuffer(self, painter: QPainter, centre, cx: float, cy: float, scale: float, eye, size: float, light, marks: dict) -> bool:  # draw the model with a z-buffer; False when it is not used (nothing drawn)
+        if not self.zbuffer_wanted():  # painter's path
+            return False  # not used
+        import numpy as np  # arrays
+        from PySide6.QtGui import QImage  # result image
+        from . import zbuffer  # rasterizer
+        dpr = self.devicePixelRatioF()  # physical pixels per logical pixel
+        W, H = max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr))  # image size in device pixels
+        tri_x, tri_y, tri_z, cols, segs = [], [], [], [], []  # per triangle results
+        lightv = np.array(light, dtype=float)  # light direction
+        cache: dict = {}  # (body colour, darker factor) -> rgb
+        for body_no, (tris, colour, off) in enumerate(self.bodies):  # each visible body
+            if self._body_hidden(body_no) or not tris:  # hidden or empty
+                continue  # skip
+            v = np.asarray(tris, dtype=float).reshape(-1, 3, 3) + (np.asarray(off, dtype=float) - np.asarray(centre, dtype=float))  # centred corners (N, 3, 3)
+            n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])  # normals
+            length = np.maximum(np.linalg.norm(n, axis=1), 1e-12)  # lengths
+            shade = 0.35 + 0.65 * np.abs(n @ lightv) / length  # flat two-sided shading, as the painter's path
+            factor = (100 / np.maximum(shade, 0.05)).astype(int)  # QColor.darker factor
+            x, y, z = zbuffer.project(v, self.yaw, self.pitch, cx * dpr, cy * dpr, scale * dpr, eye)  # screen corners (pixels) and depth
+            rgb = np.zeros((len(v), 3), dtype=np.uint8)  # colours
+            for ti in range(len(v)):  # tint (picked faces) and shading
+                base = self._tint(marks, body_no, ti, colour) if marks else colour  # picked or hovered faces are tinted
+                key = (base.rgb(), int(factor[ti]))  # cache key
+                c = cache.get(key)  # known
+                if c is None:  # compute once
+                    q = base.darker(int(factor[ti]))  # shaded colour
+                    c = cache[key] = (q.red(), q.green(), q.blue())  # keep
+                rgb[ti] = c  # store
+            tri_x.append(x); tri_y.append(y); tri_z.append(z); cols.append(rgb)  # collect
+            if self.show_edges:  # dark lines on sharp edges
+                flags = np.asarray(self.crease_flags(tris), dtype=bool).reshape(-1, 3)  # which edges are feature edges
+                for k in range(3):  # edge k runs from corner k to corner k + 1
+                    sel = flags[:, k]  # triangles with this edge flagged
+                    if sel.any():  # some
+                        a, b = (k, (k + 1) % 3)  # corners
+                        segs.append(np.stack([np.stack([x[sel, a], y[sel, a], z[sel, a]], axis=1), np.stack([x[sel, b], y[sel, b], z[sel, b]], axis=1)], axis=1))  # (M, 2, 3)
+        if not tri_x:  # nothing visible
+            return True  # drawn: empty
+        img = zbuffer.render(W, H, np.concatenate(tri_x), np.concatenate(tri_y), np.concatenate(tri_z), np.concatenate(cols), np.concatenate(segs) if segs else None, edge_bias=0.004 * size, ss=1 if self._drag is not None else zbuffer.SUPERSAMPLE)  # premultiplied RGBA (no supersampling while orbiting: speed first)
+        self._zimage = qimg = QImage(img.data, W, H, W * 4, QImage.Format_RGBA8888_Premultiplied)  # wrap (kept alive on self)
+        self._zdata = img  # the buffer must outlive the QImage
+        qimg.setDevicePixelRatio(dpr)  # logical size
+        painter.drawImage(0, 0, qimg)  # draw over the background and shadow
+        return True  # done
+
     def _paint_cube(self, painter: QPainter) -> None:  # small cube that turns with the view; click a face to look at it
         cx, cy, r = self.width() - 62, 62, 24  # centre and half size
         painter.setRenderHint(QPainter.Antialiasing, True)  # smooth
@@ -227,27 +288,38 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
             self._cube_hit.append((name, poly))  # clickable
         painter.setBrush(Qt.NoBrush)  # reset
 
-    def mousePressEvent(self, event) -> None:  # start orbit
+    def mousePressEvent(self, event) -> None:  # start orbit (left) or pan (middle); the right button belongs to the gesture wheel and the context menu
+        if event.button() not in (Qt.LeftButton, Qt.MiddleButton):  # right and others do not orbit or pick
+            return  # ignore
         self._drag = event.position()  # remember start
-        self._press = event.position()  # a click is a press and release in the same place
+        self._drag_button = event.button()  # which action
+        self._press = event.position() if event.button() == Qt.LeftButton else None  # a click is a left press and release in the same place
 
     def mouseMoveEvent(self, event) -> None:  # orbit
         if self._drag is None and self.pick_enabled:  # not orbiting: hover highlight
             self._hover_move(event.position())  # update it
         if self._drag is not None:  # dragging
             d = event.position() - self._drag  # movement
-            self.yaw += d.x() * 0.5  # turn
-            self.pitch = max(-89.0, min(89.0, self.pitch + d.y() * 0.5))  # tilt within limits
-            self.view_name = ""  # no longer a standard view
+            if self._drag_button == Qt.MiddleButton:  # pan
+                self.pan += d  # slide the model with the mouse
+            else:  # orbit
+                self.yaw += d.x() * 0.5  # turn
+                self.pitch = max(-89.0, min(89.0, self.pitch + d.y() * 0.5))  # tilt within limits
+                self.view_name = ""  # no longer a standard view
             self._drag = event.position()  # new start
             self.update()  # repaint
 
     def set_view(self, name: str, yaw: float, pitch: float) -> None:  # jump to a standard view
         self.yaw, self.pitch, self.view_name, self.zoom = yaw, pitch, name, 1.0  # angles, label and fit
+        self.pan = QPointF(0, 0)  # centred again
         self.update()  # repaint
 
     def mouseReleaseEvent(self, event) -> None:  # end orbit, or click on the view cube
+        if event.button() not in (Qt.LeftButton, Qt.MiddleButton):  # right button does nothing here
+            return  # ignore
         self._drag = None  # stop
+        if event.button() == Qt.MiddleButton:  # a pan ends here
+            return  # nothing to pick
         if self.show_cube and self._press is not None and (event.position() - self._press).manhattanLength() < 4:  # a click, not a drag
             for name, poly in reversed(self._cube_hit):  # nearest face first
                 if poly.containsPoint(event.position(), Qt.OddEvenFill):  # hit
@@ -266,6 +338,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
     def keyPressEvent(self, event) -> None:  # F zooms to fit (familiar CAD key)
         if event.key() == Qt.Key_F:  # F
             self.zoom = 1.0  # fit
+            self.pan = QPointF(0, 0)  # and centred
             self.update()  # repaint
         else:  # other keys
             super().keyPressEvent(event)  # default
@@ -368,7 +441,7 @@ class MeshView(CameraMixin, QWidget):  # software-rendered shaded view
         centre = [(lo[i] + hi[i]) / 2 for i in range(3)]  # centre
         size = max(hi[i] - lo[i] for i in range(3)) or 1.0  # largest extent
         self._frame_eye = self.camera_distance(size)  # same eye distance as the drawing
-        return centre, self.width() / 2, self.height() / 2, 0.8 * min(self.width(), self.height()) / size * self.zoom  # centre, screen centre, scale
+        return centre, self.width() / 2 + self.pan.x(), self.height() / 2 + self.pan.y(), 0.8 * min(self.width(), self.height()) / size * self.zoom  # centre, screen centre, scale
 
     def pick_at(self, pos: QPointF):  # the nearest face or edge under a screen position (engines.picking.Pick) or None; hidden bodies and bodies without pick data are ignored
         from ..engines.picking import Pick  # record

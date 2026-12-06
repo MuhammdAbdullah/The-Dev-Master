@@ -95,6 +95,9 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         self.sheet_pick.currentIndexChanged.connect(lambda _i: self._render_sheet())  # wire
         self.explode.valueChanged.connect(self._on_explode)  # wire
         self.tree.itemClicked.connect(self._on_output_click)  # wire
+        self.ctx.show_sheet.connect(self.show_sheet)  # the CAD Drawing tools ask to see their result
+        self.tree.setMinimumWidth(300)  # output names and states fit (the splitter handle still resizes it)
+        self.splitter.setSizes([320, 840, 260])  # wider left list
         self.ctx.project.model.changed.connect(self._on_model_changed)  # linked: model changes turn outputs amber
         self.refresh()  # first fill
 
@@ -236,7 +239,8 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             it = self.items[idx - 1]  # the body
             sheet = mf.part_drawing(name, it.name, it.size, f"MFG-{idx:03d}")  # build it
         renderer = QSvgRenderer(QByteArray(mf.sheet_svg(sheet).encode()))  # SVG renderer
-        width = max(600, self.scroll.viewport().width() - 4)  # fit the visible width
+        vp = self.scroll.viewport()  # visible area
+        width = max(600, min(vp.width() - 4, int((vp.height() - 4) * sheet.width / sheet.height)))  # whole sheet visible (title block included), never smaller than 600 px
         img = QImage(width, int(width * sheet.height / sheet.width), QImage.Format_RGB32)  # same shape as the sheet
         img.fill(QColor("white"))  # paper
         p = QPainter(img)  # draw
@@ -244,6 +248,14 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
         p.end()  # done
         self.preview.setPixmap(QPixmap.fromImage(img))  # show
         self.current_sheet = sheet  # remember for tests
+
+    def show_sheet(self, name: str) -> None:  # refresh, then show one drawing sheet on the Drawings tab
+        self.refresh()  # the CAD page may have saved new drawing options
+        i = self.sheet_pick.findText(name)  # the sheet
+        if i >= 0:  # present
+            self.sheet_pick.setCurrentIndex(i)  # draws it
+        self.tabs.setCurrentIndex(2)  # Drawings tab
+        self._render_sheet()  # fitted to the visible tab
 
     def resizeEvent(self, event) -> None:  # keep the sheet fitted to the window
         super().resizeEvent(event)  # Qt handling
@@ -268,6 +280,7 @@ class Workspace(WorkspaceWidget):  # the Documents and manufacturing workspace
             state = self.output_state(oid)  # its state
             item = QTreeWidgetItem([f"{marks[state]} {title}: {state}"])  # row
             item.setData(0, Qt.UserRole, oid)  # remember id
+            item.setToolTip(0, f"{title}: {state}. Depends on: {dep}.")  # full text even when the column is narrow
             if state == "out of date":  # amber when its source changed
                 item.setForeground(0, QColor("#F5A524"))  # amber text (the word says it too)
             self.tree.addTopLevelItem(item)  # add

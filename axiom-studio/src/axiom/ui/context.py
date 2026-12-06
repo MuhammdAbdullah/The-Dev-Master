@@ -21,6 +21,7 @@ class AppContext:  # one per main window
         self.log_line = Event()  # emitted with (text) for the Console dock
         self.problem = Event()  # emitted with (severity, text, workspace) for the Problems dock
         self.open_in = Event()  # emitted with (workspace_id) to ask the shell to switch workspace
+        self.show_sheet = Event()  # emitted with (sheet name) to make Documents show that drawing sheet
         self.bridge = DeviceBridge()  # Device Bridge shared by all workspaces
         self.bridge.register(BridgeEntry("mcu:U1", "Main board MCU", "Virtual STM32 (QEMU)", "Real board over USB debug probe"))  # RB-1 board
         self.live_pins = Event()  # emitted with ({signal: (level, output)}) while debugging; schematic views show them
