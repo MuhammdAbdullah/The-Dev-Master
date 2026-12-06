@@ -222,3 +222,44 @@ def test_seed_moved_by_a_mate_carries_its_mirror():
     assert a.find("P").z == pytest.approx(2.0, abs=1e-6)  # seed at the base top
     b = box_of(a, local, "B")  # B
     assert (b[2], b[5]) == pytest.approx((7.0, 12.0), abs=1e-6)  # the mirror followed the seed down: top at 2 + 5 = 7
+
+
+# ---- 6: continuous collision along the path --------------------------------------------------------------------
+def hinge_with_post(px, py, pw, pd):  # arm 50 x 10 x 5 turning about the z axis through the origin (x -5..45, y -5..5 at 0 degrees) and a fixed post pw x pd x 5 at (px, py)
+    a = asm.Assembly([asm.Component("Base", "part", fixed=True), asm.Component("Arm", "part", -5, -5, 0), asm.Component("Post", "part", px, py, 0, fixed=True)])  # components
+    local = {"Base": box(10, 10, 2), "Arm": box(50, 10, 5), "Post": box(pw, pd, 5)}  # shapes
+    a.mates.append(asm.Mate("hinge", "Base", "Arm", ref_a=am.datum_ref("axis", (0, 0, 0), (0, 0, 1)), ref_b=am.datum_ref("axis", (5, 5, 0), (0, 0, 1)), name="H", lo=0.0, hi=180.0))  # hinge
+    return a, local  # result
+
+
+def test_path_sweep_finds_the_25_72_degree_contact_to_a_tenth_of_a_degree():
+    from axiom.engines import assembly_sweep as sw  # sweep
+    a, local = hinge_with_post(20, 20, 10, 10)  # post x 20..30, y 20..30: its corner (30, 20) meets the arm's upper edge y' = 5
+    r = sw.sweep_path(a, local, "H", 0.0, 90.0, coarse_steps=9, ignore={("Base", "Arm")})  # 10 degree stops
+    hand = math.degrees(math.atan2(20, 30) - math.asin(5 / math.hypot(20, 30)))  # atan2(20,30) - asin(5/sqrt(30^2+20^2)) = 33.690 - 7.970 = 25.72 degrees
+    assert hand == pytest.approx(25.72, abs=0.01)  # the previous agent's number
+    assert r.bracket[1] - r.bracket[0] <= 0.1 + 1e-9  # bracket no wider than 0.1 degree
+    assert r.first_contact == pytest.approx(hand, abs=0.1)  # within a tenth of a degree
+    assert r.bracket[0] < hand < r.bracket[1] + 0.05  # the true contact is inside (the overlap threshold adds a hair)
+    assert ("Arm", "Post") in r.pairs  # who touches
+    assert a.find("Arm").rz == pytest.approx(0.0, abs=1e-6)  # restored
+
+
+def test_path_sweep_catches_a_thin_post_that_stops_miss():
+    from axiom.engines import assembly_sweep as sw  # sweep
+    a, local = hinge_with_post(14, 27, 1, 1)  # a 1 x 1 post at (14..15, 27..28): the arm covers it only from 51.6 to about 72 degrees
+    old = am.sweep(a, local, "H", 0.0, 90.0, steps=2, ignore={("Base", "Arm")})  # stops at 0, 45 and 90 degrees: all clear
+    assert old.first_collision is None  # the old sweep sees nothing
+    r = sw.sweep_path(a, local, "H", 0.0, 90.0, coarse_steps=2, ignore={("Base", "Arm")})  # same 45 degree stops, adaptive inside
+    # corner (15, 27) is the first to reach the arm edge: 15 cos t ... y' = -15 sin t + 27 cos t = 5 -> t + atan2(15, 27) = acos(5 / sqrt(15^2 + 27^2))
+    hand = math.degrees(math.acos(5 / math.hypot(15, 27)) - math.atan2(15, 27))  # 80.68 - 29.05 = 51.63
+    assert hand == pytest.approx(51.63, abs=0.01)  # hand value
+    assert r.first_contact == pytest.approx(hand, abs=0.15)  # found between the stops
+    assert r.exact_checks < 60 and r.intervals_skipped >= 1  # boxes cleared part of the path
+
+
+def test_path_sweep_reports_a_clear_path():
+    from axiom.engines import assembly_sweep as sw  # sweep
+    a, local = hinge_with_post(100, 100, 10, 10)  # far away
+    r = sw.sweep_path(a, local, "H", 0.0, 90.0, coarse_steps=9, ignore={("Base", "Arm")})  # sweep
+    assert r.first_contact is None and r.exact_checks <= 1 and r.intervals_skipped == 9  # boxes clear all 9 intervals; only the start is tested exactly
