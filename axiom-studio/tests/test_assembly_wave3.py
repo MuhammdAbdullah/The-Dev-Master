@@ -1,0 +1,224 @@
+"""Assembly fixes (wave 3): alternate mate solutions, vertex and width mates, one solver pass for position mates, mirrored components in mates. Every number is hand-calculated."""  # module purpose
+
+import math  # hand calculations
+
+import pytest  # test framework
+
+pytest.importorskip("OCP")  # needs the OpenCASCADE wheel
+
+from axiom.engines import assembly as asm  # data model
+from axiom.engines import assembly_alt as alt  # alternate solutions
+from axiom.engines import assembly_mates as am  # solver
+from axiom.engines import features as ft  # shapes
+from axiom.engines.features import FeatureError  # errors
+from axiom.engines.sketch import Sketch  # sketches
+
+
+def box(w, d, h):  # box with its corner at the origin
+    s = Sketch()  # sketch
+    s.add("rect", 0, 0, w, d)  # outline
+    return ft.build([ft.Feature("extrude", "Box", {"sketch": s.to_dict(), "depth": h})])  # solid
+
+
+def cyl(r, h):  # cylinder on the z axis, base at z = 0
+    s = Sketch()  # sketch
+    s.add("circle", 0, 0, r)  # circle
+    return ft.build([ft.Feature("extrude", "Cyl", {"sketch": s.to_dict(), "depth": h})])  # solid
+
+
+def box_of(a, local, name):  # bounding box of a placed component
+    return ft.bbox(asm.place(local[name], a.find(name)))  # extent
+
+
+def rm(kind, a, b, ra, rb, **kw):  # a mate between two rule references
+    return asm.Mate(kind, a, b, ref_a=am.rule_ref(ra), ref_b=am.rule_ref(rb), **kw)  # mate
+
+
+# ---- 1: alternate solutions ------------------------------------------------------------------------
+def face_setup(brx=0.0):  # plate A 40 x 30 x 10 held; block B 10 x 10 x 5 at (5, 5, 50); top of A mated to bottom of B
+    a = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", 5, 5, 50, rx=brx)], [rm("coincident", "A", "B", "top", "bottom")])  # mate
+    return a, {"A": box(40, 30, 10), "B": box(10, 10, 5)}  # assembly and shapes
+
+
+def test_flipped_plane_mate_is_an_alternate_with_the_block_upside_down():
+    a, local = face_setup()  # B's bottom face looks down, A's top looks up: face to face needs no turn
+    alts = alt.alternates(a, local)  # search
+    assert [x.label for x in alts][:2] == ["as set", "mate 1 flipped"]  # default first, then the flip
+    d, f = alts[0], alts[1]  # the two answers
+    assert d.translation_mm == pytest.approx(40.0, abs=1e-6) and d.rotation_deg == pytest.approx(0.0, abs=1e-6)  # B drops from z 50 to z 10: 40 mm, no turn
+    assert d.poses["B"][:3] == pytest.approx((5.0, 5.0, 10.0), abs=1e-6)  # on top of A
+    assert f.rotation_deg == pytest.approx(180.0, abs=1e-4) and f.movement > d.movement  # turned over: 180 degrees
+    fa = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", *f.poses["B"])], [])  # B placed as the alternate says
+    x0, y0, z0, x1, y1, z1 = box_of(fa, local, "B")  # where it is
+    assert (z0, z1) == pytest.approx((5.0, 10.0), abs=1e-6)  # the block hangs below the plane z = 10, inside the plate (back to back with the same-facing normals)
+    assert (x0, x1, y0, y1) == pytest.approx((5.0, 15.0, 5.0, 15.0), abs=1e-6)  # turned about its picked point: footprint unchanged
+    assert [x.label for x in alts].count("as set") == 1 and len(alts) == 2  # nothing else
+
+
+def test_solve_nearest_picks_the_flip_when_the_block_is_already_upside_down():
+    a, local = face_setup(brx=180.0)  # B turned over: its bottom face already looks up, like A's top
+    best, alts = alt.solve_nearest(a, local)  # lowest movement wins
+    assert best.label == "mate 1 flipped" and a.mates[0].flip is True  # the flipped solution is nearest
+    by = {x.label: x for x in alts}  # both
+    assert by["as set"].rotation_deg == pytest.approx(180.0, abs=1e-4) and best.rotation_deg == pytest.approx(0.0, abs=1e-6)  # 180 degrees against none
+    assert best.translation_mm == pytest.approx(40.0, abs=1e-6)  # z 50 -> 10
+    z0, z1 = box_of(a, local, "B")[2], box_of(a, local, "B")[5]  # extent in z
+    assert (z0, z1) == pytest.approx((5.0, 10.0), abs=1e-6)  # B's turned bottom face at z = 10, body below it
+
+
+def axis_setup():  # fixed cylinder A (r 5, h 20, axis the z axis) and a cylinder B (r 3, h 10) 30 mm along x
+    a = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", 30, 0, 0)], [rm("concentric", "A", "B", "axis_z", "axis_z")])  # concentric by rule
+    return a, {"A": cyl(5, 20), "B": cyl(3, 10)}  # shapes
+
+
+def test_reversed_concentric_is_an_alternate():
+    a, local = axis_setup()  # axes start parallel
+    alts = alt.alternates(a, local)  # search
+    assert [x.label for x in alts] == ["as set", "mate 1 axes opposite"]  # same way first
+    d, r = alts
+    assert d.translation_mm == pytest.approx(30.0, abs=1e-6) and d.rotation_deg == pytest.approx(0.0, abs=1e-6)  # slides 30 mm onto the axis
+    # reversed: B turns half a turn about a horizontal axis through the picked point (30, 0, 5), so its origin goes to (30, 0, 10), then slides 30 mm to x = 0
+    assert r.poses["B"][:3] == pytest.approx((0.0, 0.0, 10.0), abs=1e-6)  # origin after turn and slide
+    assert r.translation_mm == pytest.approx(math.hypot(30.0, 10.0), abs=1e-6) and r.rotation_deg == pytest.approx(180.0, abs=1e-4)  # sqrt(30^2 + 10^2) and 180 degrees
+    ra = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", *r.poses["B"])], [])  # B as placed
+    assert box_of(ra, local, "B") == pytest.approx((-3.0, -3.0, 0.0, 3.0, 3.0, 10.0), abs=1e-5)  # still on the axis, z 10 down to 0 (upside down)
+
+
+def test_forced_sense_in_the_mate_is_obeyed_and_apply_makes_it_live():
+    a, local = axis_setup()  # setup
+    r = alt.alternates(a, local)[1]  # the reversed one
+    alt.apply(a, r)  # make it live
+    assert a.mates[0].sense == -1  # stored on the mate
+    am.solve_all(a, local)  # a plain solve now keeps it reversed
+    b = a.find("B")  # component
+    d = m3_dir(b)  # its z axis in the world
+    assert d == pytest.approx((0.0, 0.0, -1.0), abs=1e-6)  # pointing down
+
+
+def m3_dir(c):  # world direction of a component's local z axis
+    return am.m3.matvec(am.pose_of(c)[0], (0.0, 0.0, 1.0))  # rotated
+
+
+# ---- 2: vertex, width ---------------------------------------------------------------------------------
+def vertex_setup():  # plate A 40 x 30 x 10 held, block B 10 x 10 x 5 at (100, 100, 100)
+    a = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", 100, 100, 100)], [])  # two parts
+    return a, {"A": box(40, 30, 10), "B": box(10, 10, 5)}  # shapes
+
+
+def test_vertex_to_vertex_mate_moves_the_block_onto_the_corner():
+    a, local = vertex_setup()  # setup
+    a.mates.append(asm.Mate("coincident", "A", "B", ref_a=am.vertex_ref(local["A"], (40, 30, 10)), ref_b=am.vertex_ref(local["B"], (0, 0, 0))))  # corner to corner
+    rep = asm.solve(a, local)  # solve
+    assert box_of(a, local, "B") == pytest.approx((40, 30, 10, 50, 40, 15), abs=1e-6)  # B's corner (0,0,0) sits at (40,30,10)
+    assert rep.dof == 3 and a.find("B").rx == pytest.approx(0.0, abs=1e-9)  # only moved, three turns left free
+
+
+def test_vertex_to_plane_and_vertex_to_axis():
+    a, local = vertex_setup()  # setup
+    a.mates.append(asm.Mate("coincident", "A", "B", ref_a=am.rule_ref("top"), ref_b=am.vertex_ref(local["B"], (10, 10, 5))))  # vertex on the top plane z = 10
+    asm.solve(a, local)  # solve
+    assert box_of(a, local, "B") == pytest.approx((100, 100, 5, 110, 110, 10), abs=1e-6)  # vertex z 5 + origin z -> 10 gives origin z = 5; x, y untouched
+    b, local2 = vertex_setup()  # again
+    local2["A"] = cyl(5, 20)  # a pin
+    b.mates.append(asm.Mate("coincident", "A", "B", ref_a=am.rule_ref("axis_z"), ref_b=am.vertex_ref(local2["B"], (10, 10, 5))))  # vertex on the pin axis (x = y = 0)
+    asm.solve(b, local2)  # solve
+    assert box_of(b, local2, "B") == pytest.approx((-10, -10, 100, 0, 0, 105), abs=1e-6)  # vertex (10,10,5) at x = y = 0: origin (-10, -10), z unchanged
+
+
+def test_vertex_pick_that_vanished_is_refused():
+    a, local = vertex_setup()  # setup
+    ref = am.vertex_ref(local["B"], (0, 0, 0))  # vertex at the origin
+    local["B"] = box(30, 30, 5)  # the part changed: corners now at 0 and 30 (the old corner (0,0,0) still exists)
+    am.resolve_ref(ref, local["B"])  # still found
+    ref2 = {"kind": "vertex", "p": [7.0, 7.0, 7.0]}  # nothing near this
+    with pytest.raises(FeatureError, match="no longer exists"):
+        am.resolve_ref(ref2, local["B"])  # refused
+
+
+def slot_setup(tab_lo, tab_hi, value=0.0):  # slot walls at x = 15 and x = 25 on A (datum planes), tab faces at local x = tab_lo, tab_hi on B (10 x 10 x 5) at (100, 0, 0)
+    a = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", 100, 0, 0)], [])  # components
+    local = {"A": box(40, 30, 10), "B": box(10, 10, 5)}  # shapes
+    d = am.datum_ref  # shorthand
+    a.mates.append(asm.Mate("width", "A", "B", ref_a=d("plane", (15, 0, 0), (1, 0, 0)), ref_a2=d("plane", (25, 0, 0), (1, 0, 0)), ref_b=d("plane", (tab_lo, 0, 0), (1, 0, 0)), ref_b2=d("plane", (tab_hi, 0, 0), (1, 0, 0)), value=value))  # slot and tab
+    return a, local  # result
+
+
+def test_width_mate_centres_the_tab_in_the_slot():
+    a, local = slot_setup(2.0, 8.0)  # tab 6 wide in a slot 10 wide
+    rep = asm.solve(a, local)  # solve
+    # slot mid-plane x = 20; tab mid-plane is at local x = 5, so the origin goes to x = 15; the tab faces then sit at 17 and 23, 2 mm from each wall
+    assert a.find("B").x == pytest.approx(15.0, abs=1e-6) and a.find("B").y == pytest.approx(0.0, abs=1e-9)  # centred, only x moves
+    assert not rep.warnings  # it fits
+    b, local = slot_setup(2.0, 8.0, value=1.0)  # offset 1 mm along +x
+    asm.solve(b, local)  # solve
+    assert b.find("B").x == pytest.approx(16.0, abs=1e-6)  # centre at 21
+
+
+def test_width_mate_warns_when_the_tab_is_wider_than_the_slot():
+    a, local = slot_setup(-1.0, 11.0)  # tab 12 wide, slot 10
+    rep = asm.solve(a, local)  # solve
+    assert any("wider than the slot" in w and "2.000 mm" in w for w in rep.warnings)  # 12 - 10 = 2
+    assert a.find("B").x == pytest.approx(15.0, abs=1e-6)  # still centred: tab mid-plane local 5 -> x = 20
+    c, local = slot_setup(2.0, 8.0)  # needs second faces
+    c.mates[0].ref_b2 = None  # removed
+    with pytest.raises(FeatureError, match="needs a picked"):
+        asm.solve(c, local)  # refused
+
+
+# ---- 3: one pass for position mates -------------------------------------------------------------------
+def test_position_mate_listed_after_a_geometric_mate_no_longer_breaks_it():
+    local = {"A": box(40, 30, 10), "B": box(40, 10, 5)}  # plate and a bar 40 x 10 x 5 lying along x
+    a = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", 0, 0, 50)], [rm("parallel", "A", "B", "axis_z", "axis_x"), asm.Mate("rest_on", "A", "B")])  # stand the bar up (its long axis parallel to z), then rest it on the plate
+    rep = asm.solve(a, local)  # one pass
+    x0, y0, z0, x1, y1, z1 = box_of(a, local, "B")  # where the bar is
+    # the bar stands on its 10 x 5 end: 40 mm tall, so z from 10 (top of the plate) to 50
+    assert (z0, z1) == pytest.approx((10.0, 50.0), abs=1e-5)  # rests on the plate top
+    assert (x1 - x0, y1 - y0) == pytest.approx((5.0, 10.0), abs=1e-3)  # upright footprint
+    assert rep.max_error < 1e-6  # all mates satisfied together
+
+
+def test_position_mate_conflicting_with_a_geometric_mate_is_named():
+    local = {"A": box(40, 30, 10), "B": box(10, 10, 5)}  # shapes
+    a = asm.Assembly([asm.Component("A", "part", fixed=True), asm.Component("B", "part", 0, 0, 50)], [rm("coincident", "A", "B", "top", "bottom", value=7.0), asm.Mate("rest_on", "A", "B")])  # 7 mm gap against touching
+    with pytest.raises(FeatureError, match="Conflicting mates"):
+        asm.solve(a, local)  # cannot both hold
+
+
+# ---- 4: mirrored components in mates ---------------------------------------------------------------------------
+def mirror_setup():  # seed P (10 x 10 x 5) at (100, 0, 20) mirrored in the yz plane at x = 0; a free block B above
+    a = asm.Assembly([asm.Component("Base", "part", fixed=True), asm.Component("P", "part", 100, 0, 20), asm.Component("B", "part", 0, 0, 50)], [])  # components
+    local = {"Base": box(10, 10, 2), "P": box(10, 10, 5), "B": box(10, 10, 5)}  # shapes (the mirror has none of its own)
+    import axiom.engines.assembly_structure as ast  # structure
+    ast.mirror_component(a, "P", "yz", 0.0)  # P-mirror-1
+    return a, local  # result
+
+
+def test_a_mirrored_component_can_be_mated_and_stays_put():
+    a, local = mirror_setup()  # setup
+    a.mates.append(asm.Mate("coincident", "P-mirror-1", "B", ref_a=am.rule_ref("centre"), ref_b=am.rule_ref("centre")))  # centre to centre
+    asm.solve(a, local)  # solve
+    # the seed's centre is (105, 5, 22.5); the yz mirror at x = 0 sends x to -x: (-105, 5, 22.5). B (10 x 10 x 5) centred there: x -110..-100, y 0..10, z 20..25
+    assert box_of(a, local, "B") == pytest.approx((-110, 0, 20, -100, 10, 25), abs=1e-6)  # B went to the mirror image
+    mirror_box = ft.bbox(asm.placed_shapes(a, local)["P-mirror-1"])  # the mirror image itself
+    assert mirror_box == pytest.approx((-110, 0, 20, -100, 10, 25), abs=1e-6)  # unmoved and coincident with B
+    assert (a.find("P").x, a.find("P").z) == (100.0, 20.0)  # the seed did not move either
+
+
+def test_face_mate_on_a_mirrored_component_keeps_orientation():
+    a, local = mirror_setup()  # setup
+    a.mates.append(rm("coincident", "P-mirror-1", "B", "top", "bottom"))  # B sits on the top of the mirrored block
+    asm.solve(a, local)  # solve
+    b = box_of(a, local, "B")  # where it is
+    assert (b[2], b[5]) == pytest.approx((25.0, 30.0), abs=1e-6)  # top of the mirror at z = 20 + 5
+    assert a.find("B").rx == pytest.approx(0.0, abs=1e-6) and a.find("B").ry == pytest.approx(0.0, abs=1e-6)  # not turned
+    assert a.find("B").x == pytest.approx(0.0, abs=1e-9)  # only z moved (the in-plane position is free)
+
+
+def test_seed_moved_by_a_mate_carries_its_mirror():
+    a, local = mirror_setup()  # setup
+    a.mates.append(rm("coincident", "Base", "P", "top", "bottom"))  # seed onto the base: z = 2 (base top)
+    a.mates.append(rm("coincident", "P-mirror-1", "B", "top", "bottom"))  # B on the mirror image
+    asm.solve(a, local)  # solve
+    assert a.find("P").z == pytest.approx(2.0, abs=1e-6)  # seed at the base top
+    b = box_of(a, local, "B")  # B
+    assert (b[2], b[5]) == pytest.approx((7.0, 12.0), abs=1e-6)  # the mirror followed the seed down: top at 2 + 5 = 7

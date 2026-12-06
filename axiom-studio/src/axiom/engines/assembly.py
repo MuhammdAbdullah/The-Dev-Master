@@ -10,7 +10,7 @@ from pathlib import Path  # files
 
 from .features import FeatureError, bbox, volume  # shared helpers
 
-LIMITS = ("Position mates (rest on, beside, centre) are applied in order. Geometric mates (coincident, concentric, parallel, perpendicular, angle, distance, lock, hinge, slider) are solved together by damped least squares from the current placement: the result is the solution nearest the start, not necessarily the only one, and a bad start can end in a conflict report. "
+LIMITS = ("All mates, position mates (rest on, beside, centre; turned into point-on-plane mates from the bounding box at the start of the solve) and geometric mates (coincident, concentric, parallel, perpendicular, angle, distance, width, lock, hinge, slider) alike, are solved together in listed order by damped least squares from the current placement: the result is the solution nearest the start. Alternate solutions (flipped face, reversed axis) are found by assembly_alt.alternates, not by the plain solve; a bad start can still end in a conflict report. "
           "Interference is a volume overlap of the exact solids; clearance is the smallest distance between them.")  # honest limits
 TOUCH_MM3 = 1e-3  # overlaps below this volume count as touching, not interfering
 
@@ -60,6 +60,9 @@ class Mate:  # one position relationship; solved in order, b moves
     link_b: str = ""  # gear and rack-pinion: driven joint name
     state: dict | None = None  # reference data stored when the mate was first solved (lock pose, joint zero)
     suppressed: bool = False  # kept in the list but not solved
+    sense: int = 0  # axis pairs (concentric, hinge-like): 0 = nearest sense, +1 = axes point the same way, -1 = opposite (the "flipped" solution)
+    ref_a2: dict | None = None  # width mate: second face on a (the other wall of the slot)
+    ref_b2: dict | None = None  # width mate: second face on b (the other face of the tab)
 
 
 @dataclass  # plain record

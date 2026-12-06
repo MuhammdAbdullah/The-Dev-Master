@@ -9,7 +9,7 @@ import math  # trig
 from dataclasses import dataclass, field  # records
 
 from . import assembly_math as m3  # vectors and least squares
-from .assembly import Assembly, Component, Mate, MATE_KINDS, solve_position_mate  # data model
+from .assembly import Assembly, Component, Mate, MATE_KINDS, place  # data model
 from .features import FeatureError, bbox  # errors
 
 GEOMETRIC_KINDS = {  # mate kind -> what it does
@@ -19,6 +19,7 @@ GEOMETRIC_KINDS = {  # mate kind -> what it does
     "perpendicular": "Two directions (face normals or axes) are at right angles",
     "angle": "The angle between two directions (face normals or axes) equals the value, degrees",
     "distance": "Distance between two picks equals the value, mm",
+    "width": "Centre a tab in a slot: the mid-plane between two tab faces (b) lies on the mid-plane between two slot walls (a); the value is an offset along the wall normal, mm",
     "lock": "b keeps the pose relative to a that it has now",
     "hinge": "Concentric axes, fixed along the axis, free to turn: the value is the angle from where it was made (degrees)",
     "slider": "Parallel axes on one line, no turning, free to slide: the value is the travel from where it was made (mm)",
@@ -91,6 +92,30 @@ def datum_ref(type_: str, p, d=(0.0, 0.0, 1.0)) -> dict:  # explicit geometry in
     return {"kind": "datum", "type": type_, "p": list(p), "d": list(d)}  # reference
 
 
+VERTEX_TOL_MM = 0.5  # a stored vertex pick is found again when a vertex lies this close to where it was
+
+
+def _vertices(shape) -> list[tuple[float, float, float]]:  # every vertex of a shape
+    from OCP.BRep import BRep_Tool  # point of a vertex
+    from OCP.TopAbs import TopAbs_VERTEX  # type
+    from OCP.TopExp import TopExp_Explorer  # walker
+    from OCP.TopoDS import TopoDS  # cast
+    out, ex = [], TopExp_Explorer(shape, TopAbs_VERTEX)  # result and walker
+    while ex.More():  # each vertex
+        p = BRep_Tool.Pnt_s((TopoDS.Vertex_s(ex.Current()) if hasattr(TopoDS, "Vertex_s") else TopoDS.Vertex(ex.Current())))  # point
+        out.append((p.X(), p.Y(), p.Z()))  # keep
+        ex.Next()  # next
+    return out  # vertices
+
+
+def vertex_ref(shape, point) -> dict:  # a pick of the vertex of a shape nearest to a point (the part's own coordinates); stored by position
+    verts = _vertices(shape)  # all
+    if not verts:  # none
+        raise FeatureError("The shape has no vertices to pick")  # clear error
+    v = min(verts, key=lambda q: m3.norm(m3.sub(q, point)))  # nearest
+    return {"kind": "vertex", "p": [v[0], v[1], v[2]]}  # reference
+
+
 RULES = ("top", "bottom", "front", "back", "left", "right", "axis_x", "axis_y", "axis_z", "origin", "centre")  # rule names
 
 
@@ -148,6 +173,12 @@ def resolve_ref(ref: dict | None, shape) -> Ref:  # geometry of a stored referen
         idx = topo.resolve(ref["desc"])  # follow the pick
         g = _face_geometry(topo, idx) if kind == "face" else _edge_geometry(topo, idx)  # geometry
         return Ref(g.type, tuple(g.p), m3.unit(g.d) if g.type != "point" else (0.0, 0.0, 0.0))  # normalised
+    if kind == "vertex":  # a picked vertex, found again by position
+        verts = _vertices(shape)  # all
+        best = min(verts, key=lambda q: m3.norm(m3.sub(q, tuple(ref["p"])))) if verts else None  # nearest
+        if best is None or m3.norm(m3.sub(best, tuple(ref["p"]))) > VERTEX_TOL_MM:  # moved away or gone
+            raise FeatureError(f"The picked vertex at {tuple(round(v, 3) for v in ref['p'])} no longer exists (nothing within {VERTEX_TOL_MM} mm). Pick it again.")  # clear error
+        return Ref("point", tuple(best), (0.0, 0.0, 0.0))  # point
     raise FeatureError(f"Unknown reference kind '{kind}'")  # corrupt file
 
 
@@ -178,6 +209,8 @@ def _axis_sign(pa: Pose, ra: Ref, pb: Pose, rb: Ref) -> float:  # +1 when the ax
 
 
 def _residual(m: Mate, pa: Pose, pb: Pose, ra: Ref, rb: Ref, L: float, sigma: float | None, vals: dict) -> list[float]:  # residuals of one geometric mate, mm-equivalent
+    if m.kind in MATE_KINDS:  # legacy position mate
+        return _position_residual(m, pa, pb, vals)  # on the bounding boxes
     pwa, dwa = _w(pa, ra)  # a in the world
     pwb, dwb = _w(pb, rb)  # b in the world
     k = m.kind  # shorthand
@@ -237,6 +270,14 @@ def _residual(m: Mate, pa: Pose, pb: Pose, ra: Ref, rb: Ref, L: float, sigma: fl
         else:  # angle between the directions
             ang = math.atan2(math.sqrt(m3.dot(m3.cross(dwa, dwb), m3.cross(dwa, dwb)) + 1e-24), m3.dot(dwa, dwb))  # 0..pi
             out.append(L * (ang - math.radians(m.value)))  # difference
+    elif k == "width":  # tab centred in a slot
+        ra2, rb2 = vals["ra2"], vals["rb2"]  # second faces
+        pa2, _ = _w(pa, ra2)  # second slot wall
+        pb2, _ = _w(pb, rb2)  # second tab face
+        out += [L * v for v in m3.cross(dwa, dwb)]  # tab faces parallel to the slot walls
+        mid_a = m3.scale(m3.add(pwa, pa2), 0.5)  # mid-plane point of the slot
+        mid_b = m3.scale(m3.add(pwb, pb2), 0.5)  # mid-plane point of the tab
+        out.append(m3.dot(dwa, m3.sub(mid_b, mid_a)) - m.value)  # mid-planes coincide (or differ by the offset)
     elif k == "lock":  # keep the stored relative pose
         st = m.state or {}  # stored
         rrel = [st["R"][0:3], st["R"][3:6], st["R"][6:9]]  # relative rotation
@@ -261,20 +302,6 @@ def _residual(m: Mate, pa: Pose, pb: Pose, ra: Ref, rb: Ref, L: float, sigma: fl
     else:  # nothing geometric
         raise FeatureError(f"Mate '{k}' has no geometry to solve")  # clear error
     return out  # equations
-
-
-def _snap(m: Mate, poses: dict, free: set, ra: Ref, rb: Ref) -> None:  # turn a free component so that two face normals start in the wanted sense (the least-squares step cannot flip a normal)
-    if not (m.kind in ("coincident", "distance") and ra.type == "plane" and rb.type == "plane"):  # only face to face
-        return  # nothing to do
-    pa, pb = poses[m.a], poses[m.b]  # poses
-    na, nb = m3.matvec(pa[0], ra.d), m3.matvec(pb[0], rb.d)  # world normals
-    want = m3.scale(na, -1.0 if not m.flip else 1.0)  # b's normal should be this
-    if m.b in free:  # turn b
-        r = m3.align(nb, want)  # rotation
-        poses[m.b] = (m3.matmul(r, pb[0]), m3.matvec(r, pb[1]))  # about the world origin; translation is fixed by the least squares
-    elif m.a in free:  # turn a
-        r = m3.align(na, m3.scale(nb, -1.0 if not m.flip else 1.0))  # rotation
-        poses[m.a] = (m3.matmul(r, pa[0]), m3.matvec(r, pa[1]))  # turn
 
 
 def _joint_state(m: Mate, pa: Pose, pb: Pose, ra: Ref, rb: Ref) -> dict:  # reference data of a hinge or slider, from the poses at the time it is made
@@ -317,13 +344,62 @@ def set_links(asm: Assembly) -> None:  # make linked joint values follow their d
             joints[m.link_b].value = m.ratio * joints[m.link_a].value  # driven follows
 
 
-def solve_all(asm: Assembly, local: dict) -> SolveReport:  # solve every mate; raises FeatureError on conflict
+_MIRROR_NORMAL = {"xy": (0.0, 0.0, 1.0), "yz": (1.0, 0.0, 0.0), "xz": (0.0, 1.0, 0.0)}  # world plane normals
+
+
+def mirror_pose(seed: Pose, plane: str, offset: float) -> Pose:  # pose of a mirror image: world point x -> S x + 2 offset n with S = I - 2 n n^T (an improper rotation, so a mirrored component is a fixed transform of its seed)
+    n = _MIRROR_NORMAL.get(plane)  # normal
+    if n is None:  # unknown
+        raise FeatureError(f"Mirror plane must be xy, yz or xz, not '{plane}'")  # clear error
+    s = [[(1.0 if i == j else 0.0) - 2.0 * n[i] * n[j] for j in range(3)] for i in range(3)]  # reflection matrix
+    return (m3.matmul(s, seed[0]), m3.add(m3.matvec(s, seed[1]), m3.scale(n, 2.0 * offset)))  # reflected pose
+
+
+def _source_shape(asm: Assembly, local: dict, name: str):  # the unplaced shape of a component; a mirror image uses its seed's shape
+    if name in local:  # known
+        return local[name]  # shape
+    c = asm.find(name)  # component
+    if c.mirror_of and c.mirror_of in local:  # mirror image
+        return local[c.mirror_of]  # the seed's part
+    raise FeatureError(f"Component '{name}' has no shape yet")  # clear error
+
+
+def _pose_now(asm: Assembly, c: Component) -> Pose:  # pose of a component, a mirror image through its seed
+    return mirror_pose(pose_of(asm.find(c.mirror_of)), c.mirror_plane, c.mirror_offset) if c.mirror_of else pose_of(c)  # reflected or own
+
+
+def _wbox(pose: Pose, lb: tuple) -> tuple[list[float], list[float]]:  # world box of a component: the 8 corners of its unplaced bounding box moved by the pose (exact for turns of 0, 90, 180, 270 degrees; larger than the exact box for other turns)
+    x0, y0, z0, x1, y1, z1 = lb  # local extent
+    pts = [m3.add(m3.matvec(pose[0], (x, y, z)), pose[1]) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]  # corners
+    return [min(p[i] for p in pts) for i in range(3)], [max(p[i] for p in pts) for i in range(3)]  # min and max
+
+
+def _position_residual(m: Mate, pa: Pose, pb: Pose, vals: dict) -> list[float]:  # a legacy position mate as equations on the bounding boxes, solved in the same pass as every other mate
+    lo_a, hi_a = _wbox(pa, vals["ba"])  # a's box now
+    lo_b, hi_b = _wbox(pb, vals["bb"])  # b's box now
+    k = m.kind  # shorthand
+    if k == "rest_on":  # b's bottom on a's top plus the gap
+        return [lo_b[2] - (hi_a[2] + m.gap)]  # z
+    if k == "under":  # b's top under a's bottom
+        return [hi_b[2] - (lo_a[2] - m.gap)]  # z
+    if k == "beside_x":  # b's start at a's end
+        return [lo_b[0] - (hi_a[0] + m.gap)]  # x
+    if k == "beside_y":  # b's start at a's end
+        return [lo_b[1] - (hi_a[1] + m.gap)]  # y
+    if k == "centre_xy":  # centres level
+        return [(lo_b[i] + hi_b[i]) / 2 - (lo_a[i] + hi_a[i]) / 2 for i in (0, 1)]  # x and y
+    if k == "flush_bottom":  # bottoms level
+        return [lo_b[2] - lo_a[2]]  # z
+    raise FeatureError(f"Unknown mate '{k}'")  # clear error
+
+
+def solve_all(asm: Assembly, local: dict) -> SolveReport:  # solve every mate in ONE pass, in listed order; raises FeatureError on conflict
     report = SolveReport()  # result
     names = {c.name for c in asm.components}  # known
     held = _held(asm)  # not moved
-    geo: list[int] = []  # indices of geometric mates, in order
+    items: list[tuple[Mate, int]] = []  # (mate to solve, index of the listed mate it comes from), in order
     names_seen: dict[str, int] = {}  # joint names
-    for i, m in enumerate(asm.mates):  # first pass: validate and run position mates
+    for i, m in enumerate(asm.mates):  # validate and collect
         if m.kind not in MATE_KINDS and m.kind not in GEOMETRIC_KINDS:  # unknown
             raise FeatureError(f"Unknown mate '{m.kind}'")  # clear error
         if m.suppressed:  # skipped
@@ -339,15 +415,10 @@ def solve_all(asm: Assembly, local: dict) -> SolveReport:  # solve every mate; r
             if m.name in names_seen:  # twice
                 raise FeatureError(f"Two mates are called '{m.name}'; joint names must be unique")  # clear error
             names_seen[m.name] = i  # remember
-        if m.kind in MATE_KINDS:  # position mate
-            solve_position_mate(asm, m, local)  # old behaviour
-        else:  # geometric
-            geo.append(i)  # solve together
+        items.append((m, i))  # every mate, position or geometric, joins the same pass
     set_links(asm)  # linked joint values
-    if geo:  # least squares
-        _solve_geometric(asm, local, geo, held, report)  # move components
-    elif asm.mates:  # only position mates
-        pass  # done
+    if items:  # least squares
+        _solve_geometric(asm, local, items, held, report)  # move components
     from . import assembly_structure as ast  # patterns
     ast.rebuild_patterns(asm)  # members follow their seed
     seeds = {p.name: p.seed for p in asm.patterns}  # pattern -> seed
@@ -369,90 +440,156 @@ def _scene_size(asm: Assembly, local: dict) -> float:  # model size L used to pu
     return best  # mm
 
 
-def _solve_geometric(asm: Assembly, local: dict, geo: list[int], held: set, report: SolveReport) -> None:  # incremental least squares over the geometric mates
+def _forced_sense(m: Mate) -> float | None:  # +1 / -1 when the user (or an alternate) fixed the sense of an axis pair, None for the nearest one
+    if m.flip:  # flipped
+        return -1.0  # opposite
+    return float(m.sense) if m.sense else None  # explicit or free
+
+
+def _snap(m: Mate, poses: dict, free: set, ra: Ref, rb: Ref) -> None:  # turn a free component so that two face normals or two axes start in the wanted sense (the least-squares step cannot flip a direction)
+    forced = _forced_sense(m)  # wanted axis sense
+    if m.kind in ("coincident", "distance") and ra.type == "plane" and rb.type == "plane":  # face to face
+        sa = -1.0 if not m.flip else 1.0  # b's normal times this should equal a's
+    elif forced is not None and ra.type == "axis" and rb.type == "axis" and m.kind in ("coincident", "distance", "concentric"):  # axes
+        sa = forced  # b's axis = forced * a's axis
+    else:  # nothing to do
+        return  # done
+    pa, pb = poses[m.a], poses[m.b]  # poses
+    na, nb = m3.matvec(pa[0], ra.d), m3.matvec(pb[0], rb.d)  # world directions
+    if m.b in free:  # turn b about its picked point (the pick stays where it is)
+        r = m3.align(nb, m3.scale(na, sa))  # rotation
+        pw = _w(pb, rb)[0]  # the pick in the world
+        poses[m.b] = (m3.matmul(r, pb[0]), m3.add(m3.matvec(r, m3.sub(pb[1], pw)), pw))  # turned about the pick
+    elif m.a in free:  # turn a about its picked point
+        r = m3.align(na, m3.scale(nb, sa))  # rotation
+        pw = _w(pa, ra)[0]  # the pick in the world
+        poses[m.a] = (m3.matmul(r, pa[0]), m3.add(m3.matvec(r, m3.sub(pa[1], pw)), pw))  # turn
+
+
+def _solve_geometric(asm: Assembly, local: dict, items: list, held: set, report: SolveReport) -> None:  # incremental least squares over the geometric mates; items = [(mate, listed index)]
     L = _scene_size(asm, local)  # scale
     poses: dict[str, Pose] = {c.name: pose_of(c) for c in asm.components}  # current
+    derived = {c.name: c for c in asm.components if c.mirror_of}  # mirror images: a fixed transform of their seed
+
+    def refresh_mirrors(cur: dict) -> None:  # recompute the mirror poses from their seeds
+        for n, c in derived.items():  # each
+            if c.mirror_of in cur:  # seed known
+                cur[n] = mirror_pose(cur[c.mirror_of], c.mirror_plane, c.mirror_offset)  # reflected
+    refresh_mirrors(poses)  # start state
+    held = set(held) | set(derived)  # a mirror image never moves by itself
+    ms = [m for m, _ in items]  # the mates, by position in this pass
+    label = [i for _, i in items]  # listed index of each
+
+    def describe(k: int) -> str:  # "mate 3 (concentric: Shaft to Housing)"
+        return _describe(asm, label[k])  # the listed mate it belongs to
     refs: dict[int, tuple[Ref, Ref]] = {}  # resolved picks
-    for i in geo:  # each
-        m = asm.mates[i]  # mate
-        if m.kind == "lock":  # lock needs no picks
-            refs[i] = (Ref("point", (0, 0, 0)), Ref("point", (0, 0, 0)))  # unused
+    extra: dict[int, dict] = {}  # second picks of width mates
+    for k, m in enumerate(ms):  # each
+        if m.kind == "lock" or m.kind in MATE_KINDS:  # no picks needed
+            refs[k] = (Ref("point", (0, 0, 0)), Ref("point", (0, 0, 0)))  # unused
+            if m.kind in MATE_KINDS:  # position mates work on the bounding boxes
+                extra[k] = {"ba": bbox(_source_shape(asm, local, m.a)), "bb": bbox(_source_shape(asm, local, m.b))}  # unplaced boxes
             continue  # next
         try:  # picks may have vanished
-            refs[i] = (resolve_ref(m.ref_a, local[m.a]), resolve_ref(m.ref_b, local[m.b]))  # geometry
+            sa, sb = _source_shape(asm, local, m.a), _source_shape(asm, local, m.b)  # shapes
+            refs[k] = (resolve_ref(m.ref_a, sa), resolve_ref(m.ref_b, sb))  # geometry
+            if m.kind == "width":  # a slot and a tab: second faces too
+                extra[k] = {"ra2": resolve_ref(m.ref_a2, sa), "rb2": resolve_ref(m.ref_b2, sb)}  # geometry
+                for r in (refs[k][0], refs[k][1], extra[k]["ra2"], extra[k]["rb2"]):  # all must be flat
+                    if r.type != "plane":  # not a flat face
+                        raise FeatureError("Width needs two flat faces on each component (the slot walls and the tab faces)")  # clear error
         except FeatureError as exc:  # explain which mate
-            raise FeatureError(f"{_describe(asm, i).capitalize()}: {exc}") from None  # clear error
+            raise FeatureError(f"{describe(k).capitalize()}: {exc}") from None  # clear error
     movable: list[str] = []  # components with unknowns, in order
     connected: dict[str, str] = {}  # union-find parent for loop counting
+
     def root(n: str) -> str:  # find
         connected.setdefault(n, n)  # new
         while connected[n] != n:  # climb
             connected[n] = connected[connected[n]]  # compress
             n = connected[n]  # next
         return n  # root
-    for i in geo:  # who may move
-        m = asm.mates[i]  # mate
+    for m in ms:  # who may move
         mover = m.b if m.b not in held else (m.a if m.a not in held else None)  # b moves; a only when b is held
         if mover and mover not in movable:  # new
             movable.append(mover)  # keep
     free_set = set(movable)  # lookup
     # reference data for locks and joints comes from the placement before solving
-    for i in geo:  # each
-        m = asm.mates[i]  # mate
+    for k, m in enumerate(ms):  # each
         if m.state is None:  # first time
             if m.kind == "lock":  # relative pose now
                 m.state = _lock_state(poses[m.a], poses[m.b])  # store
             elif m.kind in JOINT_KINDS:  # zero position
-                m.state = _joint_state(m, poses[m.a], poses[m.b], *refs[i])  # store
+                m.state = _joint_state(m, poses[m.a], poses[m.b], *refs[k])  # store
     sigma_of: dict[int, float] = {}  # sense of axis pairs, fixed per mate at its first solve this call
     prev_rank = 0  # rank before the mate
     active: list[int] = []  # mates solved so far
     var_names: list[str] = []  # components with unknowns so far
     last_jac = None  # Jacobian at the end
-    for k, i in enumerate(geo):  # add the mates one at a time
-        m = asm.mates[i]  # mate
-        active.append(i)  # now included
+    for k, m in enumerate(ms):  # add the mates one at a time
+        active.append(k)  # now included
         for n in (m.a, m.b):  # new unknowns
             if n in free_set and n not in var_names:  # movable and not yet a variable
                 var_names.append(n)  # add
-        ra, rb = refs[i]  # picks
-        _snap(m, poses, free_set, ra, rb)  # flip a face normal if needed
-        if ra.type == "axis" and rb.type == "axis" and i not in sigma_of:  # axis pairs
-            sigma_of[i] = _axis_sign(poses[m.a], ra, poses[m.b], rb)  # nearest sense
+        ra, rb = refs[k]  # picks
+        _snap(m, poses, free_set, ra, rb)  # turn to the wanted sense if needed
+        refresh_mirrors(poses)  # a turned seed moves its images
+        if ra.type == "axis" and rb.type == "axis" and k not in sigma_of:  # axis pairs
+            forced = _forced_sense(m) if m.kind in ("coincident", "distance", "concentric") else None  # fixed by the user
+            sigma_of[k] = forced if forced is not None else _axis_sign(poses[m.a], ra, poses[m.b], rb)  # forced or nearest sense
         base = {n: poses[n] for n in var_names}  # starting poses of the unknowns
+
         def build(x: list[float], base=base, names_=tuple(var_names), act=tuple(active)) -> list[float]:  # residuals for the unknown vector x
             cur = dict(poses)  # all poses
             for j, n in enumerate(names_):  # each unknown
                 v = x[6 * j: 6 * j + 6]  # its six numbers
                 r0, t0 = base[n]  # start
                 cur[n] = (m3.matmul(m3.rotvec((v[0] / L, v[1] / L, v[2] / L)), r0), (t0[0] + v[3], t0[1] + v[4], t0[2] + v[5]))  # rotate and move
+            refresh_mirrors(cur)  # images follow their seeds
             res: list[float] = []  # all equations
             for a in act:  # each active mate
-                mm = asm.mates[a]  # mate
-                res += _residual(mm, cur[mm.a], cur[mm.b], refs[a][0], refs[a][1], L, sigma_of.get(a), {})  # its equations
+                mm = ms[a]  # mate
+                res += _residual(mm, cur[mm.a], cur[mm.b], refs[a][0], refs[a][1], L, sigma_of.get(a), extra.get(a, {}))  # its equations
             return res  # residuals
-        x0 = [0.0] * (6 * len(var_names))  # no move yet
-        x, r, iters = m3.least_squares(build, x0)  # solve
+        nv = len(var_names)  # components with unknowns
+
+        def expand(y: list[float]) -> list[float]:  # translation-only unknowns -> the full vector (no turning)
+            return [0.0 if q % 6 < 3 else y[3 * (q // 6) + q % 6 - 3] for q in range(6 * nv)]  # rotation parts zero
+        y, r, iters = m3.least_squares(lambda yy: build(expand(yy)), [0.0] * (3 * nv))  # first try to satisfy everything by moving only: the nearest solution turns nothing it need not turn
+        x = expand(y)  # as a full vector
+        if max((abs(v) for v in r), default=0.0) > 1e-9:  # turning is needed
+            x, r, iters = m3.least_squares(build, [0.0] * (6 * nv))  # full six unknowns each
         report.iterations = iters  # note
         for j, n in enumerate(var_names):  # keep the result
             v = x[6 * j: 6 * j + 6]  # numbers
             r0, t0 = base[n]  # start
             poses[n] = (m3.matmul(m3.rotvec((v[0] / L, v[1] / L, v[2] / L)), r0), (t0[0] + v[3], t0[1] + v[4], t0[2] + v[5]))  # new pose
+        refresh_mirrors(poses)  # images follow
         err = max((abs(v) for v in r), default=0.0)  # worst equation
         report.max_error = err  # note
         if err > 1e-4:  # cannot be satisfied together
-            others = [j for j in active[:-1] if {asm.mates[j].a, asm.mates[j].b} & {m.a, m.b}]  # earlier mates on the same components
-            raise FeatureError(f"Conflicting mates: {_describe(asm, i)} cannot be satisfied together with " + (", ".join(_describe(asm, j) for j in others) if others else "the earlier mates") + f" (remaining error {err:.4g} mm). Remove or suppress one of them.")  # clear error
+            others = [j for j in active[:-1] if {ms[j].a, ms[j].b} & {m.a, m.b} and label[j] != label[k]]  # earlier mates on the same components
+            names_ = list(dict.fromkeys(describe(j) for j in others))  # once each
+            raise FeatureError(f"Conflicting mates: {describe(k)} cannot be satisfied together with " + (", ".join(names_) if names_ else "the earlier mates") + f" (remaining error {err:.4g} mm). Remove or suppress one of them.")  # clear error
         jac = m3.jacobian(build, x, r) if var_names else []  # derivatives at the solution
         rank, _null = m3.rank_and_null(jac, 6 * len(var_names), RANK_TOL) if var_names else (0, [])  # independent equations
         a_root, b_root = root(m.a), root(m.b)  # groups
         if a_root == b_root:  # joins parts that are already joined
-            report.loops += 1  # a loop
+            report.loops += 1 if label[k] not in label[:k] else 0  # a loop (a mate made of several equations counts once)
         else:  # first connection
             connected[a_root] = b_root  # merge
         if rank == prev_rank and k > 0 and var_names:  # nothing removed
-            report.redundant.append(f"{_describe(asm, i)} removes no freedom (already implied by the earlier mates)")  # over-defined
+            text = f"{describe(k)} removes no freedom (already implied by the earlier mates)"  # message
+            if text not in report.redundant:  # once
+                report.redundant.append(text)  # over-defined
         prev_rank, last_jac = rank, (jac, var_names)  # remember
+        if m.kind == "width":  # tab and slot: say when the tab does not fit
+            ra2, rb2 = extra[k]["ra2"], extra[k]["rb2"]  # second faces
+            n = m3.matvec(poses[m.a][0], ra.d)  # slot normal in the world
+            w_slot = abs(m3.dot(n, m3.sub(_w(poses[m.a], ra2)[0], _w(poses[m.a], ra)[0])))  # slot width
+            w_tab = abs(m3.dot(n, m3.sub(_w(poses[m.b], rb2)[0], _w(poses[m.b], rb)[0])))  # tab width
+            if w_tab > w_slot + 1e-6:  # does not fit
+                report.warnings.append(f"{describe(k)}: the tab ({w_tab:.3f} mm) is wider than the slot ({w_slot:.3f} mm) by {w_tab - w_slot:.3f} mm")  # note
     for n, p in poses.items():  # write back
         if n in free_set:  # only what moved
             set_pose(asm.find(n), p)  # component
@@ -461,8 +598,6 @@ def _solve_geometric(asm: Assembly, local: dict, geo: list[int], held: set, repo
         _rank, null = m3.rank_and_null(jac, 6 * len(vn), RANK_TOL)  # null space
         report.dof = len(null)  # degrees of freedom
         report.moving = [n for j, n in enumerate(vn) if any(abs(v[6 * j + q]) > 1e-6 for v in null for q in range(6))]  # who can still move
-    for n in free_set:  # every movable component without any mate would show here
-        pass  # (unmated components have no unknowns)
 
 
 # ---- joints: drive, limits, links -----------------------------------------------------------------
