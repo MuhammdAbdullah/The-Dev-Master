@@ -1,6 +1,6 @@
 # Axiom Studio roadmap
 
-Last updated: 5 December 2026. What is left, in the order it should be done. Status of what exists today is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+Last updated: 6 December 2026. What is left, in the order it should be done. Status of what exists today is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 The goal: one Windows app where both acceptance projects (Robot buggy RB-1 and Factory test cell FC-1) are built end to end, in simulation and on real hardware, with no other program opened.
 
@@ -39,6 +39,15 @@ These block real-world testing. Nothing on this list can be done from the cloud.
 8. **Co-simulation Run button.** One clock for SPICE, virtual MCU, PLC, fluid, factory and HMI; Device Bridge for every part, one at a time.
 9. **Acceptance projects end to end.** RB-1: real board, ROS 2 and Gazebo running from Axiom, Nav2 to a goal, line following. FC-1: real PLC, real motor driver, MoveIt 2 arm, operator touchscreen.
 10. **Polish.** Learn mode lessons, Field mode large controls, performance on your PC, remaining Documents outputs (XLSX, wiring pack, firmware release, test report), Part builder OCR, Renode and Gazebo models.
+
+## Gaps against the paid reference tools (added 6 December 2026)
+
+A feature-by-feature review of LTspice, Altium Designer, SOLIDWORKS, Factory I/O, EPLAN Electric P8 and TIA Portal is in [PAID_TOOL_GAPS.md](PAID_TOOL_GAPS.md), with the open-source engine for each feature, Axiom's status and the cross-tool links (PCB to CAD, electrical to PLC, PLC to factory). Its to-do list, most used first:
+
+- **Tier 1 (daily):** simulate from the drawn schematic with click-to-probe; sketch constraint solver and 3D picking; merge open CAD PRs 13, 14, 21-26; IEC symbols, mouse wiring and cross-references in Electrical; electrical PDF with terminal and cable diagrams; push-and-shove routing, diff pairs, length tuning; PLC device tree from GSDML; PLC cross-reference, DB/OB/UDT model and libraries; more factory parts; 10 ready training scenes.
+- **Tier 2 (weekly):** live two-way PCB-CAD sync with IDX/IDF export; AutomationML and PLCopen XML exchange; co-simulation Run button with FMI import; sweep, loft, reference geometry, configurations; sheet metal; schematic hierarchy, buses, variants; ODB++, IPC-2581, output jobs; electrical macros; factory physics and failure injection; HMI alarms, trends, recipes; switching-supply efficiency tools; modal, buckling, fatigue on real CAD bodies.
+- **Tier 3 (specialist):** Git-based revisions and compare; weldments, surfaces, threads; 3D panel wire routing and NC data; harness and multi-board; PLC unit tests, trace, diagnostics; motion technology objects; design importers; translation and change of standard; rendering, CAM, tolerance stack-up; factory SDK and PLCSIM Advanced link.
+- **Not planned:** downloading into Siemens, Rockwell, Mitsubishi or Omron CPUs (vendor tools only), certified safety programs, encrypted vendor SPICE models.
 
 ## Items carried from each workspace
 
