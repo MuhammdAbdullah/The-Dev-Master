@@ -31,6 +31,8 @@ dependencies = [
   "pyserial>=3.5",
   # Copper geometry for the PCB editor (clearance, pours, DRC, 3D board)
   "shapely>=2.0",
+  # Game engine for the Factory 3D view and Bullet rigid-body physics (BSD-3; Bullet zlib)
+  "panda3d>=1.10.16",
 ]
 
 # Optional extras

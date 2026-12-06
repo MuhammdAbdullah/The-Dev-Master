@@ -131,8 +131,9 @@ def build_fc1_scene() -> fs.Scene:  # the FC-1 cell layout (metres; placeholder 
     s.add(fs.Encoder("ENC1", 0.1, -0.3, conveyor="CV1", ppm=100.0, tag="CV1_Count"))  # belt encoder
     s.add(fs.VisionSensor("CAM1", 1.4, 0.0, tag="Vision_Code"))  # vision sensor at the infeed
     s.add(fs.Scale("SC1", 4.85, 0.0, w=0.3, h=0.5, tag="Box_Grams"))  # scale under the end stop
-    s.add(fs.RobotArm("Arm", 5.4, 0.6, pick_x=4.9, pick_y=0.0, place_x=6.2, place_y=0.6, start_tag="Arm_Start", busy_tag="Arm_Busy", done_tag="Arm_Done"))  # arm
-    s.add(fs.Bin("Out", 6.2, 0.6, w=0.6, h=0.6))  # good parts bin
+    s.add(fs.RobotArm("Arm", 5.4, 0.6, pick_x=4.9, pick_y=0.0, place_x=6.2, place_y=0.6, start_tag="Arm_Start", busy_tag="Arm_Busy", done_tag="Arm_Done",  # arm
+                       place_cols=3, place_rows=3, place_pitch=0.25))  # places boxes in a 3 x 3 grid so real boxes do not pile on one spot
+    s.add(fs.Bin("Out", 6.2, 0.6, w=1.0, h=1.0))  # good parts bin (1 m square: real boxes dropped on one spot spread out and pile up)
     s.add(fs.LightTower("Stack", 0.0, 1.0, red_tag="Lamp_Red", amber_tag="Lamp_Amber", green_tag="Lamp_Green"))  # stack light
     s.add(fs.Button("Start_PB", -0.6, 1.0, tag="Start_PB"))  # start button
     s.add(fs.Button("Stop_PB", -0.6, 0.8, tag="Stop_PB", normally_closed=True))  # stop button
@@ -310,7 +311,12 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         self.pacer: RealTimePacer | None = None  # wall-clock pacing of the co-simulation (None = not paced)
         self.speed = 1.0  # 1.0 real time, 0.5 slower, 2.0 faster, 0 = as fast as possible
         self.link = hw_link.HardwareLink()  # hardware link (simulation only until connected)
+        self.physics = True  # rigid-body physics (Bullet in Panda3D) when installed; False = 2D kinematic model
         self.reload()  # read files
+
+    def apply_physics(self) -> bool:  # put the scene on physics or on the 2D model as chosen; True when physics is running
+        ok = self.scene.enable_physics(self.physics)  # switch (False when the engine is missing)
+        return self.physics and ok  # what is in use
 
     def reload(self) -> None:  # read the PLC and scene files
         plc_path = self.project.path(PLC_FILE)  # PLC file
@@ -365,6 +371,7 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
     def start_cosim(self) -> Any:  # compile, start the PLC and link it to the scene (or let real hardware drive it)
         if self.link.mode in ("hil", "monitor") and self.link.active:  # real hardware in charge
             self.scene.reset()  # fresh scene
+            self.apply_physics()  # physics or 2D model
             self.cosim = hw_link.LinkCoSim(self.scene, self.link)  # scene driven by the link
             self.pacer = RealTimePacer(self.cosim.tick, self.cosim.tick_ms, 1.0)  # real hardware runs in real time only
             return _LinkStart()  # nothing to compile here
@@ -372,6 +379,7 @@ class CellSession:  # one PLC project, scene, runtime and comms per open Axiom p
         if not result.ok:  # errors
             return result  # caller shows them
         self.scene.reset()  # fresh scene
+        self.apply_physics()  # physics or 2D model (rebuilds the bodies from the layout)
         self.driver = MotorDriverModel()  # driver on RS-485
         extra = [self.driver, self._comms_tick]  # per-tick extras
         self.cosim = fs.CoSim(self.scene, self.runtime, extra)  # link

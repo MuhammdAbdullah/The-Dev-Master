@@ -119,10 +119,15 @@ def wiring_add_device(page) -> None:  # Alt+Ins: add the device kind chosen in t
 
 
 # ---------------------------------------------------------------- Factory scene
-def factory_delete(page) -> None:  # Del: remove the selected part (edit mode only)
-    if page.view.selected and not page.running:  # something selected and not running
-        page.session.scene.remove(page.view.selected)  # remove
-        page.view.selected = None  # nothing selected
+def factory_delete(page) -> None:  # Del: remove the selected part (edit mode only, one undo step)
+    name = page.view.selected or getattr(page.view3d, "selected", None)  # selected in 2D or 3D
+    if name and name in page.session.scene.parts and not page.running:  # something selected and not running
+        page.editor.begin()  # undo step
+        page.editor.delete([name])  # remove
+        page.view.selected = None  # nothing selected in 2D
+        if hasattr(page.view3d, "selected"):  # game view
+            page.view3d.selected = None  # nothing selected in 3D
+        page.show_props(None)  # empty inspector
         page.refresh()  # redraw
 
 

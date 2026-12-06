@@ -149,7 +149,7 @@ Axiom's factory scene already runs a PLC on the same clock and talks Modbus, OPC
 | Parts: operators | E-stop, push buttons, selector, potentiometer, display, switchboard | own; Touchscreen workspace | Partial (buttons) |
 | Parts: stations | Machining centre, elevator, pick and place, 2-axis gantry, stacker crane, palletizer, tank | own; MoveIt 2 for arms | Partial (2-link arm, linear axis, stopper) |
 | Parts: warning | Stack light, siren, warning light | own | Partial (stack light) |
-| Physics | Rigid-body physics, friction, tipping, item collisions | Jolt (MIT), Bullet (zlib), Project Chrono (BSD-3) | Missing (Fidelity Low today) |
+| Physics | Rigid-body physics, friction, tipping, item collisions | Bullet (zlib) in Panda3D (BSD-3) | Built (Fidelity Medium; Physics tick box switches back to the 2D model) |
 | Process | Tank level and flow (analogue) | own ODE model; Hopsan (Apache-2.0) | Missing |
 | I/O | Tag list per scene, analogue and digital, forcing | own | Built |
 | Failures | Failure injection (stuck sensor, broken wire, motor fault) | own | Missing |
@@ -174,11 +174,11 @@ The ordered plan below starts with the items everything else depends on.
 
 | # | Item | What Factory I/O does | Open route (licence) | Axiom today |
 | --- | --- | --- | --- | --- |
-| 1 | Real 3D renderer | GPU scene with lighting, shadows, materials, smooth 60 fps with hundreds of parts | Qt Quick 3D in PySide6 (GPL-3.0), instanced meshes | Partial (flat-shaded mesh view) |
-| 2 | 3D-native scene model | Parts placed in x, y, z with rotation, heights and stacking levels | Extend `factory_sim.Scene` to 3D poses; keep the 2D view as a top-down projection | Missing (2D layout only) |
-| 3 | Edit in 3D | Drag parts from a catalogue, snap conveyor ends together, move and rotate gizmo, copy and paste, multi-select, undo | Own editor on Qt Quick 3D picking | Partial (edit in 2D only) |
-| 4 | Camera modes | Orbit, fly, first-person walk, camera bookmarks, follow an item, hide or x-ray parts | Qt Quick 3D cameras | Partial (orbit, top, iso) |
-| 5 | Rigid-body physics | Boxes tip, fall, collide, stack on pallets; friction on belts and rollers; fixed step synced to the PLC scan | Bullet through pybullet (zlib) or Jolt (MIT, used by Open Industry Project) | Missing |
+| 1 | Real 3D renderer | GPU scene with lighting, shadows, materials, smooth 60 fps with hundreds of parts | Panda3D 1.10 game engine (BSD-3) rendered off-screen into the Qt view, own GLSL shader | Built (lighting, 2k shadow map, scrolling belt cleats, tiled floor, x-ray; stand-in shapes; Cloud with Mesa, Win PC untested) |
+| 2 | 3D-native scene model | Parts placed in x, y, z with rotation, heights and stacking levels | Extend `factory_sim.Scene` to 3D poses; keep the 2D view as a top-down projection | Partial (part levels `z`, boxes with full 3D pose and height; rotation in quarter turns only) |
+| 3 | Edit in 3D | Drag parts from a catalogue, snap conveyor ends together, move and rotate gizmo, copy and paste, multi-select, undo | Own editor (`factory_edit.py`) on Panda3D picking | Built except gizmo and multi-select (drag from palette, 5 cm grid, conveyor end snap, R rotate, Page Up/Down level, copy, paste, duplicate, delete, undo/redo) |
+| 4 | Camera modes | Orbit, fly, first-person walk, camera bookmarks, follow an item, hide or x-ray parts | Own camera rig (`camera_rig.py`) | Built (orbit, fly, walk, follow box, Top/Front/Iso, 4 bookmarks, x-ray; no per-part hide) |
+| 5 | Rigid-body physics | Boxes tip, fall, collide, stack on pallets; friction on belts and rollers; fixed step synced to the PLC scan | Bullet (zlib) inside Panda3D | Built (Fidelity Medium: belt traction by friction, tipping, stacking, kinematic pushers and blades, raycast photo-eyes and distance sensors, 1/200 s substeps inside each PLC tick; friction values are placeholders) |
 | 6 | Real part models | Detailed conveyors, rollers, stations with moving parts and textures | Models drawn in Axiom CAD, exported as glTF 2.0 (open), level of detail | Missing (stand-ins) |
 | 7 | Heavy-load parts | Roller conveyors, curves, chain transfer, turntable, roller stop, loading conveyor | Own parts on physics | Missing |
 | 8 | Light-load parts | Curved and inclined belts, belt gates, spur conveyors, pivot arm and pop-up wheel sorters, aligners, stop blades | Own parts on physics | Partial (straight belt, pusher, stopper) |
@@ -429,7 +429,7 @@ Ordered by how often engineers, electricians and students use each feature in th
 * [ ] Problems list that jumps to the faulty object; visible undo history list
 * [ ] Properties panel that edits many selected objects at once; zoom to selection, named views, unit switch (mm / inch / mil)
 
-- [ ] Factory 3D foundation, items 1 to 5 of the Factory 3D plan: GPU renderer, 3D scene model, editing in 3D, camera modes, rigid-body physics — Factory I/O; everything else in the factory plan builds on these
+- [x] Factory 3D foundation, items 1 to 5 of the Factory 3D plan (PR 32: Panda3D + Bullet; gizmo, multi-select and free rotation still open): GPU renderer, 3D scene model, editing in 3D, camera modes, rigid-body physics — Factory I/O; everything else in the factory plan builds on these
 
 ### Tier 2: weekly use
 
