@@ -1,5 +1,17 @@
 # Axiom Studio's Linux engines for Windows: an Ubuntu 24.04 root file system that the installer imports as the WSL 2 distro "AxiomStudio"
 # Built on the Linux CI runner, exported with "docker export", and shipped inside the Windows installer (see packaging/README.md)
+# Stage 1: build the solvers Ubuntu 24.04 does not package (openEMS + CSXCAD, Elmer, FastHenry2, SU2) into /opt/solvers
+FROM ubuntu:24.04 AS solvers
+# No questions from apt during the build
+ENV DEBIAN_FRONTEND=noninteractive
+# Compilers and the libraries the solvers link against
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates build-essential cmake git gfortran curl unzip python3-dev python3-pip cython3 python3-setuptools libtinyxml-dev libhdf5-dev libboost-all-dev libcgal-dev libvtk9-dev libfparser-dev libopenblas-dev liblapack-dev libsuitesparse-dev python3-numpy python3-h5py python3-matplotlib && rm -rf /var/lib/apt/lists/*
+# The pinned build recipe
+COPY build_solvers.sh /tmp/build_solvers.sh
+# Build and install (about 15 minutes)
+RUN bash /tmp/build_solvers.sh
+
+# Stage 2: the distro itself
 FROM ubuntu:24.04
 # No questions from apt during the build
 ENV DEBIAN_FRONTEND=noninteractive
@@ -13,8 +25,12 @@ RUN ver=$(curl -fsSL https://api.github.com/repos/ros-infrastructure/ros-apt-sou
 RUN apt-get update && apt-get install -y --no-install-recommends ros-jazzy-desktop ros-jazzy-ros-gz ros-jazzy-moveit ros-jazzy-xacro ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-gz-ros2-control ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher python3-colcon-common-extensions python3-rosdep liburdfdom-tools && rm -rf /var/lib/apt/lists/*
 # Solvers from Ubuntu (required): OpenFOAM, CalculiX, Gmsh, sigrok-cli
 RUN apt-get update && apt-get install -y --no-install-recommends openfoam calculix-ccx gmsh sigrok-cli && rm -rf /var/lib/apt/lists/*
-# Optional solvers: install each one that Ubuntu has and write down which ones made it (openEMS is not in Ubuntu 24.04 yet, so this records NOT AVAILABLE until it is built from source)
-RUN apt-get update && mkdir -p /opt/axiom && for p in openems python3-openems python3-csxcad; do if apt-get install -y --no-install-recommends "$p"; then echo "$p installed" >> /opt/axiom/optional.txt; else echo "$p NOT AVAILABLE" >> /opt/axiom/optional.txt; fi; done && rm -rf /var/lib/apt/lists/*
+# Runtime libraries for the solvers built in stage 1 (the -dev packages pull in the matching runtime libraries)
+RUN apt-get update && apt-get install -y --no-install-recommends libgfortran5 libgomp1 libtinyxml-dev libhdf5-dev libboost-all-dev libcgal-dev libvtk9-dev libfparser-dev libopenblas-dev liblapack-dev libsuitesparse-dev python3-numpy python3-h5py python3-matplotlib && rm -rf /var/lib/apt/lists/*
+# openEMS, Elmer, FastHenry2, SU2 programs and libraries
+COPY --from=solvers /opt/solvers /opt/solvers
+# openEMS and CSXCAD Python modules (installed by pip into the system Python in stage 1)
+COPY --from=solvers /usr/local/lib/python3.12/dist-packages /usr/local/lib/python3.12/dist-packages
 # Normal user "axiom" with password-less sudo (WSL logs in as this user, not root)
 RUN useradd -m -s /bin/bash axiom && echo "axiom ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/axiom && chmod 0440 /etc/sudoers.d/axiom
 # WSL settings: default user, no Windows PATH inside Linux (keeps tools fast and predictable), systemd off

@@ -16,7 +16,12 @@ check "CalculiX" "[Vv]ersion" ccx -v  # FEM
 check "Gmsh" "[0-9]+\.[0-9]+" gmsh -version  # mesher
 check "sigrok-cli" "sigrok-cli" sigrok-cli --version  # logic decoders
 check "URDF checker" "check_urdf|Usage|URDF xml" check_urdf  # URDF tool (with no file it prints "Expect URDF xml file to parse")
-check "openEMS (Python, optional)" "AXIOM_OK|No module" python3 -c "import openEMS, CSXCAD; print('AXIOM_OK')"  # field solver (optional: missing module is reported, not failed)
-cat /opt/axiom/optional.txt  # which optional packages were installed
+check "openEMS (Python)" "AXIOM_OK" python3 -c "import openEMS, CSXCAD; print('AXIOM_OK')"  # field solver Python modules
+check "openEMS program" "openEMS" openEMS --help  # field solver engine
+check "Elmer solver" "Version" ElmerSolver -v  # heat and multiphysics FEM
+check "ElmerGrid" "ElmerGrid" ElmerGrid  # Elmer mesh tool
+check "SU2" "SU2 v" SU2_CFD --help  # second CFD engine
+check "FastHenry2" "FastHenry" fasthenry  # inductance
+cat /opt/solvers/VERSIONS.txt  # solver versions built from source
 echo "failed: $fail"  # summary
 exit $fail  # non-zero if anything failed
