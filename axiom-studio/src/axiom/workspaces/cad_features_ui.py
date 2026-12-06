@@ -6,6 +6,7 @@ from dataclasses import dataclass  # records
 
 from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox, QVBoxLayout, QLabel  # widgets
 
+from ..engines.assembly import MATE_KINDS  # assembly mate names
 from ..engines.features import EDGE_RULES  # fillet and chamfer edge rules
 
 
@@ -34,6 +35,16 @@ SPECS: dict[str, tuple[str, str, list[Field]]] = {  # what each tool asks for
     "circular_pattern": ("Circular pattern", "", [Field("source", "Feature to repeat", "choice", "", ("@source",)), Field("count", "Copies (with the original)", "int", 4, low=2, high=500), Field("angle", "Total angle", "deg", 360.0, low=1.0, high=360.0), Field("cx", "Axis X", "mm", 0.0), Field("cy", "Axis Y", "mm", 0.0)]),  # round an axis
     "mirror": ("Mirror", "", [Field("source", "Feature to mirror", "choice", "", ("@source",)), Field("plane", "Mirror plane", "choice", "x", ("x", "y", "z")), Field("at", "Plane position", "mm", 0.0)]),  # mirror
     "shell": ("Shell", "", [Field("thickness", "Wall thickness", "mm", 2.0, low=0.01), Field("open", "Open face", "choice", "top", ("top", "bottom"))]),  # hollow out
+}
+
+PLACEMENT = [Field("x", "X", "mm", 0.0), Field("y", "Y", "mm", 0.0), Field("z", "Z", "mm", 0.0), Field("rx", "Turn about X", "deg", 0.0, low=-360.0, high=360.0),  # where a component sits
+             Field("ry", "Turn about Y", "deg", 0.0, low=-360.0, high=360.0), Field("rz", "Turn about Z", "deg", 0.0, low=-360.0, high=360.0)]  # rotations are applied x, then y, then z
+
+ASSEMBLY_SPECS: dict[str, tuple[str, str, list[Field]]] = {  # assembly tools (not part features, so kept apart from SPECS)
+    "component": ("Insert component", "", [Field("source", "Insert", "choice", "", ("@source",))] + PLACEMENT),  # a part or STEP file with a position
+    "move_component": ("Move component", "", PLACEMENT),  # new position
+    "mate": ("Mate", "", [Field("kind", "Mate", "choice", "rest_on", tuple(MATE_KINDS)), Field("a", "Stays (A)", "choice", "", ("@component",)), Field("b", "Moves (B)", "choice", "", ("@component",)), Field("gap", "Gap", "mm", 0.0, low=-1000.0, high=1000.0)]),  # position relationship
+    "clearance": ("Measure distance between components", "", [Field("a", "From", "choice", "", ("@component",)), Field("b", "To", "choice", "", ("@component",))]),  # smallest distance
 }
 
 KIND_OF = {"cut": "extrude", "revolved_cut": "revolve"}  # tools that are the same feature kind in cut mode
@@ -106,10 +117,11 @@ class SectionDialog(QDialog):  # asks for the section plane
 
 
 class FeatureDialog(QDialog):  # asks for one feature's parameters
-    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None):  # build the form (initial = values of the feature being edited)
+    def __init__(self, tool: str, sketches: list[str], sources: list[str], parent=None, initial: dict | None = None, extra: dict | None = None):  # build the form (initial = values being edited; extra = more named choice lists, for assembly dialogs)
         super().__init__(parent)  # base
         self.tool = tool  # which tool
-        title, _mode, fields = SPECS[tool]  # spec
+        extra = extra or {}  # named lists
+        title, _mode, fields = ASSEMBLY_SPECS.get(tool) or SPECS[tool]  # spec
         self.setWindowTitle(title)  # heading
         col = QVBoxLayout(self)  # stacked
         form = QFormLayout()  # rows
@@ -117,7 +129,8 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
         for f in fields:  # each field
             if f.kind == "choice":  # drop-down
                 w = QComboBox()  # picker
-                items = list(sketches if f.choices == ("@sketch",) else sources if f.choices == ("@source",) else f.choices)  # real choices
+                token = f.choices[0] if f.choices and str(f.choices[0]).startswith("@") else None  # a list filled from the part, or None
+                items = list(extra[token] if token in extra else sketches if token == "@sketch" else sources if token == "@source" else f.choices)  # real choices
                 w.addItems([str(i) for i in items])  # fill
                 if str(f.default) in [str(i) for i in items]:  # preset
                     w.setCurrentText(str(f.default))  # select it
@@ -139,7 +152,7 @@ class FeatureDialog(QDialog):  # asks for one feature's parameters
             self.widgets[f.key] = w  # keep it
             form.addRow(f.label, w)  # row
         col.addLayout(form)  # add
-        if any(f.choices in (("@sketch",), ("@source",)) for f in fields) and not (sketches or sources):  # nothing to pick from
+        if any(f.choices in (("@sketch",), ("@source",)) for f in fields) and not (sketches or sources or extra):  # nothing to pick from
             col.addWidget(QLabel("Nothing to pick yet: draw a sketch first (Sketch tab), or add a feature to repeat."))  # hint
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)  # OK and Cancel
         buttons.accepted.connect(self.accept)  # OK

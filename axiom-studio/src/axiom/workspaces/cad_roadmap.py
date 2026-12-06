@@ -47,10 +47,10 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('View', 'Pick faces and edges, hide and show bodies', PLANNED, ''),  # pick faces and edges, hide and show bodies
     RoadmapItem('Assembly', 'Place the PCB on the chassis', PARTIAL, 'Board outline on 8 mm standoffs; components not shown in 3D yet.'),  # place the pcb on the chassis
     RoadmapItem('Assembly', 'Check PCB mounting holes against the board', DONE, 'Warns when the hole pitch does not fit the board.'),  # check pcb mounting holes against the board
-    RoadmapItem('Assembly', 'Insert components', PLANNED, ''),  # insert components
-    RoadmapItem('Assembly', 'Mates (coincident, concentric, distance, angle)', PLANNED, 'FreeCAD Assembly solver.'),  # mates
+    RoadmapItem('Assembly', 'Insert components', PARTIAL, 'Insert the feature part, the RB-1 chassis or any STEP file in the cad folder, with a position and rotation; saved in cad/assembly.json. Components cannot be edited in place yet.'),  # insert components
+    RoadmapItem('Assembly', 'Mates (coincident, concentric, distance, angle)', PARTIAL, 'Position mates with a gap: rest on, under, beside (x or y), centre, flush bottom; solved in order. No concentric or angle mates, no face picking, no solver for loops.'),  # mates
     RoadmapItem('Assembly', 'Exploded view', PARTIAL, 'Exploded drawing with an explode slider; no step-by-step explode editor yet.'),  # exploded view
-    RoadmapItem('Assembly', 'Interference and clearance check', PLANNED, ''),  # interference and clearance check
+    RoadmapItem('Assembly', 'Interference and clearance check', PARTIAL, 'Overlap volume of every pair of components (touching is not interference) and the smallest distance between two components. Clashes are listed, not highlighted in 3D.'),  # interference and clearance check
     RoadmapItem('Assembly', 'Fasteners library (screws, nuts, standoffs)', PLANNED, ''),  # fasteners library
     RoadmapItem('Assembly', 'Motion study timeline', PLANNED, 'Robot motion runs in the Robotics workspace (Gazebo).'),  # motion study timeline
     RoadmapItem('Drawing', 'Standard three views', PARTIAL, 'Drawn from bounding boxes.'),  # standard three views
@@ -61,8 +61,8 @@ ROADMAP: list[RoadmapItem] = [  # areas and items ordered by how often people us
     RoadmapItem('Drawing', 'GD&T symbols and tolerances', PLANNED, ''),  # gd&t symbols and tolerances
     RoadmapItem('Drawing', 'Export PDF, DXF and SVG', DONE, 'From Documents and manufacturing.'),  # export pdf, dxf and svg
     RoadmapItem('Evaluate', 'Mass properties', DONE, ''),  # mass properties
-    RoadmapItem('Evaluate', 'Measure distances and angles', PLANNED, 'Needs picking in the 3D view.'),  # measure distances and angles
-    RoadmapItem('Evaluate', 'Interference detection', PLANNED, ''),  # interference detection
+    RoadmapItem('Evaluate', 'Measure distances and angles', PARTIAL, 'Smallest distance between two components, with the closest points. Angles and picking points or faces in the 3D view are planned.'),  # measure distances and angles
+    RoadmapItem('Evaluate', 'Interference detection', PARTIAL, 'Same check as in Assembly: overlap volume per pair, reported in the Problems tab.'),  # interference detection
     RoadmapItem('Evaluate', 'Curvature display', PLANNED, ''),  # curvature display
     RoadmapItem('Side panels', 'Roadmap', DONE, 'This list.'),  # roadmap
     RoadmapItem('Side panels', 'File explorer (project CAD files)', DONE, "Lists the project's cad folder."),  # file explorer
