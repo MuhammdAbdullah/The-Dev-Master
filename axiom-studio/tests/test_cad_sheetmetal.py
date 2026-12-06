@@ -150,11 +150,9 @@ def page(qtbot, tmp_path, monkeypatch):
     return p  # page
 
 
-def test_ribbon_buttons_enabled_and_planned_ones_stay_planned(page):  # honest ribbon
-    for name in ("Base flange", "Edge flange", "Hem", "Flatten", "Corner relief"):  # built
+def test_ribbon_buttons_enabled(page):  # honest ribbon
+    for name in ("Base flange", "Edge flange", "Hem", "Jog", "Sketched bend", "Flatten", "Flat check", "Corner relief"):  # built
         assert page.tool_buttons[name].isEnabled()  # works
-    for name in ("Jog", "Sketched bend"):  # not built
-        assert not page.tool_buttons[name].isEnabled()  # planned
 
 
 def test_workflow_in_the_workspace(page):  # base, flange, relief, flatten, reload
@@ -169,9 +167,8 @@ def test_workflow_in_the_workspace(page):  # base, flange, relief, flatten, relo
     ba = math.pi / 2 * 4.0  # R 3 + 0.5 * 2
     expected = (100 * (60 + ba + 20.0) - math.pi * 9.0) * 2.0  # flat volume
     assert volume(page.sm_shape) == pytest.approx(expected, rel=1e-6)  # solid
-    assert page.add_sm_flange("left", 15.0, 90.0, 3.0) is False  # corner with the front flange needs relief
-    assert "corner relief" in page.reports[-1][1]  # message
-    assert page.set_sm_relief(2.0) and page.add_sm_flange("left", 15.0, 90.0, 3.0)  # now fine
+    assert page.add_sm_flange("left", 15.0, 90.0, 3.0)  # corner with the front flange: relief is proposed and set automatically
+    assert page.sheetmetal.relief == 2.0 and any("corner relief of 2 mm was proposed" in m for _l, m in page.reports)  # 1.0 x thickness for steel
     assert page.sm_flatten() and page.sm_flat  # flat view
     assert page.ctx.project.path("cad/flat_pattern.dxf").exists()  # DXF written
     assert page.sm_flatten() and not page.sm_flat  # back to bent
