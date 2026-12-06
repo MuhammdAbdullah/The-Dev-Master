@@ -543,6 +543,16 @@ class BoardView(EditorView):  # the PCB canvas
         elif self.tool != "select":  # other tool
             self.set_tool("select")  # leave it
 
+    def modal_keys(self) -> list[str]:  # keys the running tool needs now; the shortcut manager lets these through to this view
+        if self.tool == "route":  # routing
+            return ["Space", "Shift+Space", "Backspace", "*", "+", "2", "Shift+R", "Shift+W", "Tab", "Esc"]  # routing keys
+        moving = self.tool == "select" and self._drag_from is not None and self.selected  # dragging parts
+        if moving or (self.tool == "select" and self.selected):  # parts picked
+            return ["Space", "Shift+Space", "L", "Delete", "Esc"]  # rotate, flip, delete, cancel
+        if self.tool != "select":  # via, outline, pour or measure tool
+            return ["Esc"]  # leave the tool
+        return []  # idle: every key goes to the shared shortcut list
+
     def keyPressEvent(self, event) -> None:  # modal keys while routing or moving (the shortcut registry owns the rest)
         key, mods = event.key(), event.modifiers()  # key and modifiers
         moving = self.tool == "select" and self._drag_from is not None and self.selected  # dragging parts

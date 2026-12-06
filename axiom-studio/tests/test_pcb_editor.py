@@ -279,3 +279,14 @@ def test_roadmap_pane_and_doc_match():  # unfinished features are visible and th
 def test_roadmap_shown_in_workspace(window):  # Roadmap tab on the right
     page = window.pages["pcb"]  # workspace
     assert page.roadmap_tree.topLevelItemCount() >= 4  # one group per area
+
+
+def test_modal_keys_follow_the_running_tool(window):  # the shortcut manager lets these keys through while a tool runs
+    page = window.pages["pcb"]  # workspace
+    sv, bv = page.schematic, page.board  # canvases
+    assert sv.modal_keys() == [] and bv.modal_keys() == []  # idle: registry owns every key
+    sv.start_place("Axiom:R")  # placing a part
+    assert {"Space", "X", "Y"} <= set(sv.modal_keys())  # rotate and mirror reach the canvas
+    sv.cancel()  # stop
+    bv.set_tool("route")  # routing tool
+    assert {"Space", "*", "2", "Shift+R", "Shift+W"} <= set(bv.modal_keys())  # routing keys reach the canvas

@@ -497,6 +497,18 @@ class SchematicView(EditorView):  # the schematic canvas
         elif self.tool != "select":  # other tools
             self.set_tool("select")  # leave the tool
 
+    def modal_keys(self) -> list[str]:  # keys the running tool needs now; the shortcut manager lets these through to this view
+        placing = self.tool in ("place", "power") or (self.tool == "select" and self._drag_from is not None and self.selected)  # placing or moving
+        if placing:  # part or port on the cursor
+            return ["Space", "X", "Y", "Tab", "Esc"]  # rotate, mirror, properties, cancel
+        if self.tool == "wire":  # drawing a wire
+            return ["Shift+Space", "Backspace", "Esc"]  # corner mode, unwind, finish
+        if self.tool in ("label", "noconnect"):  # placing a label or flag
+            return ["Tab", "Esc"]  # properties, cancel
+        if self.tool == "select" and self.selected:  # something picked
+            return ["Delete", "Esc"]  # delete, clear
+        return []  # idle: every key goes to the shared shortcut list
+
     def keyPressEvent(self, event) -> None:  # modal keys while a tool runs (the shortcut registry owns the other keys)
         key, mods = event.key(), event.modifiers()  # key and modifiers
         placing = self.tool in ("place", "power") or (self.tool == "select" and self._drag_from is not None and self.selected)  # placing or moving
