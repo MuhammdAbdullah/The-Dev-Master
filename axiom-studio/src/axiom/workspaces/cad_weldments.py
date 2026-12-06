@@ -65,7 +65,7 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
         mass = sum(r.total_mass for r in rows)  # kg
         stock = sum(r.total_length for r in rows)  # mm
         weld = wdm.weld_summary(self.weldment.welds, self.wd_built.welds if self.wd_built else None)  # welds (measured on the drawn beads where there are any)
-        text = f"{len(self.weldment.members)} members in {len(rows)} cut lengths, {stock / 1000:.3f} m of stock, about {mass:.2f} kg"  # numbers
+        text = f"{len(self.weldment.members)} members{f' and {len(self.weldment.bends)} bends' if self.weldment.bends else ''} in {len(rows)} cut lengths, {stock / 1000:.3f} m of stock, about {mass:.2f} kg"  # numbers
         if weld["count"]:  # welds
             text += f"; {weld['count']} fillet welds, {weld['length']:.0f} mm, {weld['volume']:.0f} mm3 = {weld['mass'] * 1000:.1f} g of weld metal ({weld['drawn']} drawn as solids)"  # more
         return text + ". Profiles use catalogue corner radii (areas within 0.5 % of the printed tables); check mass against your supplier's table."  # honest
@@ -86,7 +86,7 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
             return False  # stop
         sketches = [s.name for s in self.sketches]  # lines to follow
         values = self._ask_form("Structural member", [("profile", "Profile", "choice", "SHS 40x40x3", wdm.profile_names()), ("sketch", "Follow the lines of sketch", "choice", sketches[0] if sketches else "(none)", ["(none)"] + sketches),
-                                                      ("path", "or a 3D path: x,y,z; x,y,z; ... (mm)", "text", ""), ("roll", "Roll about the axis", "deg", 0.0, ()), ("justify", "Axis lies on", "choice", "center", ("center", "top", "bottom", "left", "right")),
+                                                      ("path", "or a 3D path: x,y,z; x,y,z; ... (mm)", "text", ""), ("bend", "Bend radius at the path corners (0 = sharp corners, mitred)", "mm", 0.0, ()), ("roll", "Roll about the axis", "deg", 0.0, ()), ("justify", "Axis lies on", "choice", "center", ("center", "top", "bottom", "left", "right")),
                                                       ("material", "Material", "choice", "Mild steel S235", tuple(wdm.MATERIALS))], wdm.LIMITS)  # dialog
         if not values:  # cancelled
             return False  # nothing
@@ -99,13 +99,13 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
             except ValueError as exc:  # bad text
                 return self._wd_fail("Structural member", ftr.FeatureError(f"cannot read the path ({exc}). Use x,y,z; x,y,z; ..."))  # message
         sketch = None if values["sketch"] == "(none)" else values["sketch"]  # chosen sketch
-        return self.add_wd_members(values["profile"], sketch, points, values["roll"], values["justify"], values["material"])  # add
+        return self.add_wd_members(values["profile"], sketch, points, values["roll"], values["justify"], values["material"], values.get("bend", 0.0))  # add
 
-    def add_wd_members(self, profile: str, sketch_name: str | None = None, points: list | None = None, roll: float = 0.0, justify: str = "center", material: str = "Mild steel S235") -> bool:  # members along the lines of a sketch or along a 3D path
+    def add_wd_members(self, profile: str, sketch_name: str | None = None, points: list | None = None, roll: float = 0.0, justify: str = "center", material: str = "Mild steel S235", bend_radius: float = 0.0) -> bool:  # members along the lines of a sketch or along a 3D path (with arcs at the corners when bend_radius > 0)
         new = self._wd_copy()  # copy
         try:  # build the records
             if points:  # 3D path
-                wdm.members_from_points(new, points, profile, roll, justify, material)  # one per segment
+                wdm.members_from_points(new, points, profile, roll, justify, material, bend_radius)  # one per segment, arcs between them
             else:  # sketch lines
                 sketch = next((s for s in self.sketches if s.name == sketch_name), None)  # find it
                 if sketch is None:  # unknown
@@ -120,8 +120,24 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
             return False  # stop
         names = self._wd_members()  # names
         values = self._ask_form("Trim/extend", [("member", "Member to change", "choice", names[0], names), ("end", "End", "choice", "end", ("start", "end")), ("target", "Reach the axis of", "choice", names[-1], names),
-                                                ("corner", "Corners", "choice", self.weldment.corner, ("mitre", "butt"))], "The end moves along its own axis until it meets the axis of the other member; joints are then trimmed again.")  # dialog
+                                                ("corner", "Corners", "choice", self.weldment.corner, ("mitre", "butt")),
+                                                ("priority", "Where 3 or more members meet: order they run through (names, comma separated; later ones are trimmed by all earlier ones)", "text", ", ".join(self.weldment.priority))], "The end moves along its own axis until it meets the axis of the other member; joints are then trimmed again.")  # dialog
+        if values and values.get("priority", "").strip() != ", ".join(self.weldment.priority):  # a new order was typed
+            if not self.set_wd_priority([n.strip() for n in values["priority"].split(",") if n.strip()]):  # refused
+                return False  # stop
         return bool(values) and self.trim_extend_wd(values["member"], 1 if values["end"] == "end" else 0, values["target"], values["corner"])  # apply
+
+    def set_wd_priority(self, names: list[str]) -> bool:  # order in which members run through a corner of three or more
+        if not self._wd_need("Run-through order"):  # members first
+            return False  # stop
+        new = self._wd_copy()  # copy
+        try:  # names must exist
+            for n in names:  # each
+                new.member(n)  # exists?
+        except ftr.FeatureError as exc:  # unknown
+            return self._wd_fail("Run-through order", exc)  # message
+        new.priority = list(names)  # set
+        return self._wd_commit(new, f"run-through order {', '.join(names) or '(creation order)'}")  # build
 
     def trim_extend_wd(self, member: str, end: int, target: str, corner: str | None = None) -> bool:  # move an end to another member's axis
         if not self._wd_need("Trim/extend"):  # members first
@@ -229,11 +245,13 @@ class WeldmentsMixin(FormMixin):  # methods added to the CAD workspace
 
     def _add_weldment_rows(self, root) -> None:  # tree rows: members, caps, gussets, welds
         wm = getattr(self, "weldment", None)  # structure
-        if wm is None or not wm.members:  # none
+        if wm is None or not (wm.members or wm.bends):  # none
             return  # nothing
         top = QTreeWidgetItem(root, [f"Weldment ({len(wm.members)} members, {wm.corner} corners)"])  # heading
         for m in wm.members:  # each member
             QTreeWidgetItem(top, [f"{m.name}: {m.profile}, L {m.length:.1f} mm"])  # row
+        for b in wm.bends:  # curved members
+            QTreeWidgetItem(top, [f"{b.name}: {b.profile}, bend R{b.radius:g} x {b.angle * 57.29578:.1f} deg, L {b.length:.1f} mm"])  # row
         for c in wm.caps:  # caps
             QTreeWidgetItem(top, [f"End cap {c.thickness:g} mm on {c.member} ({'end' if c.end else 'start'})"])  # row
         for g in wm.gussets:  # gussets

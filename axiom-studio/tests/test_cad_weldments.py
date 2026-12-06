@@ -265,3 +265,109 @@ def test_weld_without_a_joint_or_on_a_mitre_stays_an_annotation_with_a_reason():
     with pytest.raises(FeatureError):
         wm.welds.append(w.Weld("Member1", "Member2", 4.0, 100.0, False, "diagonal"))
         w.build(wm)
+
+
+# ---- wave 3: unequal mitres, three members, bends, copes ------------------------------
+def _box_of(shape):
+    from axiom.engines.mold import bbox
+    return bbox(shape)
+
+
+def test_mitre_of_different_widths_is_flush_at_both_faces():
+    from axiom.engines.direct_edit import _common
+    from axiom.engines.features import _fuse
+    wm = w.Weldment()
+    w.members_from_points(wm, [(0, 0, 0), (1000, 0, 0)], "SHS 40x40x3")  # half width 20
+    w.members_from_points(wm, [(0, 0, 0), (0, 800, 0)], "SHS 60x60x4")  # half width 30
+    b = w.build(wm)
+    assert [j.kind for j in b.joints] == ["mitre"]
+    a, c = b.members["Member1"], b.members["Member2"]
+    # a's outer face is y = -20, b's outer face is x = -30: the outer corner is (-30, -20), the inner corner (30, 20)
+    assert _box_of(a.shape)[0] == pytest.approx(-30.0, abs=1e-4)  # a's outer face reaches the outer corner
+    assert _box_of(c.shape)[1] == pytest.approx(-20.0, abs=1e-4)  # so does b's
+    assert volume(_common(a.shape, c.shape)) == pytest.approx(0.0, abs=1e-3)  # no overlap
+    assert volume(_fuse(a.shape, c.shape)) == pytest.approx(a.volume + c.volume, rel=1e-9)  # the two cut faces coincide
+    # the plane passes through the middle of the corner, so the centre lines keep their full length
+    assert a.volume == pytest.approx(w.profile_area("SHS 40x40x3") * 1000, rel=1e-9)
+    assert c.volume == pytest.approx(w.profile_area("SHS 60x60x4") * 800, rel=1e-9)
+    assert a.length == pytest.approx(1030.0, abs=1e-4) and c.length == pytest.approx(820.0, abs=1e-4)  # long points: the outer corner is 30 and 20 past the axes' meeting point
+
+
+def test_mitre_plane_of_equal_widths_is_the_bisector_as_before():
+    a = w.Member("a", "SHS 40x40x3", (0, 0, 0), (100, 0, 0))
+    b = w.Member("b", "SHS 40x40x3", (0, 0, 0), (0, 100, 0))
+    pt, n = w.mitre_plane(a, 0, b, 0, (0, 0, 0))
+    assert n == pytest.approx((1 / math.sqrt(2), -1 / math.sqrt(2), 0), abs=1e-9)
+    assert sum(nc * pc for nc, pc in zip(n, pt)) == pytest.approx(0.0, abs=1e-9)  # the plane (through the outer corner) contains the meeting point of the axes
+
+
+def test_three_members_at_a_corner_are_trimmed_by_every_earlier_one():
+    from axiom.engines.features import _fuse
+    wm = w.Weldment()
+    for end in ((500, 0, 0), (0, 500, 0), (0, 0, 500)):  # three flat bars 40 x 5 leave the origin along x, y, z
+        w.members_from_points(wm, [(0, 0, 0), end], "FB 40x5")
+    b = w.build(wm)
+    assert len(b.joints) == 3 and all(j.kind == "butt" for j in b.joints)
+    m1, m2, m3 = (b.members[f"Member{i}"] for i in (1, 2, 3))
+    # Member1 runs through; Member2 loses its 20 x 20 x 5 overlap with it; Member3 loses what it shares with Member1 (20 x 5 x 2.5)
+    # and with Member2 (40 x 2.5 x 2.5), which overlap each other in 20 x 2.5 x 2.5
+    assert m1.volume == pytest.approx(100000)
+    assert m2.volume == pytest.approx(100000 - 2000)
+    assert m3.volume == pytest.approx(100000 - (250 + 250 - 125))
+    union = _fuse(_fuse(m1.shape, m2.shape), m3.shape)
+    assert volume(union) == pytest.approx(m1.volume + m2.volume + m3.volume, rel=1e-9)  # nothing is counted twice
+    assert volume(union) == pytest.approx(300000 - 2000 - 250 - 250 + 125)  # inclusion-exclusion on the three untrimmed bars
+    wm.priority = ["Member3", "Member1", "Member2"]  # the order can be changed
+    b2 = w.build(wm)
+    assert b2.members["Member3"].volume == pytest.approx(100000)
+    assert sum(bm.volume for bm in b2.members.values()) == pytest.approx(297625)  # the same union whichever runs through
+    assert w.Weldment.from_dict(wm.to_dict()).priority == wm.priority
+
+
+def test_bent_path_volume_length_and_cut_list_by_hand():
+    wm = w.Weldment()
+    w.members_from_points(wm, [(0, 0, 0), (500, 0, 0), (500, 500, 0)], "SHS 40x40x3", bend_radius=100.0)
+    assert len(wm.members) == 2 and len(wm.bends) == 1
+    assert wm.members[0].p1 == pytest.approx((400, 0, 0)) and wm.members[1].p0 == pytest.approx((500, 100, 0))  # shortened by R tan(45 deg) = 100
+    bd = wm.bends[0]
+    assert bd.angle == pytest.approx(math.pi / 2) and bd.length == pytest.approx(100 * math.pi / 2)
+    assert bd.centre == pytest.approx((400, 100, 0)) and bd.end == pytest.approx((500, 100, 0))
+    b = w.build(wm)
+    area = w.profile_area("SHS 40x40x3")
+    assert b.bends[0].volume == pytest.approx(area * 100 * math.pi / 2, rel=1e-9)  # Pappus: the centroid stays on the axis
+    assert sum(bm.volume for bm in b.members.values()) == pytest.approx(area * 800, rel=1e-9)
+    rows = w.cut_list(wm, b)
+    bent = next(r for r in rows if r.bent)
+    assert bent.length == pytest.approx(157.1, abs=0.05) and bent.bent == "R100 x 90.0 deg"
+    assert bent.mass_each == pytest.approx(area * 100 * math.pi / 2 * 7850e-9, rel=1e-6)
+    assert "bent R100 x 90.0 deg" in w.cut_list_csv(rows)
+    assert any("bent R100" in r.designation for r in w.bom_rows(rows))
+    again = w.Weldment.from_dict(wm.to_dict())
+    assert len(again.bends) == 1 and again.bends[0].radius == 100.0
+    with pytest.raises(FeatureError):
+        w.members_from_points(w.Weldment(), [(0, 0, 0), (50, 0, 0), (50, 500, 0)], "SHS 40x40x3", bend_radius=100.0)  # the 50 mm leg is shorter than the 100 mm tangent length
+    with pytest.raises(FeatureError):
+        w.members_from_points(w.Weldment(), [(0, 0, 0), (500, 0, 0), (500, 500, 0)], "SHS 40x40x3", bend_radius=15.0)  # tighter than the section's own half width
+
+
+def test_bend_extent_by_hand_for_a_quarter_turn():
+    wm = w.Weldment()
+    w.members_from_points(wm, [(0, 0, 0), (500, 0, 0), (500, 500, 0)], "SHS 40x40x3", bend_radius=100.0)
+    x0, y0, z0, x1, y1, z1 = _box_of(w.build(wm).bends[0].shape)
+    # arc from (400, 0) to (500, 100) about (400, 100); the section is 40 wide, so the outer arc has radius 120 and the inner 80
+    assert (x0, y0) == pytest.approx((400.0, -20.0), abs=1e-4) and (x1, y1) == pytest.approx((520.0, 100.0), abs=1e-4)
+    assert (z0, z1) == pytest.approx((-20.0, 20.0), abs=1e-4)
+
+
+def test_coped_end_depth_of_a_square_tube_on_a_round_tube():
+    wm = w.Weldment()
+    w.members_from_points(wm, [(-600, 0, 0), (600, 0, 0)], "CHS 60.3x3.6")  # run along X
+    w.members_from_points(wm, [(0, 0, 0), (0, 400, 0)], "SHS 20x20x2")  # branch along +Y, 20 wide
+    b = w.build(wm)
+    assert [j.kind for j in b.joints] == ["tee"]
+    r = 30.15
+    # the cut follows y^2 + z^2 = r^2: the branch reaches y = r only in the middle of its side faces (z = 0) and y = sqrt(r^2 - 100) on its top and bottom faces (z = +-10)
+    assert b.members["Member2"].cope0 == pytest.approx(r - math.sqrt(r * r - 100), abs=0.02)  # 1.707 mm
+    assert any("coped" in n for n in b.members["Member2"].notes)
+    assert b.members["Member2"].length == pytest.approx(400.0 - math.sqrt(r * r - 100), abs=0.02)  # the bar is cut to its long point, on the top and bottom faces (371.56 mm)
+    assert b.members["Member2"].length - (400.0 - r) == pytest.approx(b.members["Member2"].cope0, abs=0.02)  # the short point, in the middle of the side faces, is the cope depth shorter

@@ -202,3 +202,20 @@ def test_stepped_tooling_split_and_undercuts_through_the_page(page):
 def test_split_mixed_faces_is_a_rebuilding_feature(page):
     plate(page, 10.0)
     assert not page.split_mixed_faces((0, 0, 1)) and "no face changes draft sign" in page.reports[-1][1]
+
+
+def test_bent_path_and_priority_through_the_page(page):
+    assert page.add_wd_members("SHS 40x40x3", None, [(0, 0, 0), (500, 0, 0), (500, 500, 0)], 0.0, "center", "Mild steel S235", 100.0)
+    assert len(page.weldment.members) == 2 and len(page.weldment.bends) == 1
+    assert "1 bends" in page.wd_summary()
+    area = wdm.profile_area("SHS 40x40x3")
+    assert page.wd_built.bends[0].volume == pytest.approx(area * 100 * 3.141592653589793 / 2, rel=1e-9)
+    top = page.tree.topLevelItem(0)
+    heading = next(top.child(i) for i in range(top.childCount()) if top.child(i).text(0).startswith("Weldment ("))
+    assert any("bend R100 x 90.0 deg" in heading.child(i).text(0) for i in range(heading.childCount()))
+    ok = page.set_wd_priority(["Member2", "Member1"])
+    assert ok, page.reports[-1]
+    assert page.weldment.priority == ["Member2", "Member1"]
+    assert not page.set_wd_priority(["Nope"]) and "no member called" in page.reports[-1][1]
+    page._init_weldments()  # reload from cad/weldment.json
+    assert len(page.weldment.bends) == 1 and page.weldment.priority == ["Member2", "Member1"]

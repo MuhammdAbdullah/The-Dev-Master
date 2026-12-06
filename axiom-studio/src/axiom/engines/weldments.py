@@ -12,8 +12,10 @@ from .features import FeatureError, _cast, _cut, _fuse, _s, _unique, volume  # s
 LIMITS = ("Profiles carry the catalogue corner radii (hollow sections Ro = 2 t up to 6 mm wall and 2.5 t above, Ri = Ro - t; angle, channel and I-beam root and toe radii from EN 10056 / DIN 1026 / EN 10365; UPN flanges slope 8 %), "
           "so areas match the printed catalogue areas within 0.5 % (checked for 24 sections); flat bars have sharp edges. The radii are typical catalogue values, a supplier may roll other radii within the standard's tolerance. "
           "The dimensions are the nominal sizes of EN 10219 / EN 10210 (hollow sections), EN 10056 (angles), EN 10279 (UPN), EN 10365 (IPE, HEA) and EN 10058 (flat bar); check them against your supplier's table. "
-          "Mitre and butt trims assume the member axes meet at the corner point; the mitre plane bisects the arms, which gives flush faces only when both members have the same width in the bend plane. Welds are annotations with size and length (weld metal 0.5 s^2 L); "
-          "no weld strength is calculated. Cut-list lengths are the LONG point of the stock bar; add your saw kerf and machining allowance.")  # honest limits
+          "Mitre and butt trims assume the member axes meet at the corner point. The mitre plane goes through the corner of the two outer faces and the corner of the two inner faces in the bend plane, so unequal widths meet flush there (out of the bend plane unequal heights leave a step, as in the shop). "
+          "Where three or more members meet, each later member is trimmed by every earlier one (Weldment.priority sets who runs through). Tube ends cut against another tube are coped by the kernel's cut with the outer surface (the cope depth is in the notes); "
+          "bent members are circular arcs of the centre line (tangent to the straights; a straight after a bend in a vertical plane may need a roll to match). Fillet beads are drawn as solids on tee and butt joints with a flat contact face, otherwise the weld stays an annotation (metal 0.5 s^2 L); "
+          "no weld strength is calculated. Cut-list lengths are the LONG point of the stock bar (the centre-line arc length for a bend); add your saw kerf and machining allowance.")  # honest limits
 TOL = 0.05  # mm: two points closer than this are the same point
 STEEL_DENSITY = 7850.0  # kg/m^3, weld metal and mild steel
 MATERIALS = {"Mild steel S235": 7850.0, "Stainless steel 304": 8000.0, "Aluminium 6061": 2700.0}  # kg/m^3, typical values
@@ -261,12 +263,47 @@ class Weld:  # fillet weld annotation between two members
 
 
 @dataclass  # plain record
+class Bend:  # a curved member: the profile swept along a circular arc of the centre line, joined tangentially to the straight members before and after it
+    name: str  # shown in the tree
+    profile: str  # library name
+    start: Vec  # axis point where the arc starts (world mm)
+    tangent: Vec  # unit direction of travel at the start
+    turn: Vec  # unit direction of travel at the end (the arc turns from `tangent` towards `turn`)
+    radius: float  # centre-line radius, mm
+    roll: float = 0.0  # degrees about the axis, as for a Member
+    justify: str = "center"  # which part of the profile lies on the axis
+    material: str = "Mild steel S235"  # key of MATERIALS
+
+    @property
+    def angle(self) -> float:  # turning angle in radians
+        return math.acos(max(-1.0, min(1.0, _dot(self.tangent, self.turn))))  # between the two directions
+
+    @property
+    def length(self) -> float:  # centre-line arc length, mm
+        return self.radius * self.angle  # r * phi
+
+    @property
+    def normal(self) -> Vec:  # rotation axis of the arc (right-hand rule turns `tangent` into `turn`)
+        return _unit(_cross(self.tangent, self.turn))  # unit
+
+    @property
+    def centre(self) -> Vec:  # centre of the arc
+        return _add(self.start, _mul(_unit(_cross(self.normal, self.tangent)), self.radius))  # towards the turn
+
+    @property
+    def end(self) -> Vec:  # axis point where the arc ends
+        return _add(self.start, _add(_mul(self.tangent, self.radius * math.sin(self.angle)), _mul(_unit(_cross(self.normal, self.tangent)), self.radius * (1 - math.cos(self.angle)))))  # start + R sin(phi) t + R (1 - cos phi) n x t
+
+
+@dataclass  # plain record
 class Weldment:  # the saved structure
     members: list[Member] = field(default_factory=list)  # straight members
     caps: list[EndCap] = field(default_factory=list)  # end caps
     gussets: list[Gusset] = field(default_factory=list)  # gusset plates
     welds: list[Weld] = field(default_factory=list)  # weld annotations
     corner: str = "mitre"  # "mitre" or "butt" (first member runs through)
+    bends: list[Bend] = field(default_factory=list)  # curved members
+    priority: list[str] = field(default_factory=list)  # member names in the order they run through where three or more meet at a point (first = untouched, each later one is trimmed by all earlier ones); members not listed follow in creation order
 
     def member(self, name: str) -> Member:  # find by name
         for m in self.members:  # search
@@ -275,25 +312,26 @@ class Weldment:  # the saved structure
         raise FeatureError(f"There is no member called '{name}'.")  # message
 
     def to_dict(self) -> dict:  # for saving
-        return {"corner": self.corner, "members": [asdict(m) for m in self.members], "caps": [asdict(c) for c in self.caps], "gussets": [asdict(g) for g in self.gussets], "welds": [asdict(w) for w in self.welds]}  # plain data
+        return {"corner": self.corner, "members": [asdict(m) for m in self.members], "caps": [asdict(c) for c in self.caps], "gussets": [asdict(g) for g in self.gussets], "welds": [asdict(w) for w in self.welds], "bends": [asdict(b) for b in self.bends], "priority": list(self.priority)}  # plain data
 
     @classmethod  # alternate constructor
     def from_dict(cls, d: dict) -> "Weldment":  # from saved data
         def vec(v):  # list -> tuple
             return (float(v[0]), float(v[1]), float(v[2]))  # tuple
         members = [Member(**{**m, "p0": vec(m["p0"]), "p1": vec(m["p1"])}) for m in d.get("members", [])]  # members
-        return cls(members, [EndCap(**c) for c in d.get("caps", [])], [Gusset(**g) for g in d.get("gussets", [])], [Weld(**w) for w in d.get("welds", [])], d.get("corner", "mitre"))  # rebuild
+        bends = [Bend(**{**b, "start": vec(b["start"]), "tangent": vec(b["tangent"]), "turn": vec(b["turn"])}) for b in d.get("bends", [])]  # curved members
+        return cls(members, [EndCap(**c) for c in d.get("caps", [])], [Gusset(**g) for g in d.get("gussets", [])], [Weld(**w) for w in d.get("welds", [])], d.get("corner", "mitre"), bends, list(d.get("priority", [])))  # rebuild
 
     def next_name(self) -> str:  # unused member name
         n = len(self.members) + 1  # candidate
-        names = {m.name for m in self.members}  # taken
+        names = {m.name for m in self.members}  # taken (bends are called Bend1, Bend2, ...)
         while f"Member{n}" in names:  # skip taken
             n += 1  # next
         return f"Member{n}"  # free name
 
 
 def save(path: Path, wm: Weldment | None) -> None:  # write cad/weldment.json (or delete it for None / empty)
-    if wm is None or not wm.members:  # nothing to keep
+    if wm is None or not (wm.members or wm.bends):  # nothing to keep
         if path.exists():  # remove old file
             path.unlink()  # delete
         return  # done
@@ -308,9 +346,11 @@ def load(path: Path) -> Weldment | None:  # read it back, None when there is no 
 
 
 # ---- members from sketches and paths ------------------------------------------------
-def members_from_points(wm: Weldment, points: list[Vec], profile: str, roll: float = 0.0, justify: str = "center", material: str = "Mild steel S235") -> list[Member]:  # one member per segment of a 3D polyline
+def members_from_points(wm: Weldment, points: list[Vec], profile: str, roll: float = 0.0, justify: str = "center", material: str = "Mild steel S235", bend_radius: float = 0.0) -> list[Member]:  # one member per segment of a 3D polyline; with bend_radius > 0 every inner corner becomes a circular arc (a Bend) of that centre-line radius, tangent to the two straight members
     if len(points) < 2:  # need a segment
         raise FeatureError("A path needs at least two points.")  # message
+    if bend_radius > 0:  # bent path
+        return _members_with_bends(wm, points, profile, roll, justify, material, bend_radius)  # arcs at the corners
     out = []  # new members
     for a, b in zip(points, points[1:]):  # each segment
         if math.dist(a, b) < TOL:  # degenerate
@@ -320,6 +360,42 @@ def members_from_points(wm: Weldment, points: list[Vec], profile: str, roll: flo
         wm.members.append(m)  # keep
         out.append(m)  # remember
     return out  # new members
+
+
+def _members_with_bends(wm: Weldment, points: list[Vec], profile: str, roll: float, justify: str, material: str, radius: float) -> list[Member]:  # straight members shortened by the tangent length R tan(phi/2) at each corner, with a Bend between them
+    profile_loops(profile, justify)  # validates the names
+    pts = [tuple(map(float, p)) for p in points]  # clean
+    dirs = []  # unit direction of every segment
+    for a, b in zip(pts, pts[1:]):  # each segment
+        if math.dist(a, b) < TOL:  # degenerate
+            raise FeatureError("A path segment is shorter than 0.05 mm.")  # message
+        dirs.append(_unit(_sub(b, a)))  # direction
+    half = max(abs(v) for v in _extent(profile_loops(profile, justify)))  # largest distance of the section box from the axis
+    tangent_len = []  # tangent length at each interior corner
+    for i in range(1, len(pts) - 1):  # corners
+        phi = math.acos(max(-1.0, min(1.0, _dot(dirs[i - 1], dirs[i]))))  # turning angle
+        if phi < math.radians(0.5):  # straight on
+            tangent_len.append(0.0)  # no bend needed
+            continue  # next
+        if phi > math.radians(179.0):  # doubling back
+            raise FeatureError("The path turns back on itself at a corner; a bend cannot be drawn there.")  # message
+        if radius <= half:  # the inside of the bend would fold over itself
+            raise FeatureError(f"The bend radius {radius:g} mm is not larger than the section's reach from its axis ({half:g} mm); use a bigger radius.")  # message
+        tangent_len.append(radius * math.tan(phi / 2))  # distance from the corner to the tangent points
+    out = []  # new members
+    for i, (a, b) in enumerate(zip(pts, pts[1:])):  # each straight run
+        t_in = tangent_len[i - 1] if i > 0 else 0.0  # cut back at the start
+        t_out = tangent_len[i] if i < len(tangent_len) else 0.0  # cut back at the end
+        if math.dist(a, b) - t_in - t_out < TOL:  # nothing left
+            raise FeatureError(f"Segment {i + 1} is too short ({math.dist(a, b):.1f} mm) for the bend radius {radius:g} mm at its ends (needs more than {t_in + t_out:.1f} mm).")  # message
+        p0, p1 = _add(a, _mul(dirs[i], t_in)), _sub(b, _mul(dirs[i], t_out))  # shortened run
+        m = Member(wm.next_name(), profile, p0, p1, roll, justify, material)  # member
+        wm.members.append(m)  # keep
+        out.append(m)  # remember
+        if i < len(tangent_len) and tangent_len[i] > 0:  # a bend follows
+            bend = Bend(f"Bend{len(wm.bends) + 1}", profile, p1, dirs[i], dirs[i + 1], float(radius), roll, justify, material)  # arc
+            wm.bends.append(bend)  # keep
+    return out  # new straight members
 
 
 def lines_of_sketch(sketch) -> list[tuple[Vec, Vec]]:  # every sketch line and rectangle side as a pair of world points
@@ -485,14 +561,19 @@ def find_joints(wm: Weldment) -> list[Joint]:  # corners (end meets end) and tee
     for cl in clusters:  # corners
         if len(cl) < 2:  # lone end
             continue  # maybe a tee
+        rank = {n: i for i, n in enumerate(wm.priority)}  # explicit order of running through
+        cl = sorted(cl, key=lambda me: rank.get(me[0].name, len(rank)))  # listed members first (stable: the rest keep creation order)
         (ma, ea), (mb, eb) = cl[0], cl[1]  # first two
         ang = math.degrees(math.acos(max(-1.0, min(1.0, _dot(_arm(ma, ea), _arm(mb, eb))))))  # angle between the arms
         if len(cl) == 2 and wm.corner == "mitre" and 10.0 < ang < 170.0:  # clean two-member corner
             out.append(Joint("mitre", ma.name, ea, mb.name, eb, _end_point(ma, ea), ang))  # mitre
             used.update({(ma.name, ea), (mb.name, eb)})  # taken
-        elif 10.0 < ang < 170.0 or len(cl) > 2:  # butt: later members stop at the first
-            for mx, ex in cl[1:]:  # each other member
-                out.append(Joint("butt", mx.name, ex, ma.name, ea, _end_point(ma, ea), ang))  # trimmed by the first
+        elif 10.0 < ang < 170.0 or len(cl) > 2:  # butt: every later member is trimmed by ALL the members before it, so no material is counted twice
+            for i, (mx, ex) in enumerate(cl[1:], start=1):  # each later member
+                for my, ey in cl[:i]:  # every member that runs through before it
+                    pair = math.degrees(math.acos(max(-1.0, min(1.0, _dot(_arm(my, ey), _arm(mx, ex))))))  # angle between the two arms
+                    if 10.0 < pair < 170.0:  # (members in line or on top of each other need no trim)
+                        out.append(Joint("butt", mx.name, ex, my.name, ey, _end_point(my, ey), pair))  # trimmed by this one
                 used.add((mx.name, ex))  # taken
     for m in ms:  # tees
         for e in (0, 1):  # each end
@@ -509,6 +590,53 @@ def find_joints(wm: Weldment) -> list[Joint]:  # corners (end meets end) and tee
                     out.append(Joint("tee", m.name, e, other.name, -1, p, ang))  # tee
                     break  # one is enough
     return out  # joints
+
+
+def _section_points(m: Member) -> list[tuple[float, float]]:  # points of the outer outline of the section in the member's (u, v) frame: sharp corners, and the two tangent points and the middle of every corner arc
+    lp = profile_loops(m.profile, m.justify)[0]  # outer loop
+    if lp[0] == "circle":  # round
+        return [(lp[1] + lp[3] * math.cos(a * math.pi / 12), lp[2] + lp[3] * math.sin(a * math.pi / 12)) for a in range(24)]  # 24 points
+    pts = []  # result
+    for p, (v, tin, tout, mid, _dt, _al, _cv) in zip(lp, _corner_data(lp)):  # each corner
+        pts += [v] if mid is None else [tin, mid, tout]  # sharp or rounded
+    return pts  # list
+
+
+def _side_extents(m: Member, q: Vec) -> tuple[float, float]:  # how far the section reaches from the axis along the unit direction q (square to the axis) and against it, mm
+    _o, x, y, _z = frame(m)  # member frame
+    qx, qy = _dot(q, x), _dot(q, y)  # q in section coordinates
+    vals = [u * qx + v * qy for u, v in _section_points(m)]  # reach of every outline point
+    return max(vals), -min(vals)  # along q, against q
+
+
+def mitre_plane(a: Member, end_a: int, b: Member, end_b: int, point: Vec) -> tuple[Vec, Vec]:  # (point on the plane, unit normal pointing to a's side) of the cut that makes two mitred members meet flush even when their widths differ: the plane goes through the corner where the two OUTER faces meet and the corner where the two INNER faces meet (both in the bend plane)
+    ua, ub = _arm(a, end_a), _arm(b, end_b)  # arms away from the joint
+    nb = _cross(ua, ub)  # bend plane normal
+    if _norm(nb) < 1e-9:  # straight or doubled back: no bend plane
+        n = _unit(_sub(ua, ub))  # fall back on the bisector
+        return point, n  # plane through the corner
+    nb = _unit(nb)  # unit
+    pa = _unit(_cross(nb, ua))  # in-plane normal of a
+    if _dot(pa, _add(ua, ub)) > 0:  # make it point to the outside of the bend
+        pa = _mul(pa, -1.0)  # flip
+    pb = _unit(_cross(nb, ub))  # in-plane normal of b
+    if _dot(pb, _add(ua, ub)) > 0:  # outside as well
+        pb = _mul(pb, -1.0)  # flip
+    eo_a, ei_a = _side_extents(a, pa)  # reach of a to the outside and the inside
+    eo_b, ei_b = _side_extents(b, pb)  # same for b
+
+    def corner(sa: float, sb: float) -> Vec:  # where the offset line of a (distance sa along pa) meets that of b (sb along pb)
+        den = _dot(ub, pa)  # coordinates in the basis (ua, pa)
+        s = (sa - sb * _dot(pb, pa)) / den  # position along b
+        t = sb * _dot(pb, ua) + s * _dot(ub, ua)  # position along a
+        return _add(point, _add(_mul(pa, sa), _mul(ua, t)))  # point
+    outer, inner = corner(eo_a, eo_b), corner(-ei_a, -ei_b)  # the two corners
+    if math.dist(outer, inner) < 1e-9:  # degenerate
+        return point, _unit(_sub(ua, ub))  # bisector
+    n = _unit(_cross(nb, _sub(inner, outer)))  # plane normal
+    if _dot(n, ua) < 0:  # a must be on the positive side
+        n = _mul(n, -1.0)  # flip
+    return outer, n  # plane
 
 
 def trim_extend(wm: Weldment, member: str, end: int, target: str) -> float:  # move one end of a member along its own axis until it reaches the axis of the target member; returns the movement (positive = extended, negative = trimmed), mm
@@ -547,6 +675,16 @@ class BuiltMember:  # result for one member
     cut0: float  # cut angle at the start from square, degrees
     cut1: float  # cut angle at the end from square, degrees
     notes: list[str] = field(default_factory=list)  # joint descriptions
+    cope0: float = 0.0  # depth of the coped (saddle or angled) end at the start, mm: long point to short point along the axis
+    cope1: float = 0.0  # same at the end
+
+
+@dataclass  # plain record
+class BuiltBend:  # result for one curved member
+    bend: Bend  # input
+    shape: object  # solid
+    volume: float  # mm^3
+    length: float  # centre-line arc length, mm
 
 
 @dataclass  # plain record
@@ -558,6 +696,7 @@ class BuiltWeldment:  # everything built
     shape: object  # all parts fused as a compound (not welded into one solid)
     warnings: list[str] = field(default_factory=list)  # advice
     welds: list = field(default_factory=list)  # BuiltWeld records, one per weld
+    bends: list = field(default_factory=list)  # BuiltBend records, one per curved member
 
 
 def _compound(shapes: list):  # shapes in one compound
@@ -572,7 +711,15 @@ def _compound(shapes: list):  # shapes in one compound
 
 
 def _axis_extent(shape, m: Member) -> tuple[float, float]:  # lowest and highest vertex position along the member axis, measured from p0
-    pts = [_dot(_sub(v, m.p0), m.axis) for v in _vertices(shape)]  # projections
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve
+    from .features import _edges  # helper
+    pts = [_dot(_sub(v, m.p0), m.axis) for v in _vertices(shape)]  # projections of the corners
+    for e in _edges(shape):  # a coped end has its long point in the middle of a curved edge, not at a corner
+        c = BRepAdaptor_Curve(e)  # curve
+        u0, u1 = c.FirstParameter(), c.LastParameter()  # range
+        for k in range(1, 40):  # interior points
+            q = c.Value(u0 + (u1 - u0) * k / 40)  # point
+            pts.append(_dot(_sub((q.X(), q.Y(), q.Z()), m.p0), m.axis))  # projection
     return (min(pts), max(pts))  # extent
 
 
@@ -584,19 +731,21 @@ def build(wm: Weldment) -> BuiltWeldment:  # solid for every member with trimmin
         if j.kind == "mitre":  # corner
             for name, e in ((j.a, j.end_a), (j.b, j.end_b)):  # both members
                 m = wm.member(name)  # member
-                r = profile_radius(m.profile) + _justify_shift(m)  # circumscribed radius; off-centre axes need more
-                ext[name][e] = max(ext[name][e], r / max(math.tan(math.radians(j.angle / 2)), 0.05) + 1.0)  # long enough to be cut flat
+                other = wm.member(j.b if name == j.a else j.a)  # the member it meets
+                r = max(profile_radius(m.profile) + _justify_shift(m), profile_radius(other.profile) + _justify_shift(other))  # the wider of the two decides how far the plane is from the corner point
+                ext[name][e] = max(ext[name][e], 2.0 * r / max(math.tan(math.radians(j.angle / 2)), 0.05) + 1.0)  # long enough to be cut flat
     shapes: dict[str, object] = {m.name: member_solid(m, ext[m.name][0], ext[m.name][1]) for m in wm.members}  # raw prisms
     notes: dict[str, list[str]] = {m.name: [] for m in wm.members}  # per member
     cut_normal: dict[tuple[str, int], Vec] = {}  # mitre plane normal per end
+    cope: dict[tuple[str, int], float] = {}  # cope depth per trimmed end
     warnings: list[str] = []  # advice
     big = max([m.length for m in wm.members] + [100.0]) * 2 + 1000.0  # size of cutting boxes
     for j in joints:  # apply each joint
         a, b = wm.member(j.a), wm.member(j.b)  # members
         if j.kind == "mitre":  # both trimmed by the bisector plane
-            n = _unit(_sub(_arm(a, j.end_a), _arm(b, j.end_b)))  # points to a's side
-            shapes[j.a] = _cut(shapes[j.a], _halfspace(j.point, _mul(n, -1.0), big))  # a keeps its own side
-            shapes[j.b] = _cut(shapes[j.b], _halfspace(j.point, n, big))  # b keeps the other
+            plane_pt, n = mitre_plane(a, j.end_a, b, j.end_b, j.point)  # flush plane for the real widths; n points to a's side
+            shapes[j.a] = _cut(shapes[j.a], _halfspace(plane_pt, _mul(n, -1.0), big))  # a keeps its own side
+            shapes[j.b] = _cut(shapes[j.b], _halfspace(plane_pt, n, big))  # b keeps the other
             cut_normal[(j.a, j.end_a)] = n  # for the cut angle
             cut_normal[(j.b, j.end_b)] = n  # same plane
             notes[j.a].append(f"mitre with {j.b} ({j.angle:.1f} deg between arms)")  # note
@@ -604,7 +753,9 @@ def build(wm: Weldment) -> BuiltWeldment:  # solid for every member with trimmin
         else:  # butt or tee: a is cut by the outside of b (its hollow does not matter)
             tool = member_solid(b, ext[j.b][0], ext[j.b][1], envelope=True)  # b filled
             shapes[j.a] = _cut(shapes[j.a], tool)  # trimmed
-            notes[j.a].append(f"{'tee' if j.kind == 'tee' else 'butt'} against {j.b}")  # note
+            depth = _cope_depth(shapes[j.a], a, j.end_a, tool)  # saddle or angle depth of the cut end
+            cope[(j.a, j.end_a)] = max(cope.get((j.a, j.end_a), 0.0), depth)  # keep the biggest
+            notes[j.a].append(f"{'tee' if j.kind == 'tee' else 'butt'} against {j.b}" + (f", end coped {depth:.2f} mm deep (long point to short point)" if depth > 0.01 else ""))  # note
     built: dict[str, BuiltMember] = {}  # results
     for m in wm.members:  # measure each
         shp = shapes[m.name]  # shape
@@ -613,7 +764,7 @@ def build(wm: Weldment) -> BuiltWeldment:  # solid for every member with trimmin
         for e in (0, 1):  # ends
             n = cut_normal.get((m.name, e))  # mitre plane
             angs.append(0.0 if n is None else math.degrees(math.acos(min(1.0, abs(_dot(n, m.axis))))))  # angle from square
-        built[m.name] = BuiltMember(m, shp, volume(shp), hi - lo, 0.0, angs[0], angs[1], notes[m.name])  # record
+        built[m.name] = BuiltMember(m, shp, volume(shp), hi - lo, 0.0, angs[0], angs[1], notes[m.name], cope.get((m.name, 0), 0.0), cope.get((m.name, 1), 0.0))  # record
         short_lo, short_hi = _short_extent(shp, m)  # shortest edge extent
         built[m.name].short = short_hi - short_lo  # short point length
     caps = []  # end caps
@@ -623,12 +774,43 @@ def build(wm: Weldment) -> BuiltWeldment:  # solid for every member with trimmin
         if (c.member, c.end) in j_ends:  # a cap on a joint makes no sense
             warnings.append(f"End cap on {c.member} end {c.end + 1}: that end is joined to another member; the cap overlaps it.")  # advice
     gus = [(g, gusset_solid(wm, g, shapes)) for g in wm.gussets]  # gussets
+    bends = [BuiltBend(bd, (bs := bend_solid(bd)), volume(bs), bd.length) for bd in wm.bends]  # curved members
     bws = [build_weld(wm, w, shapes, joints) for w in wm.welds]  # weld beads
     for bw in bws:  # beads that could not be drawn
         if bw.shape is None:  # annotation only
             warnings.append(f"Weld {bw.weld.member_a}/{bw.weld.member_b}: {bw.note}.")  # advice
-    allshapes = [b.shape for b in built.values()] + [s for _c, s in caps] + [s for _g, s in gus] + [bw.shape for bw in bws if bw.shape is not None]  # everything
-    return BuiltWeldment(built, caps, gus, joints, _compound(allshapes) if allshapes else None, warnings, bws)  # result
+    allshapes = [b.shape for b in built.values()] + [s for _c, s in caps] + [s for _g, s in gus] + [bw.shape for bw in bws if bw.shape is not None] + [bb.shape for bb in bends]  # everything
+    return BuiltWeldment(built, caps, gus, joints, _compound(allshapes) if allshapes else None, warnings, bws, bends)  # result
+
+
+def bend_solid(b: Bend):  # the section swept round the arc: the start section turned about the arc's axis through the centre by the turning angle (exact revolution)
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol  # revolve
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt  # geometry
+    if b.radius <= 0 or b.angle < 1e-6:  # nonsense
+        raise FeatureError(f"{b.name}: a bend needs a radius above zero and a turning angle.")  # message
+    probe = Member(b.name, b.profile, b.start, _add(b.start, b.tangent), b.roll, b.justify, b.material)  # a member along the start tangent gives the section frame
+    reach = max(abs(v) for v in _extent(profile_loops(b.profile, b.justify)))  # how far the section box reaches from the axis
+    if b.radius <= reach:  # the inside would fold over itself
+        raise FeatureError(f"{b.name}: the bend radius {b.radius:g} mm is not larger than the section's reach from its axis ({reach:g} mm).")  # message
+    o, x, _y, z = frame(probe)  # frame at the start
+    face = to_world(_section_face(profile_loops(b.profile, b.justify)), o, x, z)  # section at the start of the arc
+    c, n = b.centre, b.normal  # axis of the arc
+    return BRepPrimAPI_MakeRevol(face, gp_Ax1(gp_Pnt(*c), gp_Dir(*n)), b.angle).Shape()  # swept round it
+
+
+def _cope_depth(shape, m: Member, end: int, tool) -> float:  # axial distance between the long and short point of an end that was cut against another member (a saddle on a round tube, an angled cut), measured on sample points of the cut edges
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # curve
+    from .features import _edges  # helper
+    s_vals = []  # axial positions of points on the other member's surface
+    for e in _edges(shape):  # each edge
+        c = BRepAdaptor_Curve(e)  # curve
+        u0, u1 = c.FirstParameter(), c.LastParameter()  # range
+        for k in range(41):  # points along it
+            pt = c.Value(u0 + (u1 - u0) * k / 40)  # point
+            q = (pt.X(), pt.Y(), pt.Z())  # tuple
+            if _on_solid(tool, q):  # on the surface it was cut against
+                s_vals.append(_dot(_sub(q, m.p0), m.axis))  # axial position
+    return (max(s_vals) - min(s_vals)) if s_vals else 0.0  # long minus short
 
 
 def _justify_shift(m: Member) -> float:  # how far the axis is from the centre of the section box (adds to the corner distance)
@@ -868,6 +1050,7 @@ class CutRow:  # one line of the cut list
     cut1: float  # end cut angle from square, degrees
     mass_each: float  # kg
     names: list[str] = field(default_factory=list)  # members grouped here
+    bent: str = ""  # "R100 x 90 deg" for a curved member (length is then the centre-line arc length)
 
     @property
     def total_length(self) -> float:  # mm of stock
@@ -888,6 +1071,14 @@ def cut_list(wm: Weldment, built: BuiltWeldment | None = None) -> list[CutRow]: 
         row = groups.setdefault(key, CutRow(0, m.profile, m.material, round(bm.length, 1), 0, key[3], key[4], mass))  # row
         row.quantity += 1  # one more
         row.names.append(m.name)  # remember
+    for bb in built.bends:  # curved members: one row per radius and angle
+        bd = bb.bend  # input
+        tag = f"R{bd.radius:g} x {math.degrees(bd.angle):.1f} deg"  # shown in the list
+        key = (bd.profile, bd.material, round(bb.length, 1), "bent", tag)  # grouping key
+        mass = bb.volume * 1e-9 * MATERIALS.get(bd.material, STEEL_DENSITY)  # kg
+        row = groups.setdefault(key, CutRow(0, bd.profile, bd.material, round(bb.length, 1), 0, 0.0, 0.0, mass, [], tag))  # row
+        row.quantity += 1  # one more
+        row.names.append(bd.name)  # remember
     rows = sorted(groups.values(), key=lambda r: (r.profile, -r.length))  # by profile then longest first
     for i, r in enumerate(rows, start=1):  # item numbers
         r.item = i  # number
@@ -897,7 +1088,7 @@ def cut_list(wm: Weldment, built: BuiltWeldment | None = None) -> list[CutRow]: 
 def cut_list_csv(rows: list[CutRow], welds: list[Weld] | None = None, built_welds: list | None = None) -> str:  # CSV text with a totals line and the weld summary
     out = ["Item,Profile,Material,Length mm,Quantity,Cut angle 1 deg,Cut angle 2 deg,Mass each kg,Total length mm,Total mass kg,Members"]  # header
     for r in rows:  # each line
-        out.append(f'{r.item},"{r.profile}","{r.material}",{r.length:.1f},{r.quantity},{r.cut0:.1f},{r.cut1:.1f},{r.mass_each:.3f},{r.total_length:.1f},{r.total_mass:.3f},"{" ".join(r.names)}"')  # one row
+        out.append(f'{r.item},"{r.profile}","{r.material}",{r.length:.1f},{r.quantity},{r.cut0:.1f},{r.cut1:.1f},{r.mass_each:.3f},{r.total_length:.1f},{r.total_mass:.3f},"{" ".join(r.names)}{" bent " + r.bent + ", centre-line length" if r.bent else ""}"')  # one row
     out.append(f",TOTAL,,,{sum(r.quantity for r in rows)},,,,{sum(r.total_length for r in rows):.1f},{sum(r.total_mass for r in rows):.3f},")  # totals
     if welds:  # weld summary
         s = weld_summary(welds, built_welds)  # numbers
@@ -929,7 +1120,7 @@ def bom_rows(rows: list[CutRow], first_item: int = 1, welds: dict | None = None)
     from .drawing_bom import BomRow  # BOM record
     out = []  # rows
     for i, r in enumerate(rows, start=first_item):  # number from first_item
-        out.append(BomRow(i, f"{r.profile} {r.material}, L {r.length:.1f} mm", r.quantity, "weldment", list(r.names)))  # one line per cut length
+        out.append(BomRow(i, f"{r.profile} {r.material}, L {r.length:.1f} mm" + (f", bent {r.bent}" if r.bent else ""), r.quantity, "weldment", list(r.names)))  # one line per cut length
     if welds and welds["count"]:  # weld metal
         out.append(BomRow(first_item + len(rows), f"Fillet welds: {welds['length']:.0f} mm of bead, {welds['volume']:.0f} mm3 = {welds['mass'] * 1000:.1f} g weld metal", 1, "weldment", []))  # one line
     return out  # rows
