@@ -30,6 +30,7 @@ from .cad_camera_ui import CameraUiMixin  # perspective and camera presets
 from .cad_picking import PickMixin  # click faces and edges, hide and show bodies, measure picks
 from .cad_sketch_tools import SketchToolsMixin  # arc, spline, trim, extend, offset, mirror, relations
 from .cad_refplanes import RefPlanesMixin  # reference planes, axes, points; sketches on any plane
+from .cad_surfaces import SurfacesMixin, SURFACE_NAMES, surface_label  # surface bodies, curvature and zebra analysis
 from ..ui.mesh_view import MeshView  # 3D viewport
 from ..ui.sketch_view import SketchView  # 2D sketch canvas
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
@@ -55,21 +56,23 @@ RIBBON = {  # command tabs in the familiar order
                ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", "")],  # editing tools
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
-    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
+    "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", "curvature_tool", ""), ("Zebra stripes", "stress", "zebra_tool", ""),  # inspect
                  ("Section view", "section", "section_view", ""), ("Version history", "rebuild", "version_history_tool", ""), ("Export STEP and STL", "export", "export_files", "")],  # outputs
     "Drawing": [("Make drawing", "drawing", "open_drawings", ""), ("Standard 3 views", "views", "open_drawings", ""), ("Section (drawing)", "detail", "drawing_section_tool", ""), ("Detail view", "detail", "drawing_detail_tool", ""),  # views
                 ("Auto dimensions", "dimension", "drawing_dimension_tool", ""), ("GD&T", "annotation", "drawing_gdt_tool", ""), ("Balloons", "exploded", "open_drawings", ""), ("BOM table", "params", "open_bom", ""),  # annotation
                 ("Title block", "drawing", "open_drawings", ""), ("Sheet format", "drawing", "drawing_ansi_tool", "")],  # sheets
     "Sheet metal": [("Base flange", "extrude", "sm_base_flange", ""), ("Edge flange", "plane", "sm_edge_flange", ""), ("Hem", "fillet", "sm_hem", ""), ("Jog", "chamfer", None, "Two opposite bends that offset a flange"), ("Sketched bend", "sketch", None, "Bend along a sketched line"), ("Flatten", "plane", "sm_flatten", "Flat pattern and DXF"), ("Corner relief", "cut", "sm_corner_relief", "")],  # sheet metal
     "Weldments": [("Structural member", "pattern", None, "Frame profiles"), ("Trim/extend", "trim", None, ""), ("End cap", "rect", None, ""), ("Gusset", "rib", None, ""), ("Fillet bead", "fillet", None, ""), ("Cut list", "params", None, "")],  # frames
-    "Surfaces": [("Extruded surface", "extrude", None, ""), ("Revolved surface", "revolve", None, ""), ("Lofted surface", "loft", None, ""), ("Boundary surface", "sweep", None, ""), ("Offset surface", "offset", None, ""), ("Knit", "mate", None, ""), ("Thicken", "shell", None, "")],  # surfaces
+    "Surfaces": [("Extruded surface", "extrude", "surf_extrude", ""), ("Revolved surface", "revolve", "surf_revolve", ""), ("Swept surface", "sweep", "surf_sweep", ""), ("Lofted surface", "loft", "surf_loft", ""), ("Boundary surface", "sweep", "surf_boundary", ""),  # make
+                 ("Ruled surface", "loft", "surf_ruled", ""), ("Planar surface", "plane", "surf_planar", ""), ("Offset surface", "offset", "surf_offset", ""), ("Knit", "mate", "surf_knit", ""), ("Trim surface", "trim", "surf_trim", ""),  # join and cut
+                 ("Extend surface", "trim", "surf_extend", ""), ("Fill surface", "plane", "surf_fill", ""), ("Delete face", "cut", "surf_delete", ""), ("Thicken", "shell", "surf_thicken", "")],  # edit and solidify
     "Mold tools": [("Draft analysis", "draft", None, ""), ("Parting line", "line", None, ""), ("Shut-off surfaces", "plane", None, ""), ("Parting surface", "plane", None, ""), ("Tooling split", "cut", None, ""), ("Scale", "dimension", None, "")],  # molds
     "Direct editing": [("Move face", "extrude", None, ""), ("Delete face", "cut", None, ""), ("Replace face", "plane", None, ""), ("Split", "section", None, ""), ("Combine", "mate", None, "")],  # direct edits
     "Axiom links": [("Mass to robot (URDF)", "robot", "send_to_robot_and_open", ""), ("Send to Analysis", "stress", "open_analysis", ""), ("Send to Documents", "drawing", "open_drawings", ""), ("PCB enclosure fit", "pcb", "check_sync", ""), ("Open PCB", "pcb", "open_pcb", "")],  # links to other workspaces
 }  # end of ribbon
 
 # Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
-RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 5), "Surfaces": (5, 8, 14), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
 
 RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
                 " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed
@@ -77,7 +80,7 @@ RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;}
                 " #CadRibbon QTabBar::tab:selected{background:#FFFFFF;color:#111827;border-top:2px solid #2F6FDE;} #CadRibbon QTabBar::tab:hover:!selected{background:#EEF2F9;} #CadRibbon QLineEdit{background:#FFFFFF;color:#111827;border:1px solid #C5CAD3;border-radius:2px;padding:2px 6px;}")  # selected tab and search box
 
 
-class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
+class Workspace(SurfacesMixin, RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, ConfigurationsMixin, PropertiesMixin, CameraUiMixin, DrawingMixin, SheetMetalMixin, AppearanceMixin, AssemblyMixin, WorkspaceWidget):  # Mechanical CAD
     """Parametric chassis for RB-1, board placed from the PCB, mass properties feed the robot model. Laid out like the familiar parametric CAD tool."""  # class purpose
 
     def build(self) -> None:  # fill the skeleton
@@ -120,6 +123,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         self._init_configurations()  # saved variants
         self._init_assembly()  # saved components and mates
         self._init_sheetmetal()  # saved sheet metal part
+        self._init_surfaces()  # surface analysis state
         self._init_picking_ui()  # click-to-select faces and edges, hidden bodies
         self.interference_result: list = []  # last interference check
         self.last_clearance = None  # last distance measurement
@@ -602,7 +606,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
 
     # ---- feature-based part (OpenCASCADE) ------------------------------------------------
     FEATURE_NAMES = {"extrude": "Extrude", "cut": "Cut", "revolve": "Revolve", "revolved_cut": "Revolved cut", "hole": "Hole", "fillet": "Fillet", "chamfer": "Chamfer",  # tree names
-                     "linear_pattern": "Linear pattern", "circular_pattern": "Circular pattern", "mirror": "Mirror", "shell": "Shell", "loft": "Loft", "sweep": "Sweep", "rib": "Rib", "draft": "Draft"}  # more names
+                     "linear_pattern": "Linear pattern", "circular_pattern": "Circular pattern", "mirror": "Mirror", "shell": "Shell", "loft": "Loft", "sweep": "Sweep", "rib": "Rib", "draft": "Draft", **SURFACE_NAMES}  # more names
     ADDERS = ("extrude", "revolve", "hole", "loft", "sweep", "rib")  # feature kinds a pattern or mirror can repeat
 
     def _part_file(self):  # where the feature history is saved
@@ -624,7 +628,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         return f"{base} {n}"  # free name
 
     def _ask_params(self, tool: str) -> dict | None:  # show the tool's dialog (tests replace this); None = cancelled
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts())  # form
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [f.name for f in self.features if f.kind in self.ADDERS], self, picks=self.pick_counts(), extra=self.surface_choices())  # form
         return dlg.values() if dlg.exec() else None  # values or cancel
 
     def _start_feature(self, tool: str) -> bool:  # ribbon button: ask, then add the feature
@@ -759,7 +763,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
     def edit_feature(self, index: int) -> bool:  # change a feature's numbers (double-click in the tree)
         f = self.features[index]  # feature
         tool = fui.tool_of(f.kind, f.p)  # its ribbon tool
-        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts())  # form with stored values
+        dlg = fui.FeatureDialog(tool, [s.name for s in self.sketches], [g.name for g in self.features[:index] if g.kind in self.ADDERS], self, fui.initial_values(tool, f.p), picks=self.pick_counts(), extra=self.surface_choices(index))  # form with stored values
         return dlg.exec() and self.update_feature(index, dlg.values())  # apply
 
     def update_feature(self, index: int, values: dict) -> bool:  # replace a feature's parameters and rebuild; refused (and undone) if it does not build
@@ -818,7 +822,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         text = "No features yet."  # label
         if self.part_shape is not None:  # a body exists
             m = ftr.mass_props(self.part_shape, self._part_density())  # volume, mass, inertia
-            text = f"Part (features): volume {m.volume_mm3 / 1000:.2f} cm³, mass {m.mass_kg * 1000:.1f} g ({self.material.currentText()}), CoM {m.com_mm[0]:.1f}, {m.com_mm[1]:.1f}, {m.com_mm[2]:.1f} mm. {ftr.LIMITS}"  # numbers with limits
+            text = f"Part (features): volume {m.volume_mm3 / 1000:.2f} cm³, mass {m.mass_kg * 1000:.1f} g ({self.material.currentText()}), CoM {m.com_mm[0]:.1f}, {m.com_mm[1]:.1f}, {m.com_mm[2]:.1f} mm. {ftr.LIMITS}" + self.surface_note()  # numbers with limits
             out = self.ctx.project.path("cad")  # folder
             out.mkdir(parents=True, exist_ok=True)  # make it
             cad.occt_write_step(self.part_shape, out / "part.step")  # STEP for other tools
@@ -854,8 +858,9 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
                     self.section = None  # back to the whole part
                     self.ctx.report("Warning", f"Section view cleared: {exc}", "cad")  # explain
             if self.section is None:  # whole part: triangles know their B-rep face, polylines their edge, so it can be picked
-                pm = self._tessellate_pick("part", self.part_shape)  # mesh with pick maps
-                self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
+                if not self._draw_surface_part(shift):  # surface bodies or curvature analysis draw themselves
+                    pm = self._tessellate_pick("part", self.part_shape)  # mesh with pick maps
+                    self.view.add_body(pm.triangles, self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part", pick=pm)  # grey body unless coloured
             else:  # section: display only, not pickable
                 self.view.add_body(cad.read_stl(stl), self.colour_of("part", "#9AA4B1"), (shift, 0.0, 0.0), key="part")  # grey body unless coloured
         self._draw_sheetmetal()  # sheet metal body
@@ -870,7 +875,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
         p = f.p  # parameters
         extra = {"extrude": f"{p.get('depth', 0):g} mm", "revolve": f"{p.get('angle', 360):g}°", "hole": f"Ø{p.get('d', 0):g}", "fillet": f"R{p.get('size', 0):g}",  # sizes
                  "chamfer": f"{p.get('size', 0):g} mm", "linear_pattern": f"{p.get('count', 0)} x {p.get('source', '')}", "circular_pattern": f"{p.get('count', 0)} x {p.get('source', '')}",  # patterns
-                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm", "loft": f"{p.get('height', 0):g} mm", "sweep": f"{p.get('sketch_b_name', '')}", "rib": f"{p.get('thickness', 0):g} x {p.get('depth', 0):g} mm", "draft": f"{p.get('angle', 0):g}°"}.get(f.kind, "")  # more
+                 "mirror": f"{p.get('source', '')}", "shell": f"{p.get('thickness', 0):g} mm", "loft": f"{p.get('height', 0):g} mm", "sweep": f"{p.get('sketch_b_name', '')}", "rib": f"{p.get('thickness', 0):g} x {p.get('depth', 0):g} mm", "draft": f"{p.get('angle', 0):g}°"}.get(f.kind, "") or surface_label(f)  # more
         return f"{f.name} ({extra})" + (" [suppressed]" if f.suppressed else "")  # row
 
     def _tree_menu(self, pos) -> None:  # right-click on a feature row: suppress, unsuppress, delete
