@@ -1,0 +1,368 @@
+"""Feature-based solid modelling on OpenCASCADE (OCP): a part is an ordered list of features (extrude, revolve, hole, fillet, chamfer, patterns, mirror, shell) that is rebuilt from the top. Exact B-rep geometry, so volumes and mass properties are exact for the shapes built."""  # module purpose
+
+from __future__ import annotations  # allow modern type hints
+
+import json  # save and load
+import math  # angles
+from dataclasses import asdict, dataclass, field  # records
+from pathlib import Path  # files
+
+from .sketch import Sketch  # Axiom sketches feed the extrude and revolve features
+
+LIMITS = "Exact OpenCASCADE solids. Edges and faces are picked by rule (for example 'top' or 'vertical'), not by clicking in the 3D view yet. Sketch relations are not solved."  # honest limits
+EPS = 1e-6  # geometric tolerance, mm
+
+
+class FeatureError(ValueError):  # a feature could not be built; the message says which one and why
+    pass
+
+
+def _s(cls, name):  # static method, called name_s in OCP up to 7.x and plain name in 8.x
+    return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+
+@dataclass  # plain record
+class Feature:  # one step in the part's history
+    kind: str  # extrude, revolve, hole, fillet, chamfer, linear_pattern, circular_pattern, mirror, shell
+    name: str  # shown in the feature tree
+    p: dict = field(default_factory=dict)  # parameters (mm, degrees)
+    suppressed: bool = False  # skipped when rebuilding
+
+    def to_dict(self) -> dict:  # for saving
+        return asdict(self)  # plain data
+
+    @classmethod  # alternate constructor
+    def from_dict(cls, d: dict) -> "Feature":  # from saved data
+        return cls(d["kind"], d["name"], dict(d.get("p", {})), bool(d.get("suppressed", False)))  # rebuild
+
+
+# ---- small OpenCASCADE helpers ------------------------------------------------------
+def bbox(shape) -> tuple[float, float, float, float, float, float]:  # xmin, ymin, zmin, xmax, ymax, zmax
+    from OCP.Bnd import Bnd_Box  # box
+    from OCP.BRepBndLib import BRepBndLib  # bounding box of a shape
+    box = Bnd_Box()  # container
+    _s(BRepBndLib, "Add")(shape, box)  # fill it
+    lo, hi = box.CornerMin(), box.CornerMax()  # corners (Bnd_Box.Get() cannot be converted to Python in OCP 8)
+    return (lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z())  # six numbers
+
+
+def volume(shape) -> float:  # volume in mm^3
+    from OCP.BRepGProp import BRepGProp  # property tools
+    from OCP.GProp import GProp_GProps  # container
+    props = GProp_GProps()  # container
+    _s(BRepGProp, "VolumeProperties")(shape, props)  # compute
+    return props.Mass()  # volume
+
+
+def _unique(shape, kind_enum, kind_name: str) -> list:  # every distinct sub-shape of one kind (an explorer visits shared edges once per face)
+    from OCP.TopExp import TopExp_Explorer  # walker
+    out = []  # distinct shapes
+    ex = TopExp_Explorer(shape, kind_enum)  # walk
+    while ex.More():  # each hit
+        cur = _cast(kind_name, ex.Current())  # typed shape
+        if not any(cur.IsSame(o) for o in out):  # not seen yet
+            out.append(cur)  # keep it
+        ex.Next()  # next
+    return out  # list
+
+
+def _edges(shape) -> list:  # every distinct edge
+    from OCP.TopAbs import TopAbs_EDGE  # edge type
+    return _unique(shape, TopAbs_EDGE, "Edge")  # edges
+
+
+def _faces(shape) -> list:  # every distinct face
+    from OCP.TopAbs import TopAbs_FACE  # face type
+    return _unique(shape, TopAbs_FACE, "Face")  # faces
+
+
+def _cast(kind: str, shape):  # downcast a TopoDS_Shape to Edge, Face, ...
+    from OCP.TopoDS import TopoDS  # casts
+    return _s(TopoDS, kind)(shape)  # cast
+
+
+def _fuse(a, b):  # union
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse  # boolean
+    return BRepAlgoAPI_Fuse(a, b).Shape()  # result
+
+
+def _cut(a, b):  # subtraction
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut  # boolean
+    return BRepAlgoAPI_Cut(a, b).Shape()  # result
+
+
+def _translate(shape, dx: float, dy: float, dz: float):  # moved copy
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Trsf, gp_Vec  # geometry
+    t = gp_Trsf()  # transform
+    t.SetTranslation(gp_Vec(dx, dy, dz))  # move
+    return BRepBuilderAPI_Transform(shape, t, True).Shape()  # copy
+
+
+def _rotate_z(shape, cx: float, cy: float, degrees: float):  # copy turned about a vertical axis through (cx, cy)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    t = gp_Trsf()  # transform
+    t.SetRotation(gp_Ax1(gp_Pnt(cx, cy, 0), gp_Dir(0, 0, 1)), math.radians(degrees))  # turn
+    return BRepBuilderAPI_Transform(shape, t, True).Shape()  # copy
+
+
+def _mirror(shape, plane: str, at: float):  # mirrored copy across x=at, y=at or z=at
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # transform
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf  # geometry
+    normal, origin = {"x": (gp_Dir(1, 0, 0), gp_Pnt(at, 0, 0)), "y": (gp_Dir(0, 1, 0), gp_Pnt(0, at, 0)), "z": (gp_Dir(0, 0, 1), gp_Pnt(0, 0, at))}[plane]  # plane
+    t = gp_Trsf()  # transform
+    t.SetMirror(gp_Ax2(origin, normal))  # mirror
+    return BRepBuilderAPI_Transform(shape, t, True).Shape()  # copy
+
+
+# ---- sketch to faces ----------------------------------------------------------------
+def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for every closed outline; circles stay exact
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeWire  # builders
+    from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt  # geometry
+    faces = []  # result
+    for e in sketch.entities:  # circles first: exact
+        if e.kind == "circle":  # circle
+            edge = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1)), e.c)).Edge()  # circle edge
+            faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # disc
+    from .sketch import _closed_line_loops, polygon_area  # reuse the loop finder
+    polys = []  # polygons from rectangles and line loops
+    for e in sketch.entities:  # rectangles
+        if e.kind == "rect":  # rectangle
+            x0, x1 = sorted((e.a, e.a + e.c))  # x range
+            y0, y1 = sorted((e.b, e.b + e.d))  # y range
+            polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # corners
+    polys += _closed_line_loops([e for e in sketch.entities if e.kind == "line"])  # loops of lines
+    for poly in polys:  # each polygon
+        if abs(polygon_area(poly)) < EPS:  # degenerate
+            continue  # skip
+        mp = BRepBuilderAPI_MakePolygon()  # wire builder
+        for x, y in poly:  # corners
+            mp.Add(gp_Pnt(x, y, z))  # point
+        mp.Close()  # close it
+        faces.append(BRepBuilderAPI_MakeFace(mp.Wire(), True).Face())  # face
+    if not faces:  # nothing closed
+        raise FeatureError("The sketch has no closed outline. Draw a rectangle, a circle or lines that end where they started.")  # clear error
+    return faces  # faces
+
+
+def _union(shapes: list):  # fuse a list of solids into one
+    out = shapes[0]  # start
+    for s in shapes[1:]:  # each other
+        out = _fuse(out, s)  # add it
+    return out  # result
+
+
+def _sketch_of(p: dict) -> Sketch:  # sketch stored inside a feature
+    return Sketch.from_dict(p["sketch"])  # rebuild
+
+
+# ---- tools: the solid each feature adds or removes ----------------------------------
+def _tool_extrude(p: dict):  # solid swept from the sketch
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # extrusion
+    from OCP.gp import gp_Vec  # vector
+    depth = float(p["depth"])  # distance
+    if depth <= 0:  # must go somewhere
+        raise FeatureError("Extrude depth must be greater than zero")  # clear error
+    z0 = float(p.get("z0", 0.0))  # start height
+    solids = [BRepPrimAPI_MakePrism(f, gp_Vec(0, 0, depth)).Shape() for f in sketch_faces(_sketch_of(p), z0)]  # one per outline
+    return _union(solids)  # one tool
+
+
+def _tool_revolve(p: dict):  # solid revolved from the sketch about the sketch x or y axis
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol  # revolution
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt  # geometry
+    angle = float(p.get("angle", 360.0))  # sweep angle
+    if not 0 < angle <= 360:  # sensible range
+        raise FeatureError("Revolve angle must be between 0 and 360 degrees")  # clear error
+    axis = {"x": gp_Dir(1, 0, 0), "y": gp_Dir(0, 1, 0)}[p.get("axis", "y")]  # axis direction through the origin
+    z0 = float(p.get("z0", 0.0))  # sketch height
+    faces = sketch_faces(_sketch_of(p), z0)  # profiles
+    return _union([BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, z0), axis), math.radians(angle)).Shape() for f in faces])  # revolved tool
+
+
+def _tool_hole(p: dict, top_z: float):  # drill, counterbore or countersink cutter at (x, y) from the top face down
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder  # primitives
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # geometry
+    x, y, d = float(p["x"]), float(p["y"]), float(p["d"])  # position and diameter
+    depth = float(p["depth"]) if p.get("depth") else None  # None = through
+    if d <= 0:  # sizes must be positive
+        raise FeatureError("Hole diameter must be greater than zero")  # clear error
+    z_bot = top_z - (depth if depth else 1e4)  # bottom of the drill
+    up = gp_Dir(0, 0, 1)  # drill direction
+    tool = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, z_bot), up), d / 2, top_z - z_bot + 1).Shape()  # drill, sticking out of the top
+    kind = p.get("type", "plain")  # style
+    if kind == "counterbore":  # flat-bottomed recess
+        cd, cdepth = float(p["cbore_d"]), float(p["cbore_depth"])  # size
+        if cd <= d or cdepth <= 0:  # nonsense
+            raise FeatureError("Counterbore must be wider than the hole and deeper than zero")  # clear error
+        tool = _fuse(tool, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, top_z - cdepth), up), cd / 2, cdepth + 1).Shape())  # add the recess
+    elif kind == "countersink":  # 90 degree cone
+        cd = float(p["csink_d"])  # top diameter
+        if cd <= d:  # nonsense
+            raise FeatureError("Countersink must be wider than the hole")  # clear error
+        h = (cd - d) / 2  # 45 degrees: depth = radius growth
+        tool = _fuse(tool, BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(x, y, top_z - h), up), d / 2, cd / 2 + 1e-3, h + 1e-3).Shape())  # add the cone
+    elif kind != "plain":  # unknown style
+        raise FeatureError(f"Unknown hole type {kind}")  # clear error
+    return tool  # cutter
+
+
+# ---- edge and face selection by rule ------------------------------------------------
+EDGE_RULES = ("all", "vertical", "top", "bottom", "top_outer", "bottom_outer", "horizontal")  # what fillet, chamfer can pick
+
+
+def select_edges(shape, rule: str) -> list:  # edges chosen by rule
+    from OCP.BRep import BRep_Tool  # points
+    from OCP.TopExp import TopExp  # vertices
+    if rule not in EDGE_RULES:  # unknown rule
+        raise FeatureError(f"Edge rule must be one of {', '.join(EDGE_RULES)}")  # clear error
+    x0, y0, z0, x1, y1, z1 = bbox(shape)  # extent
+    out = []  # picks
+    for e in _edges(shape):  # each edge
+        ex0, ey0, ez0, ex1, ey1, ez1 = bbox(e)  # edge extent
+        flat = ez1 - ez0 < 1e-4  # lies in one horizontal plane
+        vertical = (ex1 - ex0 < 1e-4) and (ey1 - ey0 < 1e-4)  # runs along z
+        outer = ex0 <= x0 + 1e-4 or ex1 >= x1 - 1e-4 or ey0 <= y0 + 1e-4 or ey1 >= y1 - 1e-4  # touches the outline
+        if rule == "all" or (rule == "vertical" and vertical) or (rule == "horizontal" and flat) \
+           or (rule == "top" and flat and abs(ez1 - z1) < 1e-4) or (rule == "bottom" and flat and abs(ez0 - z0) < 1e-4) \
+           or (rule == "top_outer" and flat and abs(ez1 - z1) < 1e-4 and outer) or (rule == "bottom_outer" and flat and abs(ez0 - z0) < 1e-4 and outer):  # rule matches
+            out.append(e)  # keep it
+    if not out:  # nothing matched
+        raise FeatureError(f"No edges match the rule '{rule}'")  # clear error
+    return out  # edges
+
+
+def _face_at(shape, which: str):  # the planar face that is highest ('top') or lowest ('bottom')
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # surface type
+    from OCP.GeomAbs import GeomAbs_Plane  # planar
+    best, best_z = None, None  # winner
+    z_all = bbox(shape)  # extent
+    for f in _faces(shape):  # each face
+        if BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane:  # curved
+            continue  # skip
+        fx0, fy0, fz0, fx1, fy1, fz1 = bbox(f)  # face extent
+        if fz1 - fz0 > 1e-4:  # not horizontal
+            continue  # skip
+        if (which == "top" and abs(fz1 - z_all[5]) < 1e-4) or (which == "bottom" and abs(fz0 - z_all[2]) < 1e-4):  # on the right side
+            best, best_z = f, fz1  # take it
+    if best is None:  # none found
+        raise FeatureError(f"No flat {which} face to open")  # clear error
+    return best  # face
+
+
+# ---- the rebuild --------------------------------------------------------------------
+def build(features: list[Feature]):  # rebuild the part from its history; returns the final shape
+    shape = None  # body so far
+    tools: dict[str, tuple[str, object]] = {}  # name -> (mode, tool solid) for patterns and mirror
+    for ft in features:  # in order
+        if ft.suppressed:  # skipped
+            continue  # next
+        try:  # wrap errors with the feature name
+            shape = _apply(ft, shape, tools)  # one step
+        except FeatureError as exc:  # our own clear error
+            raise FeatureError(f"{ft.name}: {exc}") from None  # name it
+        except Exception as exc:  # OpenCASCADE failure
+            raise FeatureError(f"{ft.name}: the CAD kernel could not build this feature ({type(exc).__name__}: {exc})") from exc  # name it
+        if shape is None or shape.IsNull():  # kernel returned nothing
+            raise FeatureError(f"{ft.name}: the result is empty")  # clear error
+    if shape is None:  # no features
+        raise FeatureError("The part has no features yet")  # clear error
+    return shape  # final
+
+
+def _apply(ft: Feature, shape, tools: dict):  # apply one feature
+    p, kind = ft.p, ft.kind  # shorthand
+    if kind in ("extrude", "revolve"):  # add or remove material from a sketch
+        tool = _tool_extrude(p) if kind == "extrude" else _tool_revolve(p)  # the solid
+        mode = p.get("mode", "add")  # add or cut
+        if shape is None:  # first feature must add
+            if mode != "add":  # nothing to cut from
+                raise FeatureError("The first feature must add material")  # clear error
+            tools[ft.name] = ("add", tool)  # remember
+            return tool  # base body
+        tools[ft.name] = (mode, tool)  # remember
+        return _fuse(shape, tool) if mode == "add" else _cut(shape, tool)  # combine
+    if shape is None:  # everything else needs a body
+        raise FeatureError("Add a base feature (extrude or revolve) first")  # clear error
+    if kind == "hole":  # drilled hole
+        top = bbox(shape)[5]  # top of the part
+        tool = _tool_hole(p, float(p.get("top_z", top)))  # cutter
+        tools[ft.name] = ("cut", tool)  # remember
+        return _cut(shape, tool)  # drill
+    if kind in ("fillet", "chamfer"):  # round or bevel edges
+        from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet  # builders
+        size = float(p["size"])  # radius or distance
+        if size <= 0:  # nonsense
+            raise FeatureError(f"{kind.capitalize()} size must be greater than zero")  # clear error
+        maker = BRepFilletAPI_MakeFillet(shape) if kind == "fillet" else BRepFilletAPI_MakeChamfer(shape)  # builder
+        for e in select_edges(shape, p.get("edges", "vertical")):  # picked edges
+            maker.Add(size, e)  # add it
+        maker.Build()  # run
+        if not maker.IsDone():  # failed
+            raise FeatureError(f"{kind} of {size:g} mm does not fit these edges (too large for the geometry?)")  # clear error
+        return maker.Shape()  # result
+    if kind in ("linear_pattern", "circular_pattern", "mirror"):  # repeat an earlier feature
+        src = p.get("source")  # which feature
+        if src not in tools:  # unknown
+            raise FeatureError(f"Source feature '{src}' not found (it must come earlier and add or cut material)")  # clear error
+        mode, tool = tools[src]  # how it was applied
+        copies = []  # new tool solids
+        if kind == "linear_pattern":  # rows
+            n, dx, dy, dz = int(p.get("count", 2)), float(p.get("dx", 0)), float(p.get("dy", 0)), float(p.get("dz", 0))  # settings
+            if n < 2 or (dx == dy == dz == 0):  # nothing to repeat
+                raise FeatureError("A linear pattern needs 2 or more copies and a spacing")  # clear error
+            copies = [_translate(tool, dx * i, dy * i, dz * i) for i in range(1, n)]  # extra copies
+        elif kind == "circular_pattern":  # round an axis
+            n, total = int(p.get("count", 2)), float(p.get("angle", 360.0))  # settings
+            if n < 2:  # nothing to repeat
+                raise FeatureError("A circular pattern needs 2 or more copies")  # clear error
+            step = total / n if abs(total - 360.0) < EPS else total / (n - 1)  # full circle spaces evenly, partial arcs end on the last copy
+            copies = [_rotate_z(tool, float(p.get("cx", 0)), float(p.get("cy", 0)), step * i) for i in range(1, n)]  # extra copies
+        else:  # mirror
+            copies = [_mirror(tool, p.get("plane", "x"), float(p.get("at", 0.0)))]  # one mirrored copy
+        for i, c in enumerate(copies, start=1):  # apply each
+            tools[f"{ft.name}.{i}"] = (mode, c)  # patterns of patterns work
+            shape = _fuse(shape, c) if mode == "add" else _cut(shape, c)  # combine
+        return shape  # result
+    if kind == "shell":  # hollow out, open at the top or bottom face
+        from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid  # hollowing
+        t = float(p["thickness"])  # wall thickness
+        if t <= 0:  # nonsense
+            raise FeatureError("Wall thickness must be greater than zero")  # clear error
+        faces = _shape_list([_face_at(shape, p.get("open", "top"))])  # faces to open
+        maker = BRepOffsetAPI_MakeThickSolid()  # builder
+        maker.MakeThickSolidByJoin(shape, faces, -t, 1e-3)  # walls grow inward
+        maker.Build()  # run
+        if not maker.IsDone():  # failed
+            raise FeatureError(f"shell of {t:g} mm does not fit (walls too thick for the geometry?)")  # clear error
+        return maker.Shape()  # result
+    raise FeatureError(f"Unknown feature kind '{kind}'")  # clear error
+
+
+def _shape_list(shapes: list):  # list type the kernel expects (name differs between OCP releases)
+    try:  # OCP 7.x
+        from OCP.TopTools import TopTools_ListOfShape as L  # list class
+    except ImportError:  # OCP 8.x
+        from OCP.collections import List_TopoDS_Shape as L  # list class
+    out = L()  # container
+    for s in shapes:  # each shape
+        out.Append(s)  # add
+    return out  # list
+
+
+# ---- results ------------------------------------------------------------------------
+def mass_props(shape, density: float):  # mass properties through the CAD engine's helper
+    from .cad import occt_mass_props  # shared with the chassis
+    return occt_mass_props(shape, density)  # volume, mass, centre, inertia
+
+
+def save_features(path: Path, features: list[Feature]) -> None:  # write cad/part.json
+    path.parent.mkdir(parents=True, exist_ok=True)  # folder
+    path.write_text(json.dumps({"features": [f.to_dict() for f in features]}, indent=2), encoding="utf-8")  # save
+
+
+def load_features(path: Path) -> list[Feature]:  # read cad/part.json
+    if not path.exists():  # nothing saved
+        return []  # empty
+    return [Feature.from_dict(d) for d in json.loads(path.read_text(encoding="utf-8")).get("features", [])]  # records
