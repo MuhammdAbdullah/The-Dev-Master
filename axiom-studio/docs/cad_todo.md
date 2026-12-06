@@ -47,28 +47,28 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 
 - [~] **Place the PCB on the chassis**: Board outline on 8 mm standoffs; components not shown in 3D yet.
 - [x] **Check PCB mounting holes against the board**: Warns when the hole pitch does not fit the board.
-- [ ] **Insert components**: 
-- [ ] **Mates (coincident, concentric, distance, angle)**: FreeCAD Assembly solver.
-- [~] **Exploded view**: Exploded drawing with an explode slider; no step-by-step explode editor yet.
-- [ ] **Interference and clearance check**: 
-- [ ] **Fasteners library (screws, nuts, standoffs)**: 
-- [ ] **Motion study timeline**: Robot motion runs in the Robotics workspace (Gazebo).
+- [~] **Insert components**: Blocks, cylinders, the chassis part and library fasteners; a file browser for any STEP part is planned.
+- [x] **Mates (coincident, concentric, distance, angle)**: Also parallel, perpendicular, gear and rotation drive; Axiom least-squares solver on OpenCASCADE geometry with DOF status. Entities are picked from lists (3D picking planned).
+- [x] **Exploded view**: Step-by-step explode editor, auto explode and collapse slider; exploded STEP and drawings.
+- [~] **Interference and clearance check**: Exact overlap volumes between parts (screw threads flagged as expected); clearance distances planned.
+- [x] **Fasteners library (screws, nuts, standoffs)**: ISO 4762, 4017, 10642 screws, ISO 4032 nuts, ISO 7089 washers and hex standoffs; insert on a hole with mates. Threads not modelled.
+- [~] **Motion study timeline**: Timeline with key points driving mates, playback and CSV; kinematic only (no forces). Dynamics run in Robotics (Gazebo).
 
 ## Drawing
 
-- [~] **Standard three views**: Drawn from bounding boxes.
-- [~] **Dimensions**: Overall sizes only.
-- [~] **Title block and sheet formats (ISO, ANSI)**: ISO-style A3 frame and title block; ANSI formats planned.
-- [~] **Balloons and BOM table**: On the exploded view.
-- [ ] **Section and detail views**: FreeCAD TechDraw.
-- [ ] **GD&T symbols and tolerances**: 
-- [x] **Export PDF, DXF and SVG**: From Documents and manufacturing.
+- [x] **Standard three views**: Front, top, side and isometric by OpenCASCADE hidden-line removal on the exact model, first or third angle.
+- [~] **Dimensions**: Auto overall sizes and hole callouts, picked linear and diameter dimensions with tolerances, measured from the model; not yet tied to edges when the model changes.
+- [x] **Title block and sheet formats (ISO, ANSI)**: ISO A4 to A0 and ANSI A to E sheets, zone borders, ISO 7200 and ASME-style title blocks, projection symbols.
+- [x] **Balloons and BOM table**: Balloons from the assembly BOM on any view; BOM table above the title block.
+- [~] **Section and detail views**: Straight full sections with hatching and detail circles at any scale; offset, aligned and broken-out sections planned.
+- [x] **GD&T symbols and tolerances**: All 14 ASME/ISO characteristics, feature control frames with Ø zone, Ⓜ/Ⓛ and datums, datum feature symbols; composite frames planned.
+- [x] **Export PDF, DXF and SVG**: Vector PDF, DXF R12 with layers and line types, and SVG from the drawing sheet; also from Documents and manufacturing.
 
 ## Evaluate
 
 - [x] **Mass properties**: 
 - [ ] **Measure distances and angles**: Needs picking in the 3D view.
-- [ ] **Interference detection**: 
+- [x] **Interference detection**: Exact boolean overlap volumes between assembly parts.
 - [ ] **Curvature display**: 
 
 ## Side panels
@@ -100,4 +100,4 @@ Compared with a full parametric CAD tool such as SolidWorks. Groups and items ar
 - [x] **STEP and STL export**: Written by OpenCASCADE.
 - [~] **Open STEP files from other tools**: Read for mass properties; not shown or editable as features.
 
-Totals: 13 work, 17 partly, 35 planned.
+Totals: 21 work, 17 partly, 27 planned.
