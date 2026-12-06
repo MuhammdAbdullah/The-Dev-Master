@@ -190,7 +190,7 @@ def test_cad_sketch_dimension_and_extrude(window):  # Sketch tab -> rectangle ->
     assert rect and rect.kind == "rect"  # rectangle made
     page.dim_value.setValue(50)  # smart dimension: width 50
     page.apply_dimension()  # apply
-    assert abs(rect.c) == 50  # width driven
+    assert abs(rect.c) == pytest.approx(50, abs=1e-6)  # width driven (a driving dimension, solved to 1e-6 mm)
     bodies = len(page.view.bodies)  # bodies before
     page.depth.setValue(8)  # depth
     page.extrude_sketch()  # extrude

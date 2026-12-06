@@ -121,14 +121,21 @@ def sketch_faces(sketch: Sketch, z: float = 0.0) -> list:  # planar faces for ev
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeWire  # builders
     from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt  # geometry
     faces = []  # result
-    for e in sketch.entities:  # circles first: exact
+    solid = [e for e in sketch.entities if not getattr(e, "construction", False)]  # construction geometry never makes a face
+    for e in solid:  # circles and ellipses first: exact
         if e.kind == "circle":  # circle
             edge = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1)), e.c)).Edge()  # circle edge
             faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # disc
+        elif e.kind == "ellipse" and e.c > 0 and e.d > 0:  # ellipse
+            from OCP.gp import gp_Elips  # exact ellipse
+            major, minor, rot = (e.c, e.d, e.e) if e.c >= e.d else (e.d, e.c, e.e + 90.0)  # the long axis first
+            ax = gp_Ax2(gp_Pnt(e.a, e.b, z), gp_Dir(0, 0, 1), gp_Dir(math.cos(math.radians(rot)), math.sin(math.radians(rot)), 0))  # frame with x along the long axis
+            edge = BRepBuilderAPI_MakeEdge(gp_Elips(ax, major, minor)).Edge()  # ellipse edge
+            faces.append(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(edge).Wire(), True).Face())  # face
     from .sketch import polygon_area  # signed area
     from .sketch_geom import edge_loops, loop_polygon  # chains of edges
     polys = []  # polygons from rectangles and line loops
-    for e in sketch.entities:  # rectangles
+    for e in solid:  # rectangles
         if e.kind == "rect":  # rectangle
             x0, x1 = sorted((e.a, e.a + e.c))  # x range
             y0, y1 = sorted((e.b, e.b + e.d))  # y range

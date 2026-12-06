@@ -10,6 +10,7 @@ import math  # geometry
 SNAP_MM = 0.5  # end points closer than this are treated as the same point
 ARC_FULL_SEGMENTS = 128  # a full circle would be sampled with this many chords (area error of a polygon: 0.04 %)
 SPLINE_SAMPLES = 24  # samples per spline span
+ELLIPSE_SEGMENTS = 96  # an ellipse is meshed with this many chords (area error 0.07 %)
 EPS = 1e-9  # numeric tolerance
 
 
@@ -52,23 +53,147 @@ def arc_from_centre_ends(cx, cy, p_start, p_end) -> tuple[float, float, float, f
 
 
 # ---- splines ------------------------------------------------------------------------
-def spline_samples(pts: list, per_span: int = SPLINE_SAMPLES) -> list[tuple[float, float]]:  # smooth curve through the fit points (Catmull-Rom)
-    p = [tuple(q) for q in pts]  # tuples
-    if len(p) < 2:  # nothing to draw
-        return p  # as is
-    if len(p) == 2:  # a straight segment
-        return p  # as is
-    out = []  # samples
-    for i in range(len(p) - 1):  # each span
-        p0 = p[i - 1] if i > 0 else (2 * p[0][0] - p[1][0], 2 * p[0][1] - p[1][1])  # previous (mirrored at the start)
-        p1, p2 = p[i], p[i + 1]  # span ends
-        p3 = p[i + 2] if i + 2 < len(p) else (2 * p[-1][0] - p[-2][0], 2 * p[-1][1] - p[-2][1])  # next (mirrored at the end)
-        for k in range(per_span):  # along the span
-            t = k / per_span  # parameter
-            t2, t3 = t * t, t * t * t  # powers
-            out.append(tuple(0.5 * ((2 * p1[j]) + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3) for j in (0, 1)))  # Catmull-Rom point
-    out.append(p[-1])  # last fit point
-    return out  # samples
+def _chord_params(p: list) -> list[float]:  # chord-length parameter of every fit point (the parametrisation OpenCASCADE's interpolation uses)
+    t = [0.0]  # first point
+    for i in range(1, len(p)):  # each next point
+        t.append(t[-1] + max(1e-9, math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])))  # add the chord
+    return t  # parameters
+
+
+def _lagrange_node_derivative(ts: list[float], ys: list[float], k: int) -> float:  # slope at node k of the polynomial through all (ts, ys)
+    tk = ts[k]  # the node
+    d = sum(1.0 / (tk - ts[m]) for m in range(len(ts)) if m != k) * ys[k]  # own term
+    for j in range(len(ts)):  # other terms
+        if j == k:  # own term done
+            continue  # skip
+        w = 1.0 / (ts[j] - tk)  # factor
+        for m in range(len(ts)):  # product over the rest
+            if m not in (j, k):  # not these two
+                w *= (tk - ts[m]) / (ts[j] - ts[m])  # factor
+        d += w * ys[j]  # add
+    return d  # slope
+
+
+def _lagrange(ts: list[float], ys: list[float], s: float, deriv: bool) -> float:  # value or slope of the polynomial through all (ts, ys)
+    total = 0.0  # sum
+    for j in range(len(ts)):  # each basis polynomial
+        others = [m for m in range(len(ts)) if m != j]  # other nodes
+        den = 1.0  # denominator
+        for m in others:  # product
+            den *= ts[j] - ts[m]  # factor
+        if not deriv:  # value
+            val = 1.0  # numerator
+            for m in others:  # product
+                val *= s - ts[m]  # factor
+        else:  # slope: sum over the omitted factor
+            val = 0.0  # numerator derivative
+            for skip in others:  # leave one factor out
+                term = 1.0  # product
+                for m in others:  # other factors
+                    if m != skip:  # not the skipped one
+                        term *= s - ts[m]  # factor
+                val += term  # add
+        total += ys[j] * val / den  # basis times value
+    return total  # result
+
+
+class SplineCurve:
+    """The one fit-point spline used everywhere (sketch canvas, mesh extrude, solver) and the same curve OpenCASCADE builds in the features.
+
+    Two points: a straight segment. Three: the parabola through them. Four or more: a C2 cubic spline with a knot at every fit point, chord-length parametrisation, and the end slopes taken from the cubic through the first (last) four points. This is what GeomAPI_Interpolate produces without tangent constraints; a test compares the two."""  # class purpose
+
+    def __init__(self, pts: list) -> None:  # build from fit points
+        self.p = [(float(q[0]), float(q[1])) for q in pts]  # points
+        self.n = len(self.p)  # count
+        self.t = _chord_params(self.p) if self.n >= 2 else [0.0]  # parameters
+        self.m: list[list[float]] = []  # second derivatives per coordinate (cubic case)
+        if self.n >= 4:  # clamped cubic spline
+            h = [self.t[i + 1] - self.t[i] for i in range(self.n - 1)]  # spans
+            for k in (0, 1):  # x then y
+                y = [q[k] for q in self.p]  # values
+                m0 = _lagrange_node_derivative(self.t[:4], y[:4], 0)  # start slope
+                m1 = _lagrange_node_derivative(self.t[-4:], y[-4:], 3)  # end slope
+                lo = [0.0] * self.n  # sub-diagonal
+                di = [0.0] * self.n  # diagonal
+                up = [0.0] * self.n  # super-diagonal
+                rhs = [0.0] * self.n  # right-hand side
+                di[0], up[0], rhs[0] = 2 * h[0], h[0], 6 * ((y[1] - y[0]) / h[0] - m0)  # start slope condition
+                for i in range(1, self.n - 1):  # continuity of the second derivative
+                    lo[i], di[i], up[i] = h[i - 1], 2 * (h[i - 1] + h[i]), h[i]  # row
+                    rhs[i] = 6 * ((y[i + 1] - y[i]) / h[i] - (y[i] - y[i - 1]) / h[i - 1])  # right side
+                lo[-1], di[-1], rhs[-1] = h[-1], 2 * h[-1], 6 * (m1 - (y[-1] - y[-2]) / h[-1])  # end slope condition
+                for i in range(1, self.n):  # forward sweep
+                    w = lo[i] / di[i - 1]  # factor
+                    di[i] -= w * up[i - 1]  # eliminate
+                    rhs[i] -= w * rhs[i - 1]  # eliminate
+                mm = [0.0] * self.n  # solution
+                mm[-1] = rhs[-1] / di[-1]  # last
+                for i in range(self.n - 2, -1, -1):  # back substitution
+                    mm[i] = (rhs[i] - up[i] * mm[i + 1]) / di[i]  # unknown
+                self.m.append(mm)  # keep
+
+    @property
+    def length_param(self) -> float:  # parameter at the last fit point
+        return self.t[-1]  # chord length total
+
+    def _eval(self, s: float, deriv: bool) -> tuple[float, float]:  # point or derivative at parameter s
+        if self.n == 1:  # degenerate
+            return (0.0, 0.0) if deriv else self.p[0]  # nothing
+        if self.n < 4:  # straight or parabola
+            return tuple(_lagrange(self.t, [q[k] for q in self.p], s, deriv) for k in (0, 1))  # polynomial
+        i = 0  # span index
+        while i < self.n - 2 and s > self.t[i + 1]:  # find the span
+            i += 1  # next
+        h = self.t[i + 1] - self.t[i]  # span length
+        a, b = self.t[i + 1] - s, s - self.t[i]  # distances to the ends
+        out = []  # coordinates
+        for k in (0, 1):  # x then y
+            m0, m1 = self.m[k][i], self.m[k][i + 1]  # second derivatives
+            y0, y1 = self.p[i][k], self.p[i + 1][k]  # values
+            if deriv:  # slope
+                out.append(-m0 * a * a / (2 * h) + m1 * b * b / (2 * h) - (y0 / h - m0 * h / 6) + (y1 / h - m1 * h / 6))  # derivative
+            else:  # value
+                out.append(m0 * a ** 3 / (6 * h) + m1 * b ** 3 / (6 * h) + (y0 / h - m0 * h / 6) * a + (y1 / h - m1 * h / 6) * b)  # value
+        return out[0], out[1]  # point
+
+    def point(self, s: float) -> tuple[float, float]:  # point at parameter s (0 .. length_param)
+        return self._eval(s, False)  # value
+
+    def tangent(self, s: float) -> tuple[float, float]:  # derivative with respect to the parameter
+        return self._eval(s, True)  # slope
+
+    def samples(self, per_span: int = SPLINE_SAMPLES) -> list[tuple[float, float]]:  # points along the curve, fit points included exactly
+        if self.n <= 2:  # nothing or a straight segment
+            return list(self.p)  # as is
+        out = []  # samples
+        for i in range(self.n - 1):  # each span
+            out.append(self.p[i])  # the fit point itself
+            for k in range(1, per_span):  # inside the span
+                out.append(self.point(self.t[i] + (self.t[i + 1] - self.t[i]) * k / per_span))  # curve point
+        out.append(self.p[-1])  # last fit point
+        return out  # samples
+
+
+def spline_samples(pts: list, per_span: int = SPLINE_SAMPLES) -> list[tuple[float, float]]:  # smooth curve through the fit points (same curve as the exact features)
+    return SplineCurve(pts).samples(per_span)  # sampled
+
+
+def spline_end_tangent(pts: list, which: str) -> tuple[float, float]:  # unit direction of the curve at its start or end (pointing along the curve)
+    c = SplineCurve(pts)  # curve
+    tx, ty = c.tangent(0.0 if which == "start" else c.length_param)  # slope
+    n = math.hypot(tx, ty) or 1.0  # length
+    return tx / n, ty / n  # unit vector
+
+
+# ---- ellipses -----------------------------------------------------------------------
+def ellipse_point(e, t_deg: float) -> tuple[float, float]:  # point on an ellipse at eccentric angle t (centre a, b; semi-axis c along the rotation e, semi-axis d across)
+    t, r = math.radians(t_deg), math.radians(e.e)  # radians
+    x, y = e.c * math.cos(t), e.d * math.sin(t)  # in the ellipse frame
+    return (e.a + x * math.cos(r) - y * math.sin(r), e.b + x * math.sin(r) + y * math.cos(r))  # rotated
+
+
+def ellipse_polygon(e, n: int = ELLIPSE_SEGMENTS) -> list[tuple[float, float]]:  # closed outline as chords
+    return [ellipse_point(e, 360.0 * k / n) for k in range(n)]  # points
 
 
 # ---- edges (line, arc, spline) ------------------------------------------------------
@@ -98,7 +223,7 @@ def _same(p, q) -> bool:  # two points coincide
 
 
 def edge_loops(entities: list) -> list[list[tuple[object, bool]]]:  # closed chains of edges: lists of (entity, forward)
-    unused = [e for e in entities if e.kind in EDGE_KINDS]  # open edges
+    unused = [e for e in entities if e.kind in EDGE_KINDS and not getattr(e, "construction", False)]  # open edges (construction geometry never forms outlines)
     loops = []  # results
     while unused:  # start a chain
         first = unused.pop(0)  # first edge
@@ -168,7 +293,11 @@ def primitives(e) -> list[tuple]:  # simple pieces an entity is made of: ("seg",
         return [("circ", e.a, e.b, e.c, 0.0, 360.0)]  # full circle
     if e.kind == "arc":  # arc
         return [("circ", e.a, e.b, e.c, e.d % 360, arc_sweep(e))]  # arc
-    pts = spline_samples(e.pts)  # spline as a polyline
+    if e.kind == "ellipse":  # closed polyline
+        pts = ellipse_polygon(e)  # chords
+        pts.append(pts[0])  # close it
+    else:  # spline
+        pts = spline_samples(e.pts)  # spline as a polyline
     return [("seg", *pts[i], *pts[i + 1]) for i in range(len(pts) - 1)]  # segments
 
 
@@ -393,6 +522,8 @@ def mirror_entities(sketch, ents: list, axis) -> list:  # mirrored copies about 
         elif e.kind == "arc":  # arc: angles mirror to 2*axis - angle, and the direction flips
             cx, cy = refl(e.a, e.b)  # centre
             made.append(sketch.add("arc", cx, cy, e.c, (2 * ang - e.e) % 360, (2 * ang - e.d) % 360))  # mirrored arc
+        elif e.kind == "ellipse":  # ellipse: the long axis mirrors to 2*axis - angle
+            made.append(sketch.add("ellipse", *refl(e.a, e.b), e.c, e.d, (2 * ang - e.e) % 180))  # mirrored ellipse
         elif e.kind == "spline":  # spline
             new = sketch.add("spline", 0, 0, 0)  # container
             new.pts = [list(refl(px, py)) for px, py in e.pts]  # mirrored fit points

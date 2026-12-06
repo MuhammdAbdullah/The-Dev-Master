@@ -52,7 +52,9 @@ RIBBON = {  # command tabs in the familiar order
                ("Arc", "arc", "tool_arc", ""), ("3-point arc", "arc", "tool_arc3", ""), ("Spline", "spline", "tool_spline", ""),  # arcs and fit-point spline
                ("Smart dimension", "dimension", "focus_dimension", ""), ("Exit sketch", "sketch", "exit_sketch", ""),  # size and finish (working)
                ("Relations", "constraint", "tool_relation", ""),  # horizontal, vertical, coincident, equal, parallel, perpendicular, tangent, fixed
-               ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", "")],  # editing tools
+               ("Trim", "trim", "tool_trim", ""), ("Extend", "trim", "tool_extend", ""), ("Offset", "offset", "tool_offset", ""), ("Mirror entities", "mirror", "tool_mirror", ""),  # editing tools
+               ("Ellipse", "circle", "tool_ellipse", ""), ("Polygon", "rect", "tool_polygon", ""), ("Slot", "rect", "tool_slot", ""), ("Centre line", "line", "tool_centerline", ""), ("Construction", "line", "tool_construction", ""),  # more shapes
+               ("Sketch fillet", "fillet", "tool_sketch_fillet", ""), ("Sketch chamfer", "chamfer", "tool_sketch_chamfer", ""), ("More dimensions", "dimension", "tool_dimension_menu", "")],  # corners and dimensions between points
     "Assembly": [("Insert component", "component", "insert_component", ""), ("Mate", "mate", "mate_tool", ""), ("Interference", "interference", "interference_tool", ""),  # assembly tools
                  ("Place PCB", "pcb", "place_board", ""), ("Check PCB holes", "check", "check_sync", ""), ("Exploded view", "exploded", "open_drawings", ""), ("Explode editor", "exploded", None, "Step-by-step explode"), ("Fasteners", "library", "insert_fastener", ""), ("Motion study", "robot", None, "Timeline")],  # working
     "Evaluate": [("Mass properties", "mass", "show_parameters", ""), ("Measure", "measure", "measure_tool", ""), ("Interference", "interference", "interference_tool", ""), ("Curvature", "stress", None, "Curvature display"),  # inspect
@@ -69,7 +71,7 @@ RIBBON = {  # command tabs in the familiar order
 }  # end of ribbon
 
 # Where a thin separator goes before the tool at this index, so related tools sit in groups as in the familiar ribbon
-RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
+RIBBON_GROUPS = {"Features": (4, 7, 11, 15, 18), "Sketch": (2, 8, 10, 15, 20), "Assembly": (3, 6, 8), "Evaluate": (3, 4), "Drawing": (2, 4, 6, 8), "Axiom links": (2, 4)}  # tab -> indexes
 
 RIBBON_STYLE = ("#CadRibbon{background:#F3F4F6;border-bottom:1px solid #C5CAD3;} #CadRibbon QToolButton{border:1px solid transparent;border-radius:2px;padding:2px 3px;font-size:11px;color:#1F2937;background:transparent;}"  # light ribbon, dark text
                 " #CadRibbon QToolButton:hover:enabled{background:#DCE8FA;border:1px solid #9DBCE8;} #CadRibbon QToolButton:pressed{background:#C4D7F4;} #CadRibbon QToolButton:disabled{color:#8B929C;}"  # hover and pressed
@@ -550,7 +552,7 @@ class Workspace(RefPlanesMixin, SketchToolsMixin, PickMixin, HistoryMixin, Confi
             self.sel_label.setText("Nothing selected.")  # say so
             return  # done
         self.sel_label.setText(ent.label())  # describe it
-        size = ent.length() if ent.kind == "line" else abs(ent.c) if ent.kind in ("rect", "arc") else 2 * ent.c if ent.kind == "circle" else 0.0  # current size (arc: radius)
+        size = ent.length() if ent.kind == "line" else abs(ent.c) if ent.kind in ("rect", "arc", "ellipse") else 2 * ent.c if ent.kind == "circle" else 0.0  # current size (arc: radius)
         self.dim_value.setValue(size)  # ready to edit
 
     def _sketch_changed(self) -> None:  # an entity was added, removed or resized

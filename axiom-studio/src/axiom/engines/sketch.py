@@ -4,25 +4,27 @@ from __future__ import annotations  # allow modern type hints
 
 import json  # save and load
 from . import sketch_geom as _geom  # arcs, splines, loops, trim, extend, offset, mirror
+from . import sketch_shapes as _shapes  # ellipse, polygon, slot, fillet, chamfer
 import math  # geometry
 from dataclasses import asdict, dataclass, field  # records
 from pathlib import Path  # files
 
 CIRCLE_SEGMENTS = 64  # circles become 64-sided polygons in the mesh (area error about 0.16 %)
 SNAP_MM = _geom.SNAP_MM  # end points closer than this are treated as the same point
-LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, arcs and splines meshed as chords (exact in the OpenCASCADE features), relations solved by Axiom's own small solver (lines, circles, arcs only)."  # honest limits
+LIMITS = "Axiom sketch extrude: new body only (no cut or merge with other bodies yet), circles meshed as 64-gons, arcs and splines meshed as chords (exact in the OpenCASCADE features), relations solved by Axiom's own small solver (lines, circles, arcs, ellipses, rectangles, splines; no conics), ellipses meshed as 96-gons."  # honest limits
 
 
 @dataclass  # plain record
 class Entity:  # one sketch entity
-    kind: str  # "line", "rect", "circle", "arc" or "spline"
+    kind: str  # "line", "rect", "circle", "arc", "ellipse" or "spline"
     a: float  # line x1 / rect x / circle centre x
     b: float  # line y1 / rect y / circle centre y
     c: float  # line x2 / rect width / circle radius
     d: float = 0.0  # line y2 / rect height / unused
     id: int = 0  # number within the sketch
-    e: float = 0.0  # arc end angle (degrees); an arc is centre (a, b), radius c, start angle d, end angle e, anticlockwise
+    e: float = 0.0  # arc end angle (degrees); an arc is centre (a, b), radius c, start angle d, end angle e, anticlockwise. An ellipse is centre (a, b), semi-axis c along the rotation e (degrees), semi-axis d across
     pts: list = field(default_factory=list)  # spline fit points [[x, y], ...]
+    construction: bool = False  # construction geometry (centre lines and helpers): drawn dashed, used by relations, never part of a profile
 
     def label(self) -> str:  # short description with its size
         if self.kind == "line":  # line
@@ -33,6 +35,8 @@ class Entity:  # one sketch entity
             return f"Arc {self.id}: R{self.c:.2f} mm, {_geom.arc_sweep(self):.1f} deg"  # radius and sweep
         if self.kind == "spline":  # spline
             return f"Spline {self.id}: {len(self.pts)} fit points"  # points
+        if self.kind == "ellipse":  # ellipse
+            return f"Ellipse {self.id}: {2 * self.c:.2f} x {2 * self.d:.2f} mm"  # axes
         return f"Circle {self.id}: Ø{2 * self.c:.2f} mm"  # diameter
 
     def length(self) -> float:  # line length
@@ -99,29 +103,63 @@ class Sketch:  # entities on one plane
     def add_relation(self, kind: str, *ents: Entity, pts: tuple = (), **extra):  # add a relation and solve; undone and an error raised when it cannot hold
         from . import sketch_solver as _solver  # solver
         rel = {"kind": kind, "ents": [e.id for e in ents], "pts": list(pts), **extra}  # record
-        old = [(e, {n: getattr(e, n) for n in ("a", "b", "c", "d", "e")}) for e in self.entities]  # drawing before
         self.relations.append(rel)  # keep it
-        try:  # solve
+        try:  # solve (the solver restores the drawing itself when it fails)
             res = _solver.solve(self)  # run
         except ValueError:  # refused
             self.relations.remove(rel)  # undo
             raise  # report
         if not res.ok:  # conflict
             self.relations.remove(rel)  # undo
-            for e, vals in old:  # restore numbers
-                for n, v in vals.items():  # each
-                    setattr(e, n, v)  # put back
             raise ValueError(res.message)  # report
         return res  # result
 
-    def add_dimension(self, kind: str, ent: Entity, value: float):  # driving dimension: length, radius or diameter
-        if value <= 0:  # nonsense
+    def add_dimension(self, kind: str, ent: Entity, value: float, *more: Entity, pts: tuple = ()):  # driving dimension: length, radius, diameter, distance, hdist, vdist, angle, major or minor
+        if kind in ("hdist", "vdist", "angle"):  # signed: keep the direction the drawing already has
+            from . import sketch_solver as _solver  # solver
+            parts = list(pts) + [""] * (1 + len(more) - len(pts))  # parts
+            if kind == "angle":  # directed angle between two lines
+                cur = math.degrees(_solver._angle_between(_solver._line(ent, parts[0]), _solver._line(more[0], parts[1])))  # current angle
+            else:  # offset along an axis
+                p, q = _solver._point(ent, parts[0]), _solver._point(more[0], parts[1])  # the points
+                cur = (q[0] - p[0]) if kind == "hdist" else (q[1] - p[1])  # current signed offset
+            value = math.copysign(abs(value), cur if abs(cur) > 1e-9 else 1.0)  # same direction as drawn
+        elif value <= 0:  # nonsense
             raise ValueError("A dimension must be greater than zero")  # clear error
-        return self.add_relation(kind, ent, value=float(value))  # relation with a value
+        return self.add_relation(kind, ent, *more, pts=pts, value=float(value))  # relation with a value
 
-    def solve(self):  # re-solve all relations (for example after editing a dimension value)
+    def solve(self):  # re-solve all relations (for example after editing a dimension value); also analyses the degrees of freedom
         from . import sketch_solver as _solver  # solver
         return _solver.solve(self)  # run
+
+    def drag(self, ent: Entity, part: str | None, x: float, y: float, dx: float = 0.0, dy: float = 0.0):  # drag a point of an entity to (x, y), or the whole entity by (dx, dy), and let the solver move the rest
+        from . import sketch_solver as _solver  # solver
+        return _solver.drag(self, ent, part, x, y, dx, dy)  # run
+
+    def solid_entities(self) -> list[Entity]:  # entities that can form profiles (not construction geometry)
+        return [e for e in self.entities if not e.construction]  # filter
+
+    # ---- more shapes (sketch_shapes) ----------------------------------------------------
+    def add_ellipse(self, cx: float, cy: float, rx: float, ry: float, rotation_deg: float = 0.0) -> Entity:  # ellipse: semi-axis rx along the rotation, ry across
+        return _shapes.add_ellipse(self, cx, cy, rx, ry, rotation_deg)  # delegate
+
+    def add_polygon(self, cx: float, cy: float, radius: float, sides: int, rotation_deg: float = 0.0, circumscribed: bool = False) -> list[Entity]:  # regular polygon of lines with equal-side and on-circle relations
+        return _shapes.add_polygon(self, cx, cy, radius, sides, rotation_deg, circumscribed)  # delegate
+
+    def add_slot(self, p1, p2, width: float) -> list[Entity]:  # slot: two lines and two end arcs, centre to centre p1-p2
+        return _shapes.add_slot(self, p1, p2, width)  # delegate
+
+    def add_rect_lines(self, x: float, y: float, w: float, h: float) -> list[Entity]:  # rectangle as four lines with implicit relations
+        return _shapes.add_rect_lines(self, x, y, w, h)  # delegate
+
+    def add_centerline(self, x1: float, y1: float, x2: float, y2: float) -> Entity:  # construction line
+        return _shapes.add_centerline(self, x1, y1, x2, y2)  # delegate
+
+    def fillet(self, l1: Entity, l2: Entity, radius: float) -> Entity:  # round the corner where two lines meet
+        return _shapes.fillet(self, l1, l2, radius)  # delegate
+
+    def chamfer(self, l1: Entity, l2: Entity, d1: float, d2: float | None = None) -> Entity:  # cut the corner where two lines meet
+        return _shapes.chamfer(self, l1, l2, d1, d2)  # delegate
 
     def set_size(self, ent: Entity, value: float, which: str = "") -> None:  # smart dimension: drive an entity's size
         if value <= 0:  # sizes must be positive
@@ -140,8 +178,10 @@ class Sketch:  # entities on one plane
 
     def profiles(self) -> list[list[tuple[float, float]]]:  # closed outlines that can be extruded
         out = []  # polygons
-        for e in self.entities:  # rectangles and circles are closed by themselves
-            if e.kind == "rect":  # rectangle
+        for e in self.solid_entities():  # rectangles, circles and ellipses are closed by themselves
+            if e.kind == "ellipse":  # ellipse
+                out.append(_geom.ellipse_polygon(e))  # chords
+            elif e.kind == "rect":  # rectangle
                 x0, x1 = sorted((e.a, e.a + e.c))  # x range
                 y0, y1 = sorted((e.b, e.b + e.d))  # y range
                 out.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])  # anticlockwise
