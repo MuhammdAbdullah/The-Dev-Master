@@ -8,6 +8,7 @@ import math  # geometry
 from dataclasses import dataclass, field
 
 from . import drawing_gdt as gdt  # feature control frames
+from . import drawing_hatch as hatch  # material hatch
 from . import drawing_layout as lay_out  # label placement
 from . import drawing_refs as refs  # references and holes
 from . import drawing_sections as sec  # section variants, break, iso
@@ -122,6 +123,8 @@ def _axes(spec: dict):  # (normal, xdir) of a view spec
 def _section_data(shape, spec: dict, name: str) -> dvw.ViewData:
     style, axis = spec.get("style", "plain"), spec["axis"]
     if style == "plain":
+        if spec.get("per_body"):  # compound of bodies: each its own hatch region
+            return sec.section_by_bodies(shape, axis, float(spec["at"]), name, spec.get("materials"), spec.get("material"))
         return dvw.section_view(shape, axis, float(spec["at"]), name)
     if style == "offset":
         return sec.offset_section(shape, axis, [float(a) for a in spec["ats"]], [float(b) for b in spec["breaks"]], name)
@@ -130,6 +133,32 @@ def _section_data(shape, spec: dict, name: str) -> dvw.ViewData:
     if style == "aligned":
         return sec.aligned_section(shape, axis, float(spec["at"]), tuple(spec["pivot"]), float(spec["angle"]), float(spec["mid"]), name)
     raise FeatureError("Section style must be plain, offset, half or aligned")
+
+
+def _volume(shape) -> float:  # volume of a solid or compound, mm3
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from .features import _s
+    props = GProp_GProps()
+    _s(BRepGProp, "VolumeProperties")(shape, props)
+    return props.Mass()
+
+
+def _draw_hatch(sheet: Sheet, vd, pitch: float, to_uv, material: str | None) -> None:  # hatch of a section view: one pattern per region, in the material's style
+    regions = vd.regions or [{"loops": vd.loops, "material": material, "angle": None, "spacing": 1.0}]
+    for r in regions:
+        for kind, x1, y1, x2, y2 in hatch.primitives(r["loops"], pitch, r.get("material") or material, r.get("angle"), r.get("spacing", 1.0)):
+            a, b = to_uv(x1, y1), to_uv(x2, y2)
+            if kind == "line":
+                sheet.line(*a, *b)
+            elif kind == "dash":
+                for seg in dashed([a, b]):
+                    sheet.line(*seg)
+            elif kind == "chain":
+                for seg in sym.chain_line(a, b, 6.0, 1.0, 0.6):
+                    sheet.line(*seg)
+            elif kind == "dot":
+                sheet.circle(a[0], a[1], 0.22)
 
 
 def _make_piece(shape, spec: dict, letter: str) -> dict:  # linework and mapping of one view
@@ -280,6 +309,13 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
     info.setdefault("title", d.title or "CAD part")
     info.setdefault("number", d.number or "MFG-CAD")
     info.setdefault("size", d.fmt)
+    if "mass" not in info and "weight" not in info:  # estimate from the solid's volume and the density of the named material
+        try:
+            m = hatch.mass_kg(_volume(shape), info.get("material"))
+        except Exception:
+            m = None
+        if m is not None:
+            info["mass"] = f"{m:.3g} (calc.)"
     info["rev"] = d.revisions[-1].get("rev", "A") if d.revisions else info.get("rev", "A")
     info.setdefault("sheet", "1 of 1")
     probe = Sheet("p", "p", width=w, height=h)
@@ -391,8 +427,7 @@ def build(project: str, defn: DrawingDef, shape) -> BuildResult:  # rebuild the 
                 for x1, y1, x2, y2 in vd.hatch:
                     sheet.line(*tr((x1, y1)), *tr((x2, y2)))
             else:
-                for x1, y1, x2, y2 in dvw.hatch_segments(vd.loops, pitch):
-                    sheet.line(*to_uv(x1, y1), *to_uv(x2, y2))
+                _draw_hatch(sheet, vd, pitch, to_uv, p["spec"].get("material") or d.info.get("material"))
         if p["kind"] == "detail":
             sheet.layer = "OUTLINE"
             sheet.circle(mid[0], mid[1], p["radius"] * p["zoom"] * s)

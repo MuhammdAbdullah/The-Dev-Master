@@ -11,7 +11,7 @@ from .features import FeatureError, _edges, bbox, section  # solid helpers
 from .manufacturing import Sheet  # drawing sheet
 
 LIMITS_VIEWS = ("Hidden-line projection of the exact solid. Dimensions: overall sizes, hole diameters and hole positions from the model; no tolerances or threads. "  # part 1
-                "Section hatch is a plain 45 degree pattern (not material specific). GD&T frames are annotations only. Not a certified manufacturing drawing.")  # part 2
+                "Section hatch follows the material name (steel, cast iron, aluminium, copper alloys, plastic, rubber, glass, concrete) and alternates direction between touching bodies of an assembly section. GD&T frames are annotations only. Not a certified manufacturing drawing.")  # part 2
 
 # sheet sizes in mm, landscape (width, height); ISO A3 and the ANSI / ASME Y14.1 sizes
 FORMATS = {"A0": (1189.0, 841.0), "A1": (841.0, 594.0), "A2": (594.0, 420.0), "A3": (420.0, 297.0), "A4": (297.0, 210.0), "ANSI A": (279.4, 215.9), "ANSI B": (431.8, 279.4), "ANSI C": (558.8, 431.8), "ANSI D": (863.6, 558.8)}  # mm
@@ -40,6 +40,7 @@ class ViewData:  # linework of one view in model millimetres (screen u right, v 
     hatch: list = field(default_factory=list)  # hatch segments (u1, v1, u2, v2)
     face_area: float = 0.0  # area of the cut face, mm^2 (section views)
     fills: list = field(default_factory=list)  # shaded polygons (points, gray) for shaded views
+    regions: list = field(default_factory=list)  # separately hatched cut regions of an assembly section: {loops, material, angle, spacing, name}
 
     def extent(self) -> tuple[float, float, float, float]:  # umin, vmin, umax, vmax
         pts = [p for poly in self.visible + self.hidden + self.loops for p in poly] + [p for poly, _g in self.fills for p in poly]  # all points

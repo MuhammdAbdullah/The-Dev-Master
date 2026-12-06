@@ -319,3 +319,38 @@ def iso_view(shape, style: str = "hidden", name: str = "Isometric") -> dvw.ViewD
     if style == "shaded":
         vd.fills = shaded_fills(shape, ISO_NORMAL, ISO_XDIR)
     return vd
+
+
+# ---- assembly section: one hatch region per body -------------------------------------------------------
+def _solids(shape) -> list:  # the solids of a shape (a compound of bodies gives one each)
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    out, ex = [], TopExp_Explorer(shape, TopAbs_SOLID)
+    while ex.More():
+        out.append(ex.Current())
+        ex.Next()
+    return out
+
+
+def section_by_bodies(shape, axis: str, at: float, name: str = "", materials: list | None = None, default_material: str | None = None) -> dvw.ViewData:  # section of a compound of bodies; every body's cut face is its own hatch region, and bodies that touch get different hatch directions or spacings (ISO 128-50)
+    from . import drawing_hatch as hatch
+    vd = dvw.section_view(shape, axis, at, name)
+    normal, xdir = dvw.AXES[axis]
+    ydir = _cross(normal, xdir)
+    solids = _solids(shape)
+    if len(solids) < 2:
+        vd.regions = [{"loops": vd.loops, "material": (materials or [default_material])[0] if materials else default_material, "angle": None, "spacing": 1.0, "name": "body 1"}]
+        return vd
+    styles = hatch.touching_styles([bbox(s) for s in solids])
+    regions, loops, area = [], [], 0.0
+    for k, sol in enumerate(solids):
+        face = dvw._cut_face(sol, axis, at)
+        ls = _loops_of(face, xdir, ydir)
+        if not ls:
+            continue  # this body is not cut by the plane
+        mat = materials[k] if materials and k < len(materials) and materials[k] else default_material
+        regions.append({"loops": ls, "material": mat, "angle": styles[k][0], "spacing": styles[k][1], "name": f"body {k + 1}"})
+        loops.extend(ls)
+        area += _area(face)
+    vd.regions, vd.loops, vd.face_area = regions, loops, area
+    return vd
