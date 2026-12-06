@@ -1,0 +1,412 @@
+{
+  "_comment": "Engines bundled into the Axiom Studio installer. JSON has no comments, so each field is explained in packaging/README.md. sha256 is pinned where we know it; github downloads are also checked against GitHub's own asset digest.",
+  "engines": [
+    {
+      "id": "kicad",
+      "title": "KiCad 9 (kicad-cli, symbol, footprint and 3D libraries)",
+      "version": "9.0.9",
+      "licence": "GPL-3.0-or-later (libraries: CC-BY-SA-4.0 with design exception)",
+      "homepage": "https://www.kicad.org",
+      "source": "https://gitlab.com/kicad/code/kicad/-/tree/9.0.9",
+      "used_by": "Circuit and PCB (ERC, DRC, Gerbers, STEP), Documents, Part builder",
+      "required": true,
+      "download": {
+        "kind": "github",
+        "repo": "KiCad/kicad-source-mirror",
+        "tag": "9.0.9",
+        "asset": "kicad-9.0.9-x86_64.exe"
+      },
+      "sha256": "",
+      "unpack": "nsis",
+      "copies": [
+        {
+          "from": ".",
+          "to": ""
+        }
+      ],
+      "checks": [
+        {
+          "name": "kicad-cli",
+          "exe": "bin/kicad-cli.exe",
+          "args": [
+            "version"
+          ],
+          "expect": "9\\.0"
+        }
+      ]
+    },
+    {
+      "id": "freecad",
+      "title": "FreeCAD 1.1 (headless Python, OpenCASCADE, FEM with CalculiX and Gmsh)",
+      "version": "1.1.3",
+      "licence": "LGPL-2.1-or-later (bundled CalculiX and Gmsh: GPL-2.0-or-later)",
+      "homepage": "https://www.freecad.org",
+      "source": "https://github.com/FreeCAD/FreeCAD/tree/1.1.3",
+      "used_by": "Mechanical CAD, Electrical panel STEP, Factory layout, Analysis (ccx.exe and gmsh.exe)",
+      "required": true,
+      "download": {
+        "kind": "github",
+        "repo": "FreeCAD/FreeCAD",
+        "tag": "1.1.3",
+        "asset": "FreeCAD_1.1.3-Windows-x86_64-py311.7z"
+      },
+      "sha256": "9c6959dc9c4dba64dd818a62447e3dfedb4221d776fb044b239d462f150bcec4",
+      "unpack": "7z",
+      "copies": [
+        {
+          "from": "*",
+          "to": ""
+        }
+      ],
+      "checks": [
+        {
+          "name": "FreeCAD headless",
+          "exe": "bin/FreeCADCmd.exe",
+          "args": [
+            "-c",
+            "import FreeCAD, Part; print('AXIOM_OK', Part.makeBox(1,2,3).Volume)"
+          ],
+          "expect": "AXIOM_OK 6"
+        },
+        {
+          "name": "CalculiX (from FreeCAD)",
+          "exe": "bin/ccx.exe",
+          "args": [
+            "-v"
+          ],
+          "expect": "[Vv]ersion"
+        },
+        {
+          "name": "Gmsh (from FreeCAD)",
+          "exe": "bin/gmsh.exe",
+          "args": [
+            "-version"
+          ],
+          "expect": "\\d+\\.\\d+"
+        }
+      ]
+    },
+    {
+      "id": "hopsan",
+      "title": "Hopsan (hydraulic and pneumatic system simulation)",
+      "version": "2.24.4",
+      "licence": "Apache-2.0",
+      "homepage": "https://github.com/Hopsan/hopsan",
+      "source": "https://github.com/Hopsan/hopsan/tree/v2.24.4",
+      "used_by": "Fluid power",
+      "required": false,
+      "download": {
+        "kind": "github",
+        "repo": "Hopsan/hopsan",
+        "tag": "v2.24.4",
+        "asset": "Hopsan-2.24.4-win64-zip.zip"
+      },
+      "sha256": "",
+      "unpack": "zip",
+      "copies": [
+        {
+          "from": "*",
+          "to": ""
+        }
+      ],
+      "checks": [
+        {
+          "name": "hopsancli",
+          "exe": "bin/hopsancli.exe",
+          "args": [
+            "--version"
+          ],
+          "expect": "\\d+\\.\\d+"
+        }
+      ]
+    },
+    {
+      "id": "ngspice",
+      "title": "ngspice 47 (console program)",
+      "version": "47",
+      "licence": "BSD-3-Clause (parts: LGPL, public domain)",
+      "homepage": "https://ngspice.sourceforge.io",
+      "source": "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/",
+      "used_by": "Circuit simulation, Virtual instruments",
+      "required": true,
+      "download": {
+        "kind": "url",
+        "url": "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47_64.7z/download",
+        "file": "ngspice-47_64.7z"
+      },
+      "sha256": "59225971bd68cdd1199443649aa4615a9e6d684933f205ab49006a3942518f5a",
+      "unpack": "7z",
+      "copies": [
+        {
+          "from": "Spice64",
+          "to": ""
+        }
+      ],
+      "checks": [
+        {
+          "name": "ngspice",
+          "exe": "bin/ngspice_con.exe",
+          "args": [
+            "-v"
+          ],
+          "expect": "ngspice"
+        }
+      ]
+    },
+    {
+      "id": "ngspice-dll",
+      "title": "ngspice 47 (shared library and code models)",
+      "version": "47",
+      "licence": "BSD-3-Clause (parts: LGPL, public domain)",
+      "homepage": "https://ngspice.sourceforge.io",
+      "source": "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/",
+      "used_by": "Circuit simulation engine host",
+      "required": true,
+      "download": {
+        "kind": "url",
+        "url": "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47_dll_64.7z/download",
+        "file": "ngspice-47_dll_64.7z"
+      },
+      "sha256": "5bf5eec7db989f74849cdb32f7df62693f4f149cceeebcbd222eb35c2bb821eb",
+      "unpack": "7z",
+      "copies": [
+        {
+          "from": "Spice64_dll/dll-vs",
+          "to": "bin"
+        },
+        {
+          "from": "Spice64_dll/lib",
+          "to": "lib"
+        }
+      ],
+      "checks": [
+        {
+          "name": "ngspice.dll present",
+          "exe": "bin/ngspice.dll",
+          "args": null,
+          "expect": ""
+        }
+      ]
+    },
+    {
+      "id": "arm-gcc",
+      "title": "Arm GNU Toolchain (xPack build: GCC, GDB, binutils)",
+      "version": "latest",
+      "licence": "GPL-3.0-or-later (runtime libraries: GCC Runtime Library Exception; newlib: BSD-style)",
+      "homepage": "https://xpack-dev-tools.github.io/arm-none-eabi-gcc-xpack/",
+      "source": "https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack",
+      "used_by": "Firmware build and debugger",
+      "required": true,
+      "download": {
+        "kind": "github",
+        "repo": "xpack-dev-tools/arm-none-eabi-gcc-xpack",
+        "tag": "latest",
+        "asset": "*-win32-x64.zip"
+      },
+      "sha256": "",
+      "unpack": "zip",
+      "copies": [
+        {
+          "from": "*",
+          "to": ""
+        }
+      ],
+      "checks": [
+        {
+          "name": "arm-none-eabi-gcc",
+          "exe": "bin/arm-none-eabi-gcc.exe",
+          "args": [
+            "--version"
+          ],
+          "expect": "arm-none-eabi-gcc"
+        },
+        {
+          "name": "arm-none-eabi-gdb",
+          "exe": "bin/arm-none-eabi-gdb.exe",
+          "args": [
+            "--version"
+          ],
+          "expect": "GNU gdb"
+        }
+      ]
+    },
+    {
+      "id": "openocd",
+      "title": "OpenOCD (xPack build)",
+      "version": "latest",
+      "licence": "GPL-2.0-or-later",
+      "homepage": "https://openocd.org",
+      "source": "https://github.com/xpack-dev-tools/openocd-xpack",
+      "used_by": "Flashing and debugging real STM32 boards over USB",
+      "required": true,
+      "download": {
+        "kind": "github",
+        "repo": "xpack-dev-tools/openocd-xpack",
+        "tag": "latest",
+        "asset": "*-win32-x64.zip"
+      },
+      "sha256": "",
+      "unpack": "zip",
+      "copies": [
+        {
+          "from": "*",
+          "to": ""
+        }
+      ],
+      "checks": [
+        {
+          "name": "openocd",
+          "exe": "bin/openocd.exe",
+          "args": [
+            "--version"
+          ],
+          "expect": "Open On-Chip Debugger"
+        }
+      ]
+    },
+    {
+      "id": "qemu",
+      "title": "QEMU (Arm system emulator, Stefan Weil's Windows build via Chocolatey)",
+      "version": "chocolatey",
+      "licence": "GPL-2.0-only (parts: LGPL, BSD, MIT)",
+      "homepage": "https://www.qemu.org",
+      "source": "https://gitlab.com/qemu-project/qemu",
+      "used_by": "Virtual STM32 board",
+      "required": true,
+      "download": {
+        "kind": "choco",
+        "package": "qemu",
+        "path": "C:\\Program Files\\qemu"
+      },
+      "sha256": "",
+      "unpack": "none",
+      "copies": [
+        {
+          "from": ".",
+          "to": "bin"
+        }
+      ],
+      "checks": [
+        {
+          "name": "qemu-system-arm",
+          "exe": "bin/qemu-system-arm.exe",
+          "args": [
+            "--version"
+          ],
+          "expect": "QEMU emulator"
+        }
+      ]
+    },
+    {
+      "id": "sigrok",
+      "title": "sigrok-cli 0.7.2 with libsigrokdecode protocol decoders",
+      "version": "0.7.2",
+      "licence": "GPL-3.0-or-later",
+      "homepage": "https://sigrok.org",
+      "source": "https://sigrok.org/wiki/Downloads",
+      "used_by": "Logic analyser protocol decoders (the built-in UART, I2C and SPI decoders work without it)",
+      "required": false,
+      "download": {
+        "kind": "url",
+        "url": "https://sigrok.org/download/binary/sigrok-cli/sigrok-cli-0.7.2-x86_64-installer.exe",
+        "file": "sigrok-cli-0.7.2-x86_64-installer.exe"
+      },
+      "sha256": "",
+      "unpack": "nsis",
+      "copies": [
+        {
+          "from": ".",
+          "to": "bin"
+        }
+      ],
+      "checks": [
+        {
+          "name": "sigrok-cli",
+          "exe": "bin/sigrok-cli.exe",
+          "args": [
+            "--version"
+          ],
+          "expect": "sigrok-cli"
+        }
+      ]
+    }
+  ],
+  "wsl": {
+    "id": "wsl",
+    "distro": "AxiomStudio",
+    "title": "Axiom Linux engines (Ubuntu 24.04 in WSL 2): ROS 2 Jazzy, Gazebo Harmonic, MoveIt 2, OpenFOAM, CalculiX, Gmsh, sigrok-cli",
+    "licence": "Many (each Ubuntu and ROS package keeps its own licence in /usr/share/doc/<package>/copyright inside the distro; list in WSL_PACKAGES.txt)",
+    "homepage": "https://docs.ros.org/en/jazzy/",
+    "used_by": "Robotics (ROS 2, Gazebo, MoveIt 2), Analysis CFD (OpenFOAM), Signal integrity (openEMS)",
+    "tools": [
+      "ros2",
+      "gz",
+      "rviz2",
+      "colcon",
+      "check_urdf",
+      "xacro",
+      "simpleFoam",
+      "blockMesh",
+      "topoSet",
+      "createPatch",
+      "snappyHexMesh",
+      "checkMesh",
+      "foamToVTK",
+      "python3"
+    ],
+    "checks": [
+      {
+        "name": "ROS 2 Jazzy",
+        "tool": "ros2",
+        "args": [
+          "pkg",
+          "prefix",
+          "rclpy"
+        ],
+        "expect": "/opt/ros/jazzy"
+      },
+      {
+        "name": "Gazebo Harmonic",
+        "tool": "gz",
+        "args": [
+          "sim",
+          "--versions"
+        ],
+        "expect": "8\\."
+      },
+      {
+        "name": "MoveIt 2",
+        "tool": "ros2",
+        "args": [
+          "pkg",
+          "prefix",
+          "moveit_ros_planning"
+        ],
+        "expect": "/opt/ros/jazzy"
+      },
+      {
+        "name": "OpenFOAM simpleFoam",
+        "tool": "simpleFoam",
+        "args": [
+          "-help"
+        ],
+        "expect": "Usage"
+      },
+      {
+        "name": "openEMS (Python)",
+        "tool": "python3",
+        "args": [
+          "-c",
+          "import openEMS, CSXCAD; print('AXIOM_OK')"
+        ],
+        "expect": "AXIOM_OK"
+      },
+      {
+        "name": "URDF checker",
+        "tool": "check_urdf",
+        "args": [],
+        "expect": "check_urdf|URDF xml"
+      }
+    ]
+  }
+}

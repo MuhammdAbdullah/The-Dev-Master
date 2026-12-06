@@ -8,22 +8,26 @@ online mode shows power flow in green. Ctrl+F7 compiles, Ins adds a network, F2 
 from __future__ import annotations  # allow modern type hints
 
 import json  # graphical bodies edited as text
+import threading  # downloads run off the UI thread
 from pathlib import Path  # file paths
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer  # geometry, flags, timer
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut  # drawing and keys
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,  # widgets
+from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel,  # widgets
                                QLineEdit, QListWidget, QPlainTextEdit, QPushButton,  # more widgets
-                               QSplitter, QStackedWidget, QTableWidget,  # containers
+                               QSplitter, QStackedWidget, QTableWidget, QTabWidget,  # containers
                                QTableWidgetItem, QTreeWidgetItem, QVBoxLayout, QWidget)  # more
 
 from ..engines import iec_st  # ST errors
 from ..engines.iec_langs import LANGUAGE_NAMES, LANGUAGES  # language names
 from ..engines.plc_project import PouSource, Tag  # records
+from ..engines import mcu_plc  # STM32 board as a PLC
+from ..engines.openplc_client import OpenPlcClient, OpenPlcError, openplc_program_text  # OpenPLC download
 from ..engines.plc_runtime import TARGETS, compile_with_matiec, find_iec2c  # targets and MatIEC
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
 from .factory_cell import load_factory_cell, session_for  # shared session and FC-1
 
+SPEEDS = [("Real time (1x)", 1.0), ("Half speed (0.5x)", 0.5), ("Double speed (2x)", 2.0), ("Fast (not paced)", 0.0)]  # clock choices
 GREEN = QColor("#3DDC84")  # power flow colour (online mode)
 DIM = QColor("#A9B1BF")  # unpowered lines
 TEXT = QColor("#E6E9EF")  # labels
@@ -235,11 +239,20 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
         bar.addWidget(self.target)  # picker
         for text, slot in (("Compile (Ctrl+F7)", self.compile), ("Run", self.run), ("Stop", self.stop),  # main actions
                            ("Add block", self.add_block), ("Export PLCopen XML", self.export_xml),  # more
-                           ("Build with MatIEC", self.build_matiec), ("Load FC-1 template", self.load_fc1)):  # more
+                           ("Build with MatIEC", self.build_matiec), ("Download", self.download), ("Load FC-1 template", self.load_fc1)):  # more
             b = QPushButton(text)  # button
             b.clicked.connect(slot)  # action
             bar.addWidget(b)  # add
+        bar.addWidget(QLabel("Clock"))  # pacing label
+        self.speed = QComboBox()  # real-time pacing
+        for text, val in SPEEDS:  # each choice
+            self.speed.addItem(text, val)  # entry
+        self.speed.currentIndexChanged.connect(lambda _i: self.session.set_speed(self.speed.currentData()))  # change pacing
+        bar.addWidget(self.speed)  # add
         bar.addStretch(1)  # push left
+        from .hardware_link import IoMapTable, LinkBadge  # hardware link widgets (late import: same session module)
+        self.link_badge = LinkBadge(self.session)  # hardware status + always-visible Disconnect
+        bar.addWidget(self.link_badge)  # right end of the toolbar
         self.canvas_layout.addLayout(bar)  # toolbar on top
         self.status = QLabel("Offline")  # online/offline and scan info
         self.canvas_layout.addWidget(self.status)  # under the toolbar
@@ -270,7 +283,12 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
         self.tags = QTableWidget(0, 5)  # tag table
         self.tags.setHorizontalHeaderLabels(["Name", "Type", "Address", "Comment", "Monitor value"])  # columns
         self.tags.itemChanged.connect(self._tag_edited)  # edits
-        split.addWidget(self.tags)  # bottom
+        self.bottom = QTabWidget()  # TIA-style bottom tabs
+        self.bottom.addTab(self.tags, "PLC tags")  # tag table
+        self.io_table = IoMapTable(self.session, editable=False)  # hardware I/O mapping (edited in Hardware link)
+        self.bottom.addTab(self.io_table, "Hardware I/O")  # mapping to the real PLC / I/O module
+        self.bottom.currentChanged.connect(lambda i: i == 1 and self.io_table.fill())  # fresh when shown
+        split.addWidget(self.bottom)  # bottom
         split.setSizes([420, 220])  # starting heights
         self.canvas_layout.addWidget(split, 1)  # fill
         self.inspector_layout.addWidget(QLabel("Instructions"))  # palette title
@@ -288,24 +306,34 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
         self.target_note = QLabel("")  # what the target can do
         self.target_note.setWordWrap(True)  # wrap
         self.inspector_layout.addWidget(self.target_note)  # add
+        self.dl_box = QWidget()  # download settings (OpenPLC address or board type)
+        form = QFormLayout(self.dl_box)  # form
+        self.dl_url = QLineEdit("http://127.0.0.1:8080")  # OpenPLC web address
+        self.dl_user = QLineEdit("openplc")  # OpenPLC user
+        self.dl_pass = QLineEdit("openplc")  # OpenPLC password (kept in memory only, never saved)
+        self.dl_pass.setEchoMode(QLineEdit.Password)  # hidden
+        self.dl_mcu = QLineEdit("STM32F411CEU6")  # board MCU
+        form.addRow("OpenPLC address", self.dl_url)  # row
+        form.addRow("User", self.dl_user)  # row
+        form.addRow("Password", self.dl_pass)  # row
+        form.addRow("Board MCU", self.dl_mcu)  # row
+        self.inspector_layout.addWidget(self.dl_box)  # add
+        self.dl_log = QPlainTextEdit()  # download log (the runtime's or compiler's words)
+        self.dl_log.setReadOnly(True)  # view only
+        self.dl_log.setMaximumHeight(160)  # small
+        self.inspector_layout.addWidget(self.dl_log)  # add
+        self._dl_thread: threading.Thread | None = None  # running download
+        self._dl_result = None  # finished download result for the UI thread
+        self._dl_timer = QTimer(self)  # polls the download thread
+        self._dl_timer.setInterval(300)  # 3 times a second
+        self._dl_timer.timeout.connect(self._download_poll)  # check
         self.tree.itemClicked.connect(self._tree_clicked)  # open blocks
         self.timer = QTimer(self)  # online refresh
         self.timer.setInterval(200)  # 5 times a second
         self.timer.timeout.connect(self._online_tick)  # refresh values
         self.refresh()  # fill everything
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # TIA / Studio 5000 style keys
-        return {"Ctrl+F7": "Compile", "Insert": "New network", "F2": "Rename tag"}  # shortcuts
 
-    def keyPressEvent(self, ev) -> None:  # workspace keys (only while this page has focus)
-        if ev.key() == Qt.Key_F7 and ev.modifiers() & Qt.ControlModifier:  # Ctrl+F7
-            self.compile()  # compile
-        elif ev.key() == Qt.Key_Insert:  # Ins
-            self.add_network()  # new network
-        elif ev.key() == Qt.Key_F2:  # F2
-            self.rename_tag()  # rename
-        else:  # anything else
-            super().keyPressEvent(ev)  # default
 
     # ---- filling widgets --------------------------------------------------
     @property  # current PLC project
@@ -532,13 +560,14 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
     def _online_tick(self) -> None:  # refresh monitor values (the factory workspace advances time)
         rt = self.session.runtime  # simulator
         if self.session.cosim is not None and not self.session.animating:  # no factory view is driving the clock
-            self.session.cosim.run(self.timer.interval() / 1000.0)  # advance simulated time ourselves
+            self.session.advance(self.timer.interval() / 1000.0)  # advance: paced to the wall clock, or fast
         if rt.state == "fault":  # fault
             self.status.setText(f"FAULT: {rt.fault}")  # show
             self.ctx.report("Error", f"PLC fault: {rt.fault}", "plc")  # report
             self.timer.stop()  # stop refresh
             return  # done
-        self.status.setText(f"Online ({rt.state.upper()}): {rt.scans} scans, simulated time {rt.now_ms / 1000:.1f} s, last scan {rt.last_scan_us:.0f} µs (PC time, not PLC time)")  # status
+        pace = self.session.pacer.stats.summary() if self.session.pacer is not None else "Fast mode: not paced to the wall clock."  # timing line
+        self.status.setText(f"Online ({rt.state.upper()}): {rt.scans} scans, simulated time {rt.now_ms / 1000:.1f} s, last scan {rt.last_scan_us:.0f} µs. {pace}")  # status
         self._loading = True  # no change handlers
         for r, t in enumerate(self.plc.tags):  # monitor column
             try:  # value may be missing
@@ -568,6 +597,61 @@ class Workspace(WorkspaceWidget):  # the PLC workspace
 
     def save(self) -> None:  # write the PLC file
         self.session.save()  # PLC and scene
+
+    # ---- download to a real target ----------------------------------------
+    def download(self, blocking: bool = False):  # send the program to the chosen target
+        tid = self.plc.target  # target id
+        if tid not in ("openplc", "stm32"):  # only these two can be downloaded from Axiom
+            t = next(x for x in TARGETS if x.id == tid)  # record
+            self.ctx.report("Warning", f"Download to {t.title} is not possible from Axiom: {t.note}", "plc")  # explain
+            return None  # nothing
+        if not self.compile():  # Axiom's own check first
+            return None  # stop on errors
+        if self._dl_thread is not None and self._dl_thread.is_alive():  # one at a time
+            self.ctx.report("Warning", "A download is already running", "plc")  # explain
+            return None  # nothing
+        self.dl_log.setPlainText(f"Downloading to {self.target.currentText()}...")  # first line
+        job = self._openplc_job if tid == "openplc" else self._board_job  # what to do
+        if blocking:  # tests and scripts
+            self._dl_result = job()  # run here
+            self._download_done()  # show
+            return self._dl_result  # result
+        self._dl_thread = threading.Thread(target=lambda: setattr(self, "_dl_result", job()), daemon=True)  # background
+        self._dl_thread.start()  # go
+        self._dl_timer.start()  # poll
+        return None  # result arrives later
+
+    def _openplc_job(self) -> tuple[bool, str]:  # runs off the UI thread
+        client = OpenPlcClient(self.dl_url.text().strip(), self.dl_user.text(), self.dl_pass.text())  # session
+        try:  # network errors become messages
+            r = client.download(openplc_program_text(self.plc), self.plc.name, "Downloaded from Axiom Studio")  # all steps
+        except OpenPlcError as err:  # failed step
+            return False, str(err)  # message
+        return r.ok, "\n".join(r.steps) + f"\nRuntime status: {r.status}\n\n--- runtime compile log ---\n{r.log}"  # steps and log
+
+    def _board_job(self) -> tuple[bool, str]:  # runs off the UI thread
+        folder = self.ctx.project.path("firmware_plc")  # board project folder
+        try:  # missing tools become messages
+            r = mcu_plc.build_board_plc(self.plc, folder, self.dl_mcu.text().strip() or "STM32F411CEU6")  # MatIEC + gcc
+        except (ValueError, FileNotFoundError) as err:  # bad MCU or no MatIEC
+            return False, str(err)  # message
+        pins = ", ".join(f"{a}={p}" for a, p in r.pins.items())  # pin list
+        text = (f"Built {r.elf}\nPins: {pins}\nNot on a pin (RAM only): {', '.join(r.unmapped) or 'none'}\n"  # summary
+                f"Flash it from the Firmware workspace (ST-LINK through OpenOCD) or run it on the virtual board.\nLimits: {mcu_plc.LIMITS}") if r.ok else r.log  # or the errors
+        return r.ok, text  # result
+
+    def _download_poll(self) -> None:  # UI thread: has the background download finished?
+        if self._dl_thread is not None and not self._dl_thread.is_alive():  # finished
+            self._dl_timer.stop()  # stop polling
+            self._dl_thread = None  # forget
+            self._download_done()  # show
+
+    def _download_done(self) -> None:  # show the outcome
+        ok, text = self._dl_result or (False, "No result")  # outcome
+        self.dl_log.setPlainText(text)  # full text
+        self.ctx.log(f"PLC download to {self.target.currentText()}: {'done' if ok else 'failed'}")  # console
+        if not ok:  # failure
+            self.ctx.report("Error", "PLC download failed: " + text.splitlines()[0] if text else "PLC download failed", "plc")  # Problems dock
 
     def load_fc1(self) -> None:  # FC-1 template
         load_factory_cell(self.ctx.project)  # model, PLC and scene (session reloads)

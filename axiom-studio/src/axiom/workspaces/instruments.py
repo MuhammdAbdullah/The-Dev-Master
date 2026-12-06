@@ -478,5 +478,3 @@ class Workspace(WorkspaceWidget):  # the Virtual instruments page
             return self._show(r)  # honesty
         return self._guard(go)  # safely
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Familiar preset keys
-        return {"Measure": "Enter on a field", "Cursor A": "Left click", "Cursor B": "Right click"}  # keys

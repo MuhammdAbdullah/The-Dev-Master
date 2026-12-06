@@ -8,7 +8,7 @@ from pathlib import Path  # file paths
 
 from PySide6.QtCore import Qt, QTimer  # flags and polling timer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut  # editor font and shortcuts
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMessageBox,  # widgets
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMessageBox, QSplitter,  # widgets
                                QPlainTextEdit, QPushButton, QTableWidget,  # more widgets
                                QTableWidgetItem, QTabWidget, QTreeWidgetItem)  # more widgets
 
@@ -16,10 +16,10 @@ from ..engines import firmware as fw  # build and project files
 from ..engines.gdb import GdbSession  # debugger
 from ..engines.live_pins import gdb_word_reader, read_pin_states  # live pins
 from ..engines.microros import write_microros_template  # micro-ROS node
-from ..engines.serial_monitor import SerialMonitor, list_ports  # serial monitor
-from ..engines.openocd import PROBES, OpenOcd, OpenOcdConfig  # real board
+from ..engines.openocd import PROBES, OpenOcd  # real board
 from ..engines.virtual_board import FIDELITY_NOTE, QemuBoard  # virtual board
 from ..ui.workspace_base import WorkspaceWidget  # skeleton
+from .hardware_bench import FAKE_OPENOCD, HardwareBench  # real-hardware panels
 
 
 class Workspace(WorkspaceWidget):  # Firmware and MCU
@@ -30,7 +30,8 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         self.board: QemuBoard | None = None  # virtual board, if used
         self.ocd: OpenOcd | None = None  # OpenOCD server, if used
         self.current_file: Path | None = None  # file in the editor
-        bar = QHBoxLayout()  # toolbar
+        bar = QHBoxLayout()  # toolbar row 1: build and debug
+        bar2 = QHBoxLayout()  # toolbar row 2: target, probe, flash, STOP ALL
         self.target = QComboBox()  # where to run
         self.target.addItems(["Virtual board", "Real board (USB)"])  # choices
         self.target.setCurrentIndex(0 if self.ctx.bridge.mode("mcu:U1") == "virtual" else 1)  # follow the Device Bridge
@@ -43,14 +44,28 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
             btn.clicked.connect(slot)  # wire
             if text == "Flash real board":  # hardware action
                 btn.setObjectName("Danger")  # stands out; always the user's own click
-            bar.addWidget(btn)  # add
-        bar.addWidget(self.target)  # target picker
-        bar.addWidget(self.probe)  # probe picker
+            (bar2 if text in ("Add micro-ROS node", "Flash real board") else bar).addWidget(btn)  # debug controls on row 1, board actions on row 2
         bar.addStretch(1)  # push left
-        self.canvas_layout.addLayout(bar)  # toolbar on top
+        bar2.addWidget(QLabel("Target"))  # label
+        bar2.addWidget(self.target)  # target picker
+        bar2.addWidget(QLabel("Probe"))  # label
+        bar2.addWidget(self.probe)  # probe picker
+        bar2.addStretch(1)  # push left
+        self.stop_all_btn = QPushButton("■ STOP ALL")  # always visible while this workspace is open
+        self.stop_all_btn.setObjectName("Danger")  # red
+        self.stop_all_btn.setToolTip("Stop every motor at once (no ramp). Works whether or not the motors are armed.")  # hint
+        bar2.addWidget(self.stop_all_btn)  # right end of the second toolbar row
+        self.canvas_layout.addLayout(bar)  # toolbar row 1 on top
+        self.canvas_layout.addLayout(bar2)  # toolbar row 2
         self.editor = QPlainTextEdit()  # source editor
         self.editor.setFont(QFont("JetBrains Mono, Consolas, monospace", 10))  # mono font
-        self.canvas_layout.addWidget(self.editor, 1)  # fill the canvas
+        split = QSplitter(Qt.Vertical)  # editor above, hardware bench below
+        split.addWidget(self.editor)  # editor
+        self.bench = HardwareBench(self.ctx, self)  # probe, live watch, registers, pins, comms, motor test, ROS 2, HIL
+        split.addWidget(self.bench)  # bench
+        split.setSizes([420, 320])  # starting heights
+        self.canvas_layout.addWidget(split, 1)  # fill the canvas
+        self.stop_all_btn.clicked.connect(lambda: self.bench.stop_all("toolbar STOP ALL"))  # wire
         self.where = QLabel("Not debugging")  # current position line
         self.where.setObjectName("Mono")  # mono font
         self.canvas_layout.addWidget(self.where)  # add it
@@ -63,7 +78,6 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         for widget, name in ((self.vars_table, "Variables"), (self.watch_table, "Live expressions"), (self.regs_table, "Registers"), (self.bp_table, "Breakpoints"), (self.stack_table, "Call stack")):  # each view
             self.debug_tabs.addTab(widget, name)  # add tab
         self.inspector_layout.addWidget(self.debug_tabs, 1)  # right side
-        self._build_serial_tab()  # Serial monitor tab
         self.watch_input = QComboBox()  # expression entry
         self.watch_input.setEditable(True)  # type expressions
         self.watch_input.addItems(["loop_count", "speed_left"])  # starter expressions
@@ -78,8 +92,6 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         self.timer = QTimer(self)  # polls the debugger for stop events
         self.timer.setInterval(50)  # every 50 ms
         self.timer.timeout.connect(self._poll)  # handler
-        for keys, slot in (("Ctrl+B", self.build_fw), ("F11", self.start_debug), ("F8", self.resume), ("F5", self.step_into), ("F6", self.step_over), ("F7", self.step_return), ("Ctrl+S", self.save_file)):  # familiar keys
-            QShortcut(QKeySequence(keys), self, activated=slot, context=Qt.WidgetWithChildrenShortcut)  # active while this workspace has focus
         self.tree.itemDoubleClicked.connect(self._open_item)  # open files from the explorer
         self.refresh_tree()  # fill the explorer
 
@@ -88,8 +100,6 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         t.setHorizontalHeaderLabels(headers)  # headers
         return t  # finished
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # STM32CubeIDE-style keys
-        return {"Ctrl+B": "build", "F11": "debug", "F8": "resume", "F5": "step into", "F6": "step over", "F7": "step return"}  # key map
 
     # ---- files ---------------------------------------------------------------
     @property  # read-only helper
@@ -163,7 +173,7 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
                 port = self.board.gdb_port  # its GDB port
                 self.ctx.log(f"Virtual board ({self.board.machine}). Limits: {FIDELITY_NOTE}")  # honest note
             else:  # real board over USB
-                self.ocd = OpenOcd(OpenOcdConfig(self.mcu(), self.probe.currentText()), self.ctx.settings.engine_paths.get("openocd"))  # OpenOCD
+                self.ocd = OpenOcd(self.bench._config(), self.ctx.settings.engine_paths.get("openocd"))  # OpenOCD (probe serial and connect-under-reset from the Probe tab)
                 self.ocd.start_server()  # GDB server
                 port = self.ocd.config.gdb_port  # its port
             self.gdb = GdbSession(str(elf), self.ctx.settings.engine_paths.get("gdb"), on_output=lambda t: self.ctx.log(t.rstrip()))  # debugger
@@ -176,6 +186,9 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
             self.timer.start()  # watch for stops
         except Exception as exc:  # any failure
             self.ctx.report("Error", f"Debug: {exc}", "firmware")  # Problems
+            if self.target.currentText() != "Virtual board":  # real board failed
+                self.bench._explain(exc)  # plain advice (and the virtual-board fallback) in the Probe tab
+                self.bench.setCurrentIndex(0)  # show it
             self.stop_debug()  # clean up
 
     def _poll(self) -> None:  # check for stop events from the debugger
@@ -207,59 +220,6 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
             return  # nothing to show
         self.ctx.live_pins.emit({s.signal: (s.level, s.output) for s in states})  # share
         self.ctx.log("Live pins read from GPIO registers (virtual board: QEMU does not model STM32 GPIO, values may read 0)" if self.board else "Live pins read from GPIO registers")  # honest note
-
-    def _build_serial_tab(self) -> None:  # Serial / USB CDC monitor
-        from PySide6.QtWidgets import QVBoxLayout, QWidget  # local widgets
-        tab = QWidget()  # tab page
-        lay = QVBoxLayout(tab)  # layout
-        row = QHBoxLayout()  # port row
-        self.serial_port = QComboBox()  # port picker
-        self.serial_port.setEditable(True)  # allow typing (e.g. COM7 or loop://)
-        self.serial_port.addItems(list_ports())  # detected ports
-        self.serial_baud = QComboBox()  # baud picker
-        self.serial_baud.addItems(["115200", "9600", "57600", "230400", "921600"])  # common rates
-        self.serial_btn = QPushButton("Connect")  # open/close
-        self.serial_btn.clicked.connect(self.toggle_serial)  # wire
-        for w in (self.serial_port, self.serial_baud, self.serial_btn):  # each control
-            row.addWidget(w)  # add
-        lay.addLayout(row)  # add row
-        self.serial_text = QPlainTextEdit()  # incoming lines
-        self.serial_text.setReadOnly(True)  # read only
-        self.serial_text.setMaximumBlockCount(5000)  # keep memory bounded
-        lay.addWidget(self.serial_text, 1)  # add
-        self.serial_values = QLabel("Values: -")  # latest numbers (plot comes with the instruments workspace)
-        self.serial_values.setObjectName("Mono")  # mono
-        lay.addWidget(self.serial_values)  # add
-        self.debug_tabs.addTab(tab, "Serial")  # add tab
-        self.serial: SerialMonitor | None = None  # open monitor
-        self.serial_timer = QTimer(self)  # moves lines to the UI
-        self.serial_timer.setInterval(50)  # every 50 ms
-        self.serial_timer.timeout.connect(self._drain_serial)  # handler
-
-    def toggle_serial(self) -> None:  # open or close the port
-        if self.serial:  # open
-            self.serial_timer.stop()  # stop draining
-            self.serial.close()  # close
-            self.serial = None  # forget
-            self.serial_btn.setText("Connect")  # label
-            return  # done
-        try:  # port may not exist
-            self.serial = SerialMonitor(self.serial_port.currentText(), int(self.serial_baud.currentText()), self.ctx.project.path("runs/serial.log"))  # open with logging
-        except Exception as exc:  # failure
-            self.ctx.report("Error", f"Serial: {exc}", "firmware")  # Problems
-            return  # stop
-        self.serial_btn.setText("Disconnect")  # label
-        self.serial_timer.start()  # start draining
-
-    def _drain_serial(self) -> None:  # move received lines into the view
-        if not self.serial:  # closed
-            return  # nothing
-        while not self.serial.lines.empty():  # every waiting line
-            _t, line = self.serial.lines.get_nowait()  # next line
-            self.serial_text.appendPlainText(line)  # show it
-        latest = {k: v[-1][1] for k, v in self.serial.series.items()}  # newest numbers
-        if latest:  # any numbers
-            self.serial_values.setText("Values: " + "  ".join(f"{k}={v:g}" for k, v in latest.items()))  # show them
 
     def add_microros(self) -> None:  # add the micro-ROS node template
         path = write_microros_template(self.folder)  # write it
@@ -337,8 +297,11 @@ class Workspace(WorkspaceWidget):  # Firmware and MCU
         if not self.build_fw():  # build first
             return  # stop
         try:  # probe may be missing
-            log = OpenOcd(OpenOcdConfig(self.mcu(), self.probe.currentText()), self.ctx.settings.engine_paths.get("openocd")).flash(fw.FirmwareBuilder(self.folder, self.mcu()).elf)  # flash and verify
-            self.ctx.log("Flash verified OK. Engine: OpenOCD.")  # console
+            fake = self.bench.fake_probe.isChecked()  # demo mode with no hardware
+            log = OpenOcd(self.bench._config(), FAKE_OPENOCD if fake else self.ctx.settings.engine_paths.get("openocd")).flash(fw.FirmwareBuilder(self.folder, self.mcu()).elf)  # flash and verify
+            self.ctx.log("Flash verified OK. Engine: OpenOCD." + (" FAKE PROBE: nothing was written to a real chip." if fake else ""))  # console
             self.ctx.log(log[-1500:])  # tail of OpenOCD's log
         except Exception as exc:  # failure
             self.ctx.report("Error", str(exc), "firmware")  # Problems
+            self.bench._explain(exc)  # plain advice in the Probe tab
+            self.bench.setCurrentIndex(0)  # show it

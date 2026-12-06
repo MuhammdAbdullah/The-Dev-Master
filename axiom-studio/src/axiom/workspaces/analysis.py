@@ -550,5 +550,3 @@ class Workspace(WorkspaceWidget):  # the Analysis workspace
             found = [n for n, p in (("Gmsh", eng.gmsh), ("CalculiX", eng.ccx), ("Elmer", eng.elmer), ("OpenFOAM", eng.foam.get("simpleFoam"))) if p]  # found engines
             self.status.setText("Not solved yet. Engines found: " + (", ".join(found) or "none (set paths in Settings)"))  # state
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # simulation-tool style keys (layout conventions only)
-        return {"Run": "Ctrl+R", "New study": "Ctrl+Shift+N", "Stop": "Esc"}  # shortcut set

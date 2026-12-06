@@ -651,5 +651,3 @@ class Workspace(WorkspaceWidget):  # the Touchscreen designer workspace
                 subs.addChild(QTreeWidgetItem([sname + (f"  → motor {motor}" if motor else "")]))  # row
             subs.setExpanded(True)  # open
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # panel HMI editor style keys
-        return {"F5": "Simulate", "Ctrl+S": "Save XML", "Delete": "Delete widget"}  # layout conventions only

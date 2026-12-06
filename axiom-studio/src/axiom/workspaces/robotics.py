@@ -119,10 +119,11 @@ class Workspace(WorkspaceWidget):  # Robotics
         self.ctx.log(f"ROS 2 package written: robot/{pkg.name} (build with colcon, launch gazebo.launch.py)")  # console
 
     def launch(self) -> None:  # start Gazebo through ROS 2 when installed
-        if not (find_engine("ros2") or shutil.which("ros2")):  # ROS 2 missing
+        ros2 = find_engine("ros2", self.ctx.settings.engine_paths) or shutil.which("ros2")  # bundled WSL wrapper (ros2.cmd), PATH, or the usual folder
+        if not ros2:  # ROS 2 missing
             self.ctx.report("Warning", "ROS 2 Jazzy was not found on this computer. The package is exported; Gazebo starts here once ROS 2 is installed (bundled in the full installer).", "robotics")  # honest
             return  # stop
         self.export()  # make sure the package is current
         pkg = self.ctx.project.path("robot")  # workspace folder
-        subprocess.Popen(["ros2", "launch", str(pkg / "rb1_description" / "launch" / "gazebo.launch.py")])  # start it (runs in its own process)
+        subprocess.Popen([ros2, "launch", str(pkg / "rb1_description" / "launch" / "gazebo.launch.py")])  # start it (runs in its own process)
         self.ctx.log("Gazebo starting. Limits: physics is simplified (rigid bodies, ideal motors); real traction and battery sag are not modelled.")  # honest

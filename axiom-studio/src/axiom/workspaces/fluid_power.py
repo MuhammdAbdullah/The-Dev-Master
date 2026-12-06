@@ -257,5 +257,3 @@ class Workspace(WorkspaceWidget):  # the Fluid power workspace
             t.setDefaultTextColor(QColor("#E2E8F0"))  # light text
             t.setPos(x - 43, y - 15)  # inside the box
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # Familiar preset (layout and keys only)
-        return {"Simulate": "F9", "Stop": "Shift+F9", "Size from brief": "Ctrl+Shift+S"}  # common simulator keys

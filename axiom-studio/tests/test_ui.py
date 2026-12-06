@@ -198,3 +198,38 @@ def test_cad_sketch_dimension_and_extrude(window):  # Sketch tab -> rectangle ->
     rows = [page.tree.topLevelItem(0).child(i).text(0) for i in range(page.tree.topLevelItem(0).childCount())]  # tree rows
     assert any(r.startswith("Extrude 1 (8 mm)") for r in rows)  # feature listed
     assert page.run_command("fillet") == "planned" and page.run_command("Exit sketch") == "ran"  # command search
+
+
+def test_slim_strip_shows_only_related_workspaces(window):  # PCB work does not show PLC; All and Settings always there
+    window.open_workspace("pcb")  # Circuit and PCB
+    shown = set(window.rail.buttons)  # visible buttons
+    assert {"hub", "pcb", "sim", "firmware", "cad", "__all__", "settings"} <= shown  # hub, current, related, All, Settings
+    assert "plc" not in shown and "fluid" not in shown  # unrelated work hidden
+    assert window.rail.width() <= 70  # slim (the old rail was 240 px)
+    window.open_workspace("plc")  # PLC programming
+    assert "plc" in window.rail.buttons and "wiring" in window.rail.buttons  # PLC and its related ones
+    assert "pcb" in window.rail.buttons  # PCB stays reachable as recent
+
+
+def test_workspace_themes_and_global_override(window):  # PCB dark, CAD light; one switch turns it off
+    window.open_workspace("pcb")  # PCB
+    assert "#25272B" in window.pages["pcb"].styleSheet() and window.theme_name("pcb") == "EDA dark"  # dark EDA colours on the page only
+    window.open_workspace("cad")  # CAD
+    assert "#E9EBEE" in window.pages["cad"].styleSheet()  # light grey CAD colours
+    assert "#25272B" not in window.styleSheet()  # shell chrome keeps the global theme
+    window.ctx.settings.workspace_themes = False  # one theme everywhere
+    window.apply_theme()  # re-theme
+    assert window.pages["cad"].styleSheet() == "" and window.theme_name("cad").startswith("Axiom")  # pages follow the global theme
+
+
+def test_settings_engine_setup_button(window, tmp_path, monkeypatch):  # Check engines / Set up engines
+    import json  # report file
+    from axiom.ui import settings_page  # module under test
+    data = tmp_path / "Axiom Studio"  # fake LOCALAPPDATA folder
+    data.mkdir()  # create it
+    (data / "engine-check.json").write_text(json.dumps({"results": [{"status": "ok"}, {"status": "missing"}]}))  # two checks
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))  # point at it
+    page = settings_page.SettingsPage(window.ctx)  # fresh page reads the report
+    assert page.check_label.text() == "1 of 2 engines passed"  # summary read
+    assert not page.setup_button.isEnabled()  # from source: no setup tool
+    assert page.run_engine_setup() is False  # nothing started

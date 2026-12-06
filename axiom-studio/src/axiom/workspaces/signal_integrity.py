@@ -372,5 +372,3 @@ class Workspace(WorkspaceWidget):  # the SI/EMC workspace
         self.log.appendPlainText(f"Loaded {Path(path).name}: {sp.ports} ports, {len(sp.freqs)} points, Z0 {sp.z0:g} Ω.")  # note
         return sp  # for tests
 
-    def familiar_shortcuts(self) -> dict[str, str]:  # keys
-        return {"Run quick checks": "F5", "Field solver": "Ctrl+F5"}  # shortcut set

@@ -22,7 +22,8 @@ def settings_dir() -> Path:  # folder where settings.json lives
 
 @dataclass  # plain record
 class Settings:  # everything on the Settings screen except the secret key
-    theme: str = "dark"  # dark or light
+    theme: str = "dark"  # dark or light: the shell, and every workspace when workspace_themes is off
+    workspace_themes: bool = True  # each workspace uses the colours of the tool it follows (off: one theme everywhere)
     mode: str = "pro"  # pro (engineer), field (electrician), learn (student)
     layout_preset: str = "familiar"  # familiar (per workspace) or unified
     reduce_motion: bool = False  # follow the Windows "reduce animations" setting
@@ -35,6 +36,7 @@ class Settings:  # everything on the Settings screen except the secret key
     solver_ram_gb: int = 10  # share of the cap for heavy solvers
     recent_projects: list[str] = field(default_factory=list)  # most recent first
     engine_paths: dict[str, str] = field(default_factory=dict)  # overrides such as {"openocd": "C:/..."}
+    shortcut_overrides: dict[str, list[str]] = field(default_factory=dict)  # keys the user changed, by action id (defaults are not stored)
 
     def ai_budget_state(self) -> str:  # ok, warn (80 %) or paused (100 %)
         if self.ai_monthly_limit_usd <= 0:  # no limit set
